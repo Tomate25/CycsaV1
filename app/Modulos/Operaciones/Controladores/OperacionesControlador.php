@@ -36,7 +36,13 @@ class OperacionesControlador extends ControladorBase {
             $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
             return;
         }
-        $this->verificarPermiso($respuesta, 'ver');
+        // Acceso al módulo Operaciones bloqueado para todos los usuarios: canalizar exclusivamente a Laboratorio.
+        if (tienePermiso('laboratorio', 'ver')) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+        } else {
+            $respuesta->redirigir('/Cycsa/publico/panel');
+        }
+        return;
 
         $modelo = new OperacionModelo();
         $busqueda = $_GET['q'] ?? '';
@@ -1553,7 +1559,13 @@ class OperacionesControlador extends ControladorBase {
             $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
             return;
         }
-        $this->verificarPermiso($respuesta, 'ver');
+        // Acceso al módulo Operaciones bloqueado para todos los usuarios: canalizar exclusivamente a Laboratorio.
+        if (tienePermiso('laboratorio', 'ver')) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+        } else {
+            $respuesta->redirigir('/Cycsa/publico/panel');
+        }
+        return;
 
         $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
         if ($idOS <= 0) {
@@ -2313,7 +2325,7 @@ class OperacionesControlador extends ControladorBase {
                    COALESCE(cli_inf.direccion, cli.direccion) AS cliente_direccion, 
                    COALESCE(cli_inf.email, cli.email) AS cliente_email, 
                    COALESCE(cli_inf.telefono, cli.telefono) AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    hs.etapa_flujo, hs.recepcion_completa, hs.fecha_recepcion_completa, hs.motivo_reapertura_recepcion, hs.autorizacion_urgente_supervisor,
@@ -2996,7 +3008,7 @@ class OperacionesControlador extends ControladorBase {
                     'cliente_nombre', 'cliente_direccion', 'proyecto',
                     'fecha_ingreso', 'tipo_muestra', 'procedimiento_muestreo',
                     'fecha_muestreo', 'fecha_emision', 'muestra_tomada_por',
-                    'ubicacion', 'metodo_muestreo', 'logo_acreditacion',
+                    'ubicacion', 'metodo_muestreo', 'logo_acreditacion', 'acreditacion_activa',
                     'equipo_marca', 'equipo_modelo', 'equipo_serie', 'equipo_codigo',
                     'densimetro_marca', 'densimetro_modelo', 'densimetro_serie', 'densimetro_codigo',
                     'muestra_tomada_con_equipo',
@@ -3022,8 +3034,11 @@ class OperacionesControlador extends ControladorBase {
                         $metadatos['logo_acreditacion'] = '/Cycsa/publico/uploads/acreditaciones/' . $nombreFinal;
                     }
                 }
-            } elseif (!isset($metadatos['logo_acreditacion']) && !empty($metaPrev['logo_acreditacion'])) {
+            } elseif (!array_key_exists('logo_acreditacion', $metadatos) && array_key_exists('logo_acreditacion', $metaPrev)) {
                 $metadatos['logo_acreditacion'] = $metaPrev['logo_acreditacion'];
+            }
+            if (array_key_exists('logo_acreditacion', $metadatos)) {
+                $metadatos['acreditacion_activa'] = trim((string)$metadatos['logo_acreditacion']) !== '';
             }
 
             $revisionExistente = isset($decExistente['revision']) && is_array($decExistente['revision'])
@@ -3365,52 +3380,61 @@ class OperacionesControlador extends ControladorBase {
             return;
         }
 
-        if (!isset($_FILES['archivo_logo']) || !is_uploaded_file($_FILES['archivo_logo']['tmp_name'])) {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'No se recibió ningún archivo de imagen.'], 400);
-            return;
+        $usarOficial = !empty($_POST['usar_oficial']) && (string)$_POST['usar_oficial'] !== '0';
+        $urlPublica = '';
+
+        if ($usarOficial) {
+            $urlPublica = function_exists('obtenerLogoAcreditacionOficialUrl')
+                ? obtenerLogoAcreditacionOficialUrl()
+                : '/Cycsa/publico/img/sello_acreditacion_pjla_134013.png';
+        } else {
+            if (!isset($_FILES['archivo_logo']) || !is_uploaded_file($_FILES['archivo_logo']['tmp_name'])) {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'No se recibió ningún archivo de imagen.'], 400);
+                return;
+            }
+
+            $archivo = $_FILES['archivo_logo'];
+            if (($archivo['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'Error durante la subida del archivo.'], 400);
+                return;
+            }
+
+            if (($archivo['size'] ?? 0) > 5 * 1024 * 1024) {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'El archivo supera el tamaño máximo permitido (5 MB).'], 413);
+                return;
+            }
+
+            $ext = strtolower(pathinfo((string)($archivo['name'] ?? ''), PATHINFO_EXTENSION));
+            $extPermitidas = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
+            if (!in_array($ext, $extPermitidas, true)) {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'Formato no permitido. Solo se permiten imágenes PNG, JPG, WEBP o SVG.'], 415);
+                return;
+            }
+
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            $mime = finfo_file($finfo, $archivo['tmp_name']);
+            finfo_close($finfo);
+            $mimesPermitidos = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+            if ($mime !== false && !in_array($mime, $mimesPermitidos, true) && $ext !== 'svg') {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'Tipo de archivo no válido.'], 415);
+                return;
+            }
+
+            $dirDestino = dirname(__DIR__, 4) . '/publico/uploads/acreditaciones';
+            if (!is_dir($dirDestino)) {
+                mkdir($dirDestino, 0755, true);
+            }
+
+            $nombreFinal = 'acred_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+            $rutaFisica = $dirDestino . '/' . $nombreFinal;
+
+            if (!move_uploaded_file($archivo['tmp_name'], $rutaFisica)) {
+                $respuesta->enviarJson(['exito' => false, 'error' => 'No fue posible guardar el archivo en el servidor.'], 500);
+                return;
+            }
+
+            $urlPublica = '/Cycsa/publico/uploads/acreditaciones/' . $nombreFinal;
         }
-
-        $archivo = $_FILES['archivo_logo'];
-        if (($archivo['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'Error durante la subida del archivo.'], 400);
-            return;
-        }
-
-        if (($archivo['size'] ?? 0) > 5 * 1024 * 1024) {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'El archivo supera el tamaño máximo permitido (5 MB).'], 413);
-            return;
-        }
-
-        $ext = strtolower(pathinfo((string)($archivo['name'] ?? ''), PATHINFO_EXTENSION));
-        $extPermitidas = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
-        if (!in_array($ext, $extPermitidas, true)) {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'Formato no permitido. Solo se permiten imágenes PNG, JPG, WEBP o SVG.'], 415);
-            return;
-        }
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $archivo['tmp_name']);
-        finfo_close($finfo);
-        $mimesPermitidos = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
-        if ($mime !== false && !in_array($mime, $mimesPermitidos, true) && $ext !== 'svg') {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'Tipo de archivo no válido.'], 415);
-            return;
-        }
-
-        $dirDestino = dirname(__DIR__, 4) . '/publico/uploads/acreditaciones';
-        if (!is_dir($dirDestino)) {
-            mkdir($dirDestino, 0755, true);
-        }
-
-        $nombreFinal = 'acred_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
-        $rutaFisica = $dirDestino . '/' . $nombreFinal;
-
-        if (!move_uploaded_file($archivo['tmp_name'], $rutaFisica)) {
-            $respuesta->enviarJson(['exito' => false, 'error' => 'No fue posible guardar el archivo en el servidor.'], 500);
-            return;
-        }
-
-        $urlPublica = '/Cycsa/publico/uploads/acreditaciones/' . $nombreFinal;
         $idDetalle = (int)($_POST['id_detalle'] ?? 0);
 
         if ($idDetalle > 0) {
@@ -3443,6 +3467,7 @@ class OperacionesControlador extends ControladorBase {
                     ];
                 }
                 $dec['metadatos']['logo_acreditacion'] = $urlPublica;
+                $dec['metadatos']['acreditacion_activa'] = true;
                 $stmtUpd = $db->prepare("UPDATE cotizacion_detalles SET resultados_json = :json WHERE id = :id");
                 $stmtUpd->execute([
                     'json' => json_encode($dec, JSON_UNESCAPED_UNICODE),
@@ -3494,9 +3519,20 @@ class OperacionesControlador extends ControladorBase {
             $rowDet = $stmtDet->fetch(\PDO::FETCH_ASSOC);
             if ($rowDet) {
                 $dec = json_decode($rowDet['resultados_json'] ?? '', true) ?: [];
-                if (isset($dec['metadatos']) && is_array($dec['metadatos'])) {
-                    $dec['metadatos']['logo_acreditacion'] = '';
+                if (!is_array($dec)) {
+                    $dec = [];
                 }
+                if (!isset($dec['filas']) && !isset($dec['metadatos']) && !empty($dec)) {
+                    $dec = [
+                        'filas' => array_values($dec),
+                        'metadatos' => [],
+                    ];
+                }
+                if (!isset($dec['metadatos']) || !is_array($dec['metadatos'])) {
+                    $dec['metadatos'] = [];
+                }
+                $dec['metadatos']['logo_acreditacion'] = '';
+                $dec['metadatos']['acreditacion_activa'] = false;
                 $stmtUpd = $db->prepare("UPDATE cotizacion_detalles SET resultados_json = :json WHERE id = :id");
                 $stmtUpd->execute([
                     'json' => json_encode($dec, JSON_UNESCAPED_UNICODE),
@@ -4221,7 +4257,7 @@ class OperacionesControlador extends ControladorBase {
                    COALESCE(cli_inf.direccion, cli.direccion) AS cliente_direccion,
                    COALESCE(cli_inf.email, cli.email) AS cliente_email,
                    COALESCE(cli_inf.telefono, cli.telefono) AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.id AS id_hoja_asociada, hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    rm.fecha_recepcion,
@@ -4485,7 +4521,7 @@ class OperacionesControlador extends ControladorBase {
                    COALESCE(cli_inf.direccion, cli.direccion) AS cliente_direccion, 
                    COALESCE(cli_inf.email, cli.email) AS cliente_email, 
                    COALESCE(cli_inf.telefono, cli.telefono) AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    rm.fecha_recepcion,
@@ -4735,7 +4771,7 @@ class OperacionesControlador extends ControladorBase {
                    COALESCE(cli_inf.direccion, cli.direccion) AS cliente_direccion, 
                    COALESCE(cli_inf.email, cli.email) AS cliente_email, 
                    COALESCE(cli_inf.telefono, cli.telefono) AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    rm.fecha_recepcion,
@@ -4811,11 +4847,84 @@ class OperacionesControlador extends ControladorBase {
             }
         }
 
+        // Soporte de filtrado selectivo por ?informe_id=X o ?muestra_ids=1,3,5 desde Laboratorio
+        $codigoInformePdfOpcional = null;
+        $informeIdPdf = (int)($_GET['informe_id'] ?? 0);
+        $muestraIdsPdf = [];
+        $rawMIdsPdf = $_GET['muestra_ids'] ?? null;
+        if (is_string($rawMIdsPdf) && trim($rawMIdsPdf) !== '') {
+            $partesMIds = preg_split('/[\s,;]+/', trim($rawMIdsPdf), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $partesMIds), static fn($v) => $v > 0)));
+        } elseif (is_array($rawMIdsPdf)) {
+            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $rawMIdsPdf), static fn($v) => $v > 0)));
+        }
+
+        if ($informeIdPdf > 0) {
+            try {
+                $stmtInfPdf = $db->prepare("SELECT * FROM informes_rotura WHERE id = :id LIMIT 1");
+                $stmtInfPdf->execute(['id' => $informeIdPdf]);
+                $infPdfRow = $stmtInfPdf->fetch(PDO::FETCH_ASSOC);
+                if ($infPdfRow) {
+                    if (!empty($infPdfRow['numero'])) {
+                        $codigoInformePdfOpcional = (string)$infPdfRow['numero'];
+                    }
+                    if (empty($muestraIdsPdf) && !empty($infPdfRow['muestras_ids_json'])) {
+                        $decMIds = json_decode((string)$infPdfRow['muestras_ids_json'], true);
+                        if (is_array($decMIds)) {
+                            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $decMIds), static fn($v) => $v > 0)));
+                        }
+                    }
+                    if (empty($muestraIdsPdf) && ($infPdfRow['tipo'] ?? '') === 'parcial' && !empty($infPdfRow['muestra_id'])) {
+                        $muestraIdsPdf = [(int)$infPdfRow['muestra_id']];
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        if (!empty($muestraIdsPdf)) {
+            try {
+                $phPdf = implode(',', array_fill(0, count($muestraIdsPdf), '?'));
+                $stmtSelPdf = $db->prepare("
+                    SELECT rm.codigo_muestra, esp.codigo_lab
+                    FROM recepcion_muestras rm
+                    LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
+                    WHERE rm.id IN ({$phPdf})
+                    ORDER BY rm.orden_en_lote ASC, rm.id ASC
+                ");
+                $stmtSelPdf->execute($muestraIdsPdf);
+                $codsPermPdf = [];
+                foreach ($stmtSelPdf->fetchAll(PDO::FETCH_ASSOC) as $rPdf) {
+                    $c1 = strtoupper(trim((string)($rPdf['codigo_muestra'] ?? '')));
+                    $c2 = strtoupper(trim((string)($rPdf['codigo_lab'] ?? '')));
+                    if ($c1 !== '') $codsPermPdf[$c1] = true;
+                    if ($c2 !== '') {
+                        $codsPermPdf[$c2] = true;
+                        $codsPermPdf[preg_replace('/-C\d+$/i', '', $c2)] = true;
+                    }
+                }
+                if (!empty($codsPermPdf)) {
+                    $decResPdf = json_decode($detalle['resultados_json'] ?? '', true) ?: [];
+                    $filasPdfOrig = isset($decResPdf['filas']) && is_array($decResPdf['filas']) ? $decResPdf['filas'] : [];
+                    $decResPdf['filas'] = array_values(array_filter($filasPdfOrig, static function ($fila) use ($codsPermPdf): bool {
+                        if (!is_array($fila)) return false;
+                        $colCod = obtenerColumnaCodigoMuestra($fila);
+                        $c = strtoupper(trim((string)($colCod !== null ? ($fila[$colCod] ?? '') : ($fila['Código laboratorio'] ?? ($fila['codigo_lab'] ?? '')))));
+                        $cBase = preg_replace('/-C\d+$/i', '', $c);
+                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]));
+                    }));
+                    $detalle['resultados_json'] = json_encode($decResPdf, JSON_UNESCAPED_UNICODE);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         $sinLogo = !empty($_GET['sin_logo']) && (string)$_GET['sin_logo'] !== '0';
         $sinLogoAcreditacion = !empty($_GET['sin_logo_acreditacion']) && (string)$_GET['sin_logo_acreditacion'] !== '0';
         $pdfBytes = generarMatrizTecnicaPDF($detalle, $muestrasSeteadas, $columnas, '', [
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
+            'codigo_informe' => $codigoInformePdfOpcional,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);
@@ -4876,7 +4985,7 @@ class OperacionesControlador extends ControladorBase {
                    os.forma_pago, COALESCE(os.condicion_comercial, cot.condicion_comercial, 'contado') AS condicion_comercial,
                    cot.id AS id_cotizacion, cot.codigo AS cot_codigo, cot.condicion_pago, cot.condicion_comercial AS cot_condicion_comercial, cot.nombre_proyecto, cot.direccion_proyecto, cot.atencion_a,
                    cli.id AS cliente_id, cli.nombre_razon_social AS cliente_nombre, cli.direccion AS cliente_direccion, cli.email AS cliente_email, cli.telefono AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    rm.fecha_recepcion,
@@ -4977,11 +5086,84 @@ class OperacionesControlador extends ControladorBase {
         $detalle['archivo_markdown'] = $archivoMd;
         $columnas = $this->obtenerColumnasFormato($archivoMd, $detalle['descripcion_ensayo'] ?? '');
         $muestrasSeteadas = [];
+        // Soporte de filtrado selectivo por ?informe_id=X o ?muestra_ids=1,3,5 desde Laboratorio
+        $codigoInformePdfOpcional = null;
+        $informeIdPdf = (int)($_GET['informe_id'] ?? 0);
+        $muestraIdsPdf = [];
+        $rawMIdsPdf = $_GET['muestra_ids'] ?? null;
+        if (is_string($rawMIdsPdf) && trim($rawMIdsPdf) !== '') {
+            $partesMIds = preg_split('/[\s,;]+/', trim($rawMIdsPdf), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $partesMIds), static fn($v) => $v > 0)));
+        } elseif (is_array($rawMIdsPdf)) {
+            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $rawMIdsPdf), static fn($v) => $v > 0)));
+        }
+
+        if ($informeIdPdf > 0) {
+            try {
+                $stmtInfPdf = $db->prepare("SELECT * FROM informes_rotura WHERE id = :id LIMIT 1");
+                $stmtInfPdf->execute(['id' => $informeIdPdf]);
+                $infPdfRow = $stmtInfPdf->fetch(PDO::FETCH_ASSOC);
+                if ($infPdfRow) {
+                    if (!empty($infPdfRow['numero'])) {
+                        $codigoInformePdfOpcional = (string)$infPdfRow['numero'];
+                    }
+                    if (empty($muestraIdsPdf) && !empty($infPdfRow['muestras_ids_json'])) {
+                        $decMIds = json_decode((string)$infPdfRow['muestras_ids_json'], true);
+                        if (is_array($decMIds)) {
+                            $muestraIdsPdf = array_values(array_unique(array_filter(array_map('intval', $decMIds), static fn($v) => $v > 0)));
+                        }
+                    }
+                    if (empty($muestraIdsPdf) && ($infPdfRow['tipo'] ?? '') === 'parcial' && !empty($infPdfRow['muestra_id'])) {
+                        $muestraIdsPdf = [(int)$infPdfRow['muestra_id']];
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        if (!empty($muestraIdsPdf)) {
+            try {
+                $phPdf = implode(',', array_fill(0, count($muestraIdsPdf), '?'));
+                $stmtSelPdf = $db->prepare("
+                    SELECT rm.codigo_muestra, esp.codigo_lab
+                    FROM recepcion_muestras rm
+                    LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
+                    WHERE rm.id IN ({$phPdf})
+                    ORDER BY rm.orden_en_lote ASC, rm.id ASC
+                ");
+                $stmtSelPdf->execute($muestraIdsPdf);
+                $codsPermPdf = [];
+                foreach ($stmtSelPdf->fetchAll(PDO::FETCH_ASSOC) as $rPdf) {
+                    $c1 = strtoupper(trim((string)($rPdf['codigo_muestra'] ?? '')));
+                    $c2 = strtoupper(trim((string)($rPdf['codigo_lab'] ?? '')));
+                    if ($c1 !== '') $codsPermPdf[$c1] = true;
+                    if ($c2 !== '') {
+                        $codsPermPdf[$c2] = true;
+                        $codsPermPdf[preg_replace('/-C\d+$/i', '', $c2)] = true;
+                    }
+                }
+                if (!empty($codsPermPdf)) {
+                    $decResPdf = json_decode($detalle['resultados_json'] ?? '', true) ?: [];
+                    $filasPdfOrig = isset($decResPdf['filas']) && is_array($decResPdf['filas']) ? $decResPdf['filas'] : [];
+                    $decResPdf['filas'] = array_values(array_filter($filasPdfOrig, static function ($fila) use ($codsPermPdf): bool {
+                        if (!is_array($fila)) return false;
+                        $colCod = obtenerColumnaCodigoMuestra($fila);
+                        $c = strtoupper(trim((string)($colCod !== null ? ($fila[$colCod] ?? '') : ($fila['Código laboratorio'] ?? ($fila['codigo_lab'] ?? '')))));
+                        $cBase = preg_replace('/-C\d+$/i', '', $c);
+                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]));
+                    }));
+                    $detalle['resultados_json'] = json_encode($decResPdf, JSON_UNESCAPED_UNICODE);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         $sinLogo = !empty($_GET['sin_logo']) && (string)$_GET['sin_logo'] !== '0';
         $sinLogoAcreditacion = !empty($_GET['sin_logo_acreditacion']) && (string)$_GET['sin_logo_acreditacion'] !== '0';
         $pdfBytes = generarMatrizTecnicaPDF($detalle, $muestrasSeteadas, $columnas, '', [
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
+            'codigo_informe' => $codigoInformePdfOpcional,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);
@@ -5163,7 +5345,7 @@ class OperacionesControlador extends ControladorBase {
         $stmt = $db->query("
             SELECT cd.id, cd.descripcion_ensayo, cd.norma_astm, cd.resultados_json, cd.formato_reporte,
                    cd.procedimiento, cd.condiciones_muestra,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.archivo_markdown, fe.nombre AS formato_nombre, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    os.id AS id_os, os.codigo_os, os.created_at AS os_created_at, os.fecha_muestreo, os.fecha_emision AS os_fecha_emision,
                    cot.nombre_proyecto, cot.direccion_proyecto, cot.id_cliente, cot.atencion_a,
@@ -5256,7 +5438,7 @@ class OperacionesControlador extends ControladorBase {
         $stmt = $db->prepare("
             SELECT cd.id, cd.descripcion_ensayo, cd.norma_astm, cd.resultados_json, cd.formato_reporte,
                    cd.procedimiento, cd.condiciones_muestra,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.archivo_markdown, fe.nombre AS formato_nombre, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    os.id AS id_os, os.codigo_os, os.created_at AS os_created_at, os.fecha_muestreo, os.fecha_emision AS os_fecha_emision,
                    cot.nombre_proyecto, cot.direccion_proyecto, cot.id_cliente, cot.atencion_a,

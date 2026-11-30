@@ -187,7 +187,7 @@ class OperacionModelo extends ModeloBase {
             )";
         }
 
-        $sql = "SELECT cd.id, cd.id AS id_detalle, cd.descripcion_ensayo, cd.codigo_servicio, cd.norma_astm, cd.resultados_json, cd.cantidad AS cantidad, cd.cantidad AS cantidad_facturada,
+        $sql = "SELECT cd.id, cd.id AS id_detalle, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.codigo_servicio, cd.norma_astm, cd.resultados_json, cd.cantidad AS cantidad, cd.cantidad AS cantidad_facturada,
                        p.formato_id, fe.archivo_markdown, fe.nombre AS formato_nombre,
                        {$flagPermitido},
                        (SELECT COUNT(DISTINCT lm.id)
@@ -218,6 +218,9 @@ class OperacionModelo extends ModeloBase {
             $stmt->fetchAll(PDO::FETCH_ASSOC),
             static fn(array $item): bool => (int)($item['permitido'] ?? 1) === 1
         ));
+        if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+            $itemsBase = filtrarEnsayosOperativosSinLineaMensual($itemsBase);
+        }
 
         if (empty($itemsBase)) {
             return [];
@@ -424,7 +427,7 @@ class OperacionModelo extends ModeloBase {
      * Obtiene los detalles de la cotización asociados.
      */
     public function obtenerDetallesCotizacion(int $idCotizacion): array {
-        $sql = "SELECT cd.id, cd.descripcion_ensayo, cd.cantidad, cd.resultados_json, p.codigo_servicio, p.norma_astm, p.formato_id, p.nombre_comercial, fe.archivo_markdown, fe.nombre AS formato_nombre 
+        $sql = "SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.cantidad, cd.resultados_json, p.codigo_servicio, p.norma_astm, p.formato_id, p.nombre_comercial, fe.archivo_markdown, fe.nombre AS formato_nombre 
                 FROM cotizacion_detalles cd
                 LEFT JOIN productos p ON cd.id_producto = p.id
                 LEFT JOIN formatos_ensayos fe ON p.formato_id = fe.id
@@ -432,7 +435,10 @@ class OperacionModelo extends ModeloBase {
         
         $stmt = $this->db->prepare($sql);
         $stmt->execute(['id_cotizacion' => $idCotizacion]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return function_exists('filtrarEnsayosOperativosSinLineaMensual')
+            ? filtrarEnsayosOperativosSinLineaMensual($rows)
+            : $rows;
     }
 
     /**
@@ -450,7 +456,10 @@ class OperacionModelo extends ModeloBase {
                 $detalle['permitido'] = 1;
             }
             unset($detalle);
-            return array_values($detalles);
+            $salida = array_values($detalles);
+            return function_exists('filtrarEnsayosOperativosSinLineaMensual')
+                ? filtrarEnsayosOperativosSinLineaMensual($salida)
+                : $salida;
         }
 
         $habilitados = array_fill_keys($ids, true);
@@ -463,7 +472,9 @@ class OperacionModelo extends ModeloBase {
             $detalle['permitido'] = 1;
             $salida[] = $detalle;
         }
-        return $salida;
+        return function_exists('filtrarEnsayosOperativosSinLineaMensual')
+            ? filtrarEnsayosOperativosSinLineaMensual($salida)
+            : $salida;
     }
 
     /**
@@ -1194,11 +1205,25 @@ class OperacionModelo extends ModeloBase {
     public int $ultimoIdHoja = 0;
 
     /**
+     * Limpia descripcion_ensayo si apunta accidentalmente a la línea comercial de Servicio Mensual.
+     */
+    private function sanitizarHojaSolicitudRow(array $row): array {
+        if (!empty($row['descripcion_ensayo']) && function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual([
+            'id_producto' => $row['det_id_producto'] ?? ($row['id_producto'] ?? null),
+            'observaciones' => $row['det_observaciones'] ?? '',
+            'descripcion_ensayo' => $row['descripcion_ensayo'],
+        ])) {
+            $row['descripcion_ensayo'] = '';
+        }
+        return $row;
+    }
+
+    /**
      * Obtiene todas las hojas de solicitud (CYCSA-RT-FM-13) asociadas a una O/S ordenadas cronológicamente.
      */
     public function obtenerHojasSolicitudPorOS(int $idOS): array {
         $sql = "SELECT hs.*, 
-                       cd.descripcion_ensayo,
+                       cd.descripcion_ensayo, cd.id_producto AS det_id_producto, cd.observaciones AS det_observaciones,
                        COALESCE(cd.codigo_servicio, p.codigo_servicio, '') AS codigo_servicio,
                        COALESCE(p.nombre_comercial, '') AS nombre_comercial
                 FROM hojas_solicitud hs
@@ -1208,7 +1233,7 @@ class OperacionModelo extends ModeloBase {
                 ORDER BY hs.id ASC";
         $stmt = $this->db->prepare($sql);
         $stmt->execute(['id_os' => $idOS]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return array_map([$this, 'sanitizarHojaSolicitudRow'], $stmt->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /**
@@ -1216,7 +1241,7 @@ class OperacionModelo extends ModeloBase {
      */
     public function obtenerHojaSolicitudPorId(int $idHoja): ?array {
         $sql = "SELECT hs.*, 
-                       cd.descripcion_ensayo,
+                       cd.descripcion_ensayo, cd.id_producto AS det_id_producto, cd.observaciones AS det_observaciones,
                        COALESCE(cd.codigo_servicio, p.codigo_servicio, '') AS codigo_servicio,
                        COALESCE(p.nombre_comercial, '') AS nombre_comercial
                 FROM hojas_solicitud hs
@@ -1226,7 +1251,7 @@ class OperacionModelo extends ModeloBase {
         $stmt = $this->db->prepare($sql);
         $stmt->execute(['id' => $idHoja]);
         $res = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $res ?: null;
+        return $res ? $this->sanitizarHojaSolicitudRow($res) : null;
     }
 
     /**
@@ -1235,7 +1260,7 @@ class OperacionModelo extends ModeloBase {
      */
     public function obtenerHojaSolicitudPorOS(int $idOS, ?int $idHoja = null): ?array {
         $sqlBase = "SELECT hs.*, 
-                           cd.descripcion_ensayo,
+                           cd.descripcion_ensayo, cd.id_producto AS det_id_producto, cd.observaciones AS det_observaciones,
                            COALESCE(cd.codigo_servicio, p.codigo_servicio, '') AS codigo_servicio,
                            COALESCE(p.nombre_comercial, '') AS nombre_comercial
                     FROM hojas_solicitud hs
@@ -1246,13 +1271,13 @@ class OperacionModelo extends ModeloBase {
             $stmt->execute(['id' => $idHoja, 'id_os' => $idOS]);
             $res = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($res) {
-                return $res;
+                return $this->sanitizarHojaSolicitudRow($res);
             }
         }
         $stmt = $this->db->prepare("$sqlBase WHERE hs.id_os = :id_os ORDER BY hs.id DESC LIMIT 1");
         $stmt->execute(['id_os' => $idOS]);
         $res = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $res ?: null;
+        return $res ? $this->sanitizarHojaSolicitudRow($res) : null;
     }
 
     /**
@@ -1449,6 +1474,9 @@ class OperacionModelo extends ModeloBase {
                 $numsThisHoja = [];
                 foreach ($muestrasPreviasThisHoja as $mph) {
                     $nomPrev = trim($mph['nombre_muestra'] ?? ($mph['codigo_muestra'] ?? ''));
+                    if (str_ends_with(strtoupper($nomPrev), '-CR')) {
+                        continue;
+                    }
                     if (preg_match('/^' . preg_quote($prefijoParaAsignar, '/') . '-(\d+)-(?:' . $anioActual . '|' . $anioShort . ')$/i', $nomPrev, $matOld)) {
                         $numsThisHoja[(int)$matOld[1]] = true;
                     }
@@ -1456,11 +1484,23 @@ class OperacionModelo extends ModeloBase {
                 $numerosUsados = array_values(array_diff($numerosUsados, array_keys($numsThisHoja)));
             }
 
-            // Si alguna muestra viene vacía, con placeholder o si su código ya está ocupado en la BD por otra hoja
+            // Separar validación de muestras normales vs réplicas internas (-CR) para que las réplicas nunca consuman un correlativo nuevo
+            $esFilaReplicaRT = static function (array $mItem): bool {
+                $nomCheck = trim((string)($mItem['nombre_muestra'] ?? ($mItem['codigo_muestra'] ?? '')));
+                return !empty($mItem['es_replica']) || str_ends_with(strtoupper($nomCheck), '-CR');
+            };
+
             $requiereReasignacion = false;
             $numerosEnLote = [];
+            $codigosNormalesLote = [];
             foreach ($muestras as $m) {
-                $nombre = trim($m['nombre_muestra'] ?? ($m['codigo_muestra'] ?? ''));
+                if (!is_array($m)) {
+                    continue;
+                }
+                $nombre = trim((string)($m['nombre_muestra'] ?? ($m['codigo_muestra'] ?? '')));
+                if ($esFilaReplicaRT($m)) {
+                    continue;
+                }
                 if (empty($nombre) || preg_match('/^(muestra|m-|mc-0*1?$|ms-0*1?$|cilindro)/i', $nombre)) {
                     $requiereReasignacion = true;
                     break;
@@ -1472,24 +1512,86 @@ class OperacionModelo extends ModeloBase {
                         break;
                     }
                     $numerosEnLote[] = $num;
+                    $codigosNormalesLote[strtoupper($nombre)] = strtoupper($nombre);
                 } else {
                     $requiereReasignacion = true;
                     break;
                 }
             }
 
+            $mapaRenumeracion = [];
             if ($requiereReasignacion || empty($muestras)) {
                 $siguienteDisponible = $siguienteConsecutivo;
                 foreach ($muestras as &$m) {
+                    if (!is_array($m) || $esFilaReplicaRT($m)) {
+                        continue;
+                    }
+                    $nomAnterior = strtoupper(trim((string)($m['nombre_muestra'] ?? ($m['codigo_muestra'] ?? ''))));
                     while (in_array($siguienteDisponible, $numerosUsados, true)) {
                         $siguienteDisponible++;
                     }
-                    $m['nombre_muestra'] = sprintf("{$prefijoParaAsignar}-%04d-%02d", $siguienteDisponible, $anioShort);
+                    $nuevoCodigo = sprintf("{$prefijoParaAsignar}-%04d-%02d", $siguienteDisponible, $anioShort);
+                    $m['nombre_muestra'] = $nuevoCodigo;
+                    if ($nomAnterior !== '') {
+                        $mapaRenumeracion[$nomAnterior] = $nuevoCodigo;
+                    }
+                    $codigosNormalesLote[strtoupper($nuevoCodigo)] = $nuevoCodigo;
                     $numerosUsados[] = $siguienteDisponible;
                     $siguienteDisponible++;
                 }
                 unset($m);
             }
+
+            // Normalizar y vincular réplicas (-CR) a su muestra origen real (sin duplicados y sin consumir correlativo)
+            $muestrasNormalizadasFinal = [];
+            $replicasYaIncluidas = [];
+            $codigosNormalesCanon = [];
+            foreach ($muestras as $mNorm) {
+                if (!is_array($mNorm) || $esFilaReplicaRT($mNorm)) {
+                    continue;
+                }
+                $cNorm = strtoupper(trim((string)($mNorm['nombre_muestra'] ?? ($mNorm['codigo_muestra'] ?? ''))));
+                if ($cNorm !== '') {
+                    $codigosNormalesCanon[$cNorm] = $cNorm;
+                }
+            }
+            foreach ($muestras as $mItem) {
+                if (!is_array($mItem)) {
+                    continue;
+                }
+                if (!$esFilaReplicaRT($mItem)) {
+                    $mItem['es_replica'] = 0;
+                    unset($mItem['muestra_origen']);
+                    $muestrasNormalizadasFinal[] = $mItem;
+                    continue;
+                }
+                $nomRepRaw = trim((string)($mItem['nombre_muestra'] ?? ($mItem['codigo_muestra'] ?? '')));
+                $origRaw = trim((string)($mItem['muestra_origen'] ?? preg_replace('/-CR$/i', '', $nomRepRaw)));
+                $origUpper = strtoupper($origRaw);
+                if (isset($mapaRenumeracion[$origUpper])) {
+                    $origCanon = $mapaRenumeracion[$origUpper];
+                } elseif (isset($codigosNormalesCanon[$origUpper])) {
+                    $origCanon = $codigosNormalesCanon[$origUpper];
+                } else {
+                    // Fallback: asignar a la primera muestra normal del lote que aún no tenga réplica
+                    $origCanon = '';
+                    foreach ($codigosNormalesCanon as $cand) {
+                        if (!isset($replicasYaIncluidas[$cand])) {
+                            $origCanon = $cand;
+                            break;
+                        }
+                    }
+                }
+                if ($origCanon === '' || isset($replicasYaIncluidas[$origCanon])) {
+                    continue;
+                }
+                $replicasYaIncluidas[$origCanon] = true;
+                $mItem['nombre_muestra'] = $origCanon . '-CR';
+                $mItem['es_replica'] = 1;
+                $mItem['muestra_origen'] = $origCanon;
+                $muestrasNormalizadasFinal[] = $mItem;
+            }
+            $muestras = $muestrasNormalizadasFinal;
             $muestrasJson = json_encode($muestras);
 
             if ($existing) {
@@ -2172,7 +2274,9 @@ class OperacionModelo extends ModeloBase {
             foreach ($muestrasDeclaradasRT as $idx => $mDecl) {
                 $nombreCampo = trim((string)($mDecl['nombre_muestra'] ?? ('M-' . ($idx + 1))));
                 $codKeyDecl = strtoupper($nombreCampo);
-                $hsdInfo = $mapaHsdPorCodigo[$codKeyDecl] ?? [];
+                $esReplicaDecl = !empty($mDecl['es_replica']) || str_ends_with($codKeyDecl, '-CR');
+                $codOrigKey = $esReplicaDecl ? strtoupper(trim((string)($mDecl['muestra_origen'] ?? preg_replace('/-CR$/i', '', $nombreCampo)))) : '';
+                $hsdInfo = $mapaHsdPorCodigo[$codKeyDecl] ?? ($esReplicaDecl && $codOrigKey !== '' ? ($mapaHsdPorCodigo[$codOrigKey] ?? []) : []);
                 $detIdMuestra = !empty($hsdInfo['id_detalle_cotizacion'])
                     ? (int)$hsdInfo['id_detalle_cotizacion']
                     : (!empty($mDecl['id_detalle_cotizacion']) ? (int)$mDecl['id_detalle_cotizacion'] : $idDetalleCotizacion);
@@ -2189,6 +2293,9 @@ class OperacionModelo extends ModeloBase {
                     : (!empty($mDecl['plantilla_id']) ? (int)$mDecl['plantilla_id'] : $plantillaIdHoja);
 
                 $recDec = !empty($hsdInfo['datos_recepcion_json']) ? (json_decode((string)$hsdInfo['datos_recepcion_json'], true) ?: []) : [];
+                if (empty($recDec) && $esReplicaDecl && $codOrigKey !== '' && !empty($mapaHsdPorCodigo[$codOrigKey]['datos_recepcion_json'])) {
+                    $recDec = json_decode((string)$mapaHsdPorCodigo[$codOrigKey]['datos_recepcion_json'], true) ?: [];
+                }
                 $fMoldeoM = !empty($recDec['Fecha de Fabricación'])
                     ? date('Y-m-d', strtotime((string)$recDec['Fecha de Fabricación']))
                     : (!empty($hoja['fecha_hora_toma_muestra']) ? date('Y-m-d', strtotime((string)$hoja['fecha_hora_toma_muestra'])) : date('Y-m-d'));
@@ -2201,7 +2308,8 @@ class OperacionModelo extends ModeloBase {
                     'tipo_muestra' => $tipoMuestraCalculado,
                     'id_cilindro' => $nombreCampo,
                     'codigo_campo' => $nombreCampo,
-                    'is_qa_qc' => 0,
+                    'is_qa_qc' => $esReplicaDecl ? 1 : 0,
+                    'replica_codigo' => $esReplicaDecl ? '-CR' : null,
                     'nombre_lote' => $descLote,
                     'fecha_moldeo' => $fMoldeoM,
                     'diseno_resistencia' => $disenoM,

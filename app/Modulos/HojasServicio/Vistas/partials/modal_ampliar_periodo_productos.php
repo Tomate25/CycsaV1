@@ -68,7 +68,7 @@
             <!-- SECCIÓN 2: MODIFICAR PRODUCTOS EXISTENTES -->
             <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:14px 16px; margin-bottom:16px;">
                 <div style="font-size:13.5px; font-weight:700; color:#1F3864; border-bottom:1px solid #f1f5f9; padding-bottom:8px; margin-bottom:10px;">
-                    <i class="fa-solid fa-pen-to-square"></i> 2. Productos / Ensayos Actuales de la O/S (Modificar cantidades o descripción)
+                    <i class="fa-solid fa-pen-to-square"></i> 2. Productos / Ensayos Actuales de la O/S (Modificar cantidades, descripción o quitar)
                 </div>
                 <div style="overflow-x:auto;">
                     <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
@@ -78,6 +78,7 @@
                                 <th style="padding:7px 8px; text-align:left; border-bottom:1px solid #cbd5e1;">Descripción del Producto / Ensayo</th>
                                 <th style="padding:7px 8px; text-align:center; width:90px; border-bottom:1px solid #cbd5e1;">Unidad</th>
                                 <th style="padding:7px 8px; text-align:center; width:100px; border-bottom:1px solid #cbd5e1;">Cantidad</th>
+                                <th style="padding:7px 8px; text-align:center; width:86px; border-bottom:1px solid #cbd5e1;">Quitar</th>
                             </tr>
                         </thead>
                         <tbody id="amp_hs_tbody_existentes">
@@ -159,7 +160,8 @@ window.ampHsState = {
     detallesExistentes: [],
     catalogoProductos: [],
     ampliacionesHistorial: [],
-    productosNuevos: []
+    productosNuevos: [],
+    idsQuitar: {}
 };
 
 function actualizarPanelPeriodoSidebarHS(data) {
@@ -228,28 +230,9 @@ function abrirModalAmpliarPeriodoProductosHS() {
     document.getElementById('amp_hs_motivo').value = '';
     recalcularFechaFinAmpliacionHS();
 
-    // Render productos existentes
-    const tbodyEx = document.getElementById('amp_hs_tbody_existentes');
-    tbodyEx.innerHTML = '';
-    if (st.detallesExistentes.length > 0) {
-        st.detallesExistentes.forEach((d, idx) => {
-            const tr = document.createElement('tr');
-            tr.setAttribute('data-id-detalle', d.id);
-            tr.innerHTML = `
-                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
-                <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9;">
-                    <input type="text" class="amp-ex-desc" value="${escapeHtmlAmpHS(d.descripcion_ensayo || '')}" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
-                </td>
-                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; color:#64748b;">${escapeHtmlAmpHS(d.unidad_medida || 'Unidad')}</td>
-                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
-                    <input type="number" class="amp-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">
-                </td>
-            `;
-            tbodyEx.appendChild(tr);
-        });
-    } else {
-        tbodyEx.innerHTML = '<tr><td colspan="4" style="padding:12px; text-align:center; color:#94a3b8;">No hay productos registrados en la cotización de esta O/S.</td></tr>';
-    }
+    // Render productos existentes (con opción Quitar / Deshacer)
+    st.idsQuitar = {};
+    renderProductosExistentesAmpHS();
 
     // Reset nuevos productos y poblar catálogo
     st.productosNuevos = [];
@@ -274,6 +257,47 @@ function abrirModalAmpliarPeriodoProductosHS() {
     }
 
     modal.style.display = 'flex';
+}
+
+function renderProductosExistentesAmpHS() {
+    const st = window.ampHsState;
+    const tbodyEx = document.getElementById('amp_hs_tbody_existentes');
+    if (!tbodyEx) return;
+    tbodyEx.innerHTML = '';
+    if (st.detallesExistentes.length > 0) {
+        st.detallesExistentes.forEach((d, idx) => {
+            const quitado = !!st.idsQuitar[d.id];
+            const tr = document.createElement('tr');
+            tr.setAttribute('data-id-detalle', d.id);
+            tr.style.background = quitado ? '#fef2f2' : '#ffffff';
+            const strike = quitado ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;' : '';
+            tr.innerHTML = `
+                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
+                <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9;">
+                    <input type="text" class="amp-ex-desc" value="${escapeHtmlAmpHS(d.descripcion_ensayo || '')}" ${quitado ? 'disabled' : ''} style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; box-sizing:border-box; ${strike}">
+                </td>
+                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; color:#64748b;">${escapeHtmlAmpHS(d.unidad_medida || 'Unidad')}</td>
+                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
+                    <input type="number" class="amp-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">
+                </td>
+                <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
+                    <button type="button" onclick="toggleQuitarProductoAmpHS(${d.id})" style="padding:4px 8px; border-radius:5px; border:1px solid ${quitado ? '#94a3b8' : '#fca5a5'}; background:${quitado ? '#f1f5f9' : '#fee2e2'}; color:${quitado ? '#334155' : '#991b1b'}; font-size:11px; font-weight:700; cursor:pointer;">${quitado ? 'Deshacer' : 'Quitar'}</button>
+                </td>
+            `;
+            tbodyEx.appendChild(tr);
+        });
+    } else {
+        tbodyEx.innerHTML = '<tr><td colspan="5" style="padding:12px; text-align:center; color:#94a3b8;">No hay productos registrados en la cotización de esta O/S.</td></tr>';
+    }
+}
+
+function toggleQuitarProductoAmpHS(idDet) {
+    if (window.ampHsState.idsQuitar[idDet]) {
+        delete window.ampHsState.idsQuitar[idDet];
+    } else {
+        window.ampHsState.idsQuitar[idDet] = true;
+    }
+    renderProductosExistentesAmpHS();
 }
 
 function cerrarModalAmpliarPeriodoProductosHS() {
@@ -386,12 +410,14 @@ function guardarAmpliacionPeriodoProductosHS() {
     const productosModificar = [];
     document.querySelectorAll('#amp_hs_tbody_existentes tr[data-id-detalle]').forEach(tr => {
         const idDet = parseInt(tr.getAttribute('data-id-detalle') || '0', 10);
+        if (idDet <= 0 || st.idsQuitar[idDet]) return;
         const desc = tr.querySelector('.amp-ex-desc')?.value?.trim() || '';
         const cant = parseFloat(tr.querySelector('.amp-ex-cant')?.value || '1');
-        if (idDet > 0 && !isNaN(cant) && cant > 0) {
+        if (!isNaN(cant) && cant > 0) {
             productosModificar.push({ id_detalle: idDet, descripcion_ensayo: desc, cantidad: cant });
         }
     });
+    const productosQuitar = Object.keys(st.idsQuitar || {}).map(k => parseInt(k, 10)).filter(n => n > 0);
 
     const csrfInput = document.querySelector('#form-hoja-solicitud input[name="csrf_token"]') || document.querySelector('input[name="csrf_token"]');
     const csrfToken = csrfInput ? csrfInput.value : '';
@@ -406,7 +432,8 @@ function guardarAmpliacionPeriodoProductosHS() {
         periodicidad: document.getElementById('amp_hs_periodicidad')?.value || 'Mensual',
         motivo: document.getElementById('amp_hs_motivo')?.value?.trim() || '',
         productos_modificar: productosModificar,
-        productos_agregar: st.productosNuevos
+        productos_agregar: st.productosNuevos,
+        productos_quitar: productosQuitar
     };
 
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...'; }

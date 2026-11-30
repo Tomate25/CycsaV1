@@ -180,6 +180,26 @@ class DistribuidorMuestrasRtfm13Test extends TestCase {
         $this->assertContains($this->idDetProd1, $detIds);
         $this->assertContains($this->idDetProd2, $detIds);
         $this->assertContains($this->idDetProd3, $detIds);
+
+        // Tampoco debe aparecer ni contarse en os_referencia.ensayos, ensayos_disponibles_os, detalles_cotizacion_os ni total_contratado
+        $osRefEns = $resp->jsonRespuesta['os_referencia']['ensayos'] ?? [];
+        $this->assertCount(3, $osRefEns, 'os_referencia.ensayos en RT-FM-13 no debe incluir la línea comercial mensual.');
+        $this->assertNotContains($this->idDetComercial, array_map(static fn($e) => (int)($e['id'] ?? 0), $osRefEns));
+
+        $ensDisp = $resp->jsonRespuesta['ensayos_disponibles_os'] ?? [];
+        $this->assertCount(3, $ensDisp, 'ensayos_disponibles_os no debe incluir la línea comercial mensual.');
+        $this->assertNotContains($this->idDetComercial, array_map(static fn($e) => (int)($e['id_detalle'] ?? 0), $ensDisp));
+
+        $detsCotOs = $resp->jsonRespuesta['detalles_cotizacion_os'] ?? [];
+        $this->assertCount(3, $detsCotOs, 'detalles_cotizacion_os no debe incluir la línea comercial mensual.');
+        $this->assertNotContains($this->idDetComercial, array_map(static fn($e) => (int)($e['id'] ?? 0), $detsCotOs));
+
+        $this->assertEquals(3, $resp->jsonRespuesta['total_contratado'] ?? 0, 'total_contratado no debe sumar la línea comercial mensual.');
+        $this->assertStringNotContainsStringIgnoringCase(
+            'Servicio mensual de laboratorio',
+            (string)($resp->jsonRespuesta['hoja']['descripcion_ensayo'] ?? ''),
+            'hoja.descripcion_ensayo en RT-FM-13 no debe tomar la línea comercial mensual.'
+        );
     }
 
     public function testDistribuir16MuestrasEn3ProductosPropagaATodoElFlujo(): void {
@@ -252,5 +272,130 @@ class DistribuidorMuestrasRtfm13Test extends TestCase {
         $this->assertContains($this->idDetProd1, $matDets);
         $this->assertContains($this->idDetProd2, $matDets);
         $this->assertContains($this->idDetProd3, $matDets);
+
+        // 3. Verificar que Datos de Recepción excluye la línea comercial mensual de productos_os
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['id_hoja' => $idHoja, 'id_os' => $this->idOS];
+        $respRec = new RespuestaCapturaDistribuidor();
+        $this->controlador->datosRecepcionAjax(new Peticion(), $respRec);
+        $this->assertSame('success', $respRec->jsonRespuesta['status'] ?? null);
+        $prodsRec = $respRec->jsonRespuesta['productos_os'] ?? [];
+        $this->assertCount(3, $prodsRec);
+        $this->assertNotContains($this->idDetComercial, array_map(static fn($p) => (int)($p['id_detalle_cotizacion'] ?? 0), $prodsRec));
+
+        // 4. Verificar que OperacionModelo::obtenerItemsOS excluye la línea comercial mensual
+        $itemsOp = $this->opModelo->obtenerItemsOS($this->idOS);
+        $this->assertCount(3, $itemsOp);
+        $this->assertNotContains($this->idDetComercial, array_map(static fn($i) => (int)($i['id'] ?? 0), $itemsOp));
+
+        // 5. Verificar que la Hoja RT-FM-60 muestra los ensayos reales asignados por muestra y NUNCA el texto de servicio mensual
+        $_SESSION['permisos']['laboratorio'] = ['ver' => 1, 'crear_editar' => 1];
+        $_GET = ['id_hoja' => $idHoja];
+        $labCtrl = new \Cycsa\Modulos\Operaciones\Controladores\LaboratorioControlador();
+        ob_start();
+        $labCtrl->imprimirHojaSolicitud(new Peticion(), new RespuestaCapturaDistribuidor());
+        $htmlFm60 = (string)ob_get_clean();
+
+        $this->assertStringNotContainsStringIgnoringCase('Servicio mensual de laboratorio', $htmlFm60, 'RT-FM-60 no debe mostrar la línea comercial de servicio mensual.');
+        $this->assertStringContainsString('Producto Técnico A (Concreto)', $htmlFm60);
+        $this->assertStringContainsString('Producto Técnico B (Compactación)', $htmlFm60);
+        $this->assertStringContainsString('Producto Técnico C (Granulometría)', $htmlFm60);
+        $muestrasGuardadasHoja = json_decode((string)($hojas[0]['muestras_json'] ?? '[]'), true) ?: [];
+        $this->assertCount(16, $muestrasGuardadasHoja);
+        $this->assertStringContainsString((string)$muestrasGuardadasHoja[0]['nombre_muestra'], $htmlFm60);
+        $this->assertStringContainsString((string)$muestrasGuardadasHoja[15]['nombre_muestra'], $htmlFm60);
+    }
+
+    public function testReplicasDesdeRtfm13SeGuardanSinConsumirCorrelativoYSePropaganALabYFm60(): void {
+        // Verificar que los controles de cantidad y toggle de réplicas (-CR) estén en el distribuidor y ambos modales RT-FM-13
+        $partial = (string)file_get_contents(__DIR__ . '/../../app/Modulos/HojasServicio/Vistas/partials/distribuidor_muestras_productos_rtfm13.php');
+        $vistaOS = (string)file_get_contents(__DIR__ . '/../../app/Modulos/OrdenesServicio/Vistas/index.php');
+        $vistaHS = (string)file_get_contents(__DIR__ . '/../../app/Modulos/HojasServicio/Vistas/index.php');
+        $this->assertStringContainsString('dist_total_replicas_input', $partial);
+        $this->assertStringContainsString('aplicarCantidadReplicasRTFM13', $partial);
+        $this->assertStringContainsString('toggleReplicaFilaRTFM13', $vistaOS);
+        $this->assertStringContainsString('toggleReplicaFilaRTFM13', $vistaHS);
+
+        // Enviar 4 muestras normales + 2 réplicas (-CR) definidas desde el RT-FM-13
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOS,
+            'id_hoja' => 0,
+            'id_detalle_cotizacion' => '',
+            'numero_registro' => '9917',
+            'fecha_hora_llegada_laboratorio' => date('Y-m-d\TH:i'),
+            'nombre_empresa_o_cliente' => 'Cliente Distribuidor 16 Muestras',
+            'direccion_proyecto' => 'Proyecto Réplicas RT-FM-13',
+            'nombre_persona_entrega_muestra' => 'Ingeniero Obra',
+            'procedencia_punto_muestreo' => 'Frente Sur',
+            'nombre_persona_toma_muestra' => 'Brigada 2',
+            'fecha_hora_toma_muestra' => date('Y-m-d H:i'),
+            'nombre_recibe_cycsa' => 'Recepción CYCSA',
+            'm_nombre' => ['MS-8101-26', 'MS-8101-26-CR', 'MS-8102-26', 'MS-8103-26', 'MS-8103-26-CR', 'MS-8104-26'],
+            'm_es_replica' => ['0', '1', '0', '0', '1', '0'],
+            'm_muestra_origen' => ['', 'MS-8101-26', '', '', 'MS-8103-26', ''],
+            'm_desc' => ['Columna 1', 'Columna 1', 'Columna 2', 'Viga 1', 'Viga 1', 'Viga 2'],
+            'm_info' => ['7 días', '7 días', '7 días', '14 días', '14 días', '14 días'],
+            'm_detalle_cotizacion' => [
+                (string)$this->idDetProd1, (string)$this->idDetProd1,
+                (string)$this->idDetProd1, (string)$this->idDetProd3,
+                (string)$this->idDetProd3, (string)$this->idDetProd3,
+            ],
+            'm_ensayo_id' => [
+                (string)$this->idProd1, (string)$this->idProd1,
+                (string)$this->idProd1, (string)$this->idProd3,
+                (string)$this->idProd3, (string)$this->idProd3,
+            ],
+        ];
+
+        $resp = new RespuestaCapturaDistribuidor();
+        $this->controlador->guardarHojaSolicitud(new Peticion(), $resp);
+        $this->assertEmpty($_SESSION['error'] ?? null, 'Error guardando hoja con réplicas: ' . (string)($_SESSION['error'] ?? ''));
+
+        $hojas = $this->opModelo->obtenerHojasSolicitudPorOS($this->idOS);
+        $this->assertCount(1, $hojas);
+        $hoja = $hojas[0];
+        $idHoja = (int)$hoja['id'];
+
+        $muestrasJson = json_decode((string)($hoja['muestras_json'] ?? '[]'), true) ?: [];
+        $this->assertCount(6, $muestrasJson, 'Deben persistirse las 4 muestras normales y las 2 réplicas (-CR).');
+
+        $normales = array_values(array_filter($muestrasJson, static fn($m) => empty($m['es_replica'])));
+        $replicas = array_values(array_filter($muestrasJson, static fn($m) => !empty($m['es_replica'])));
+        $this->assertCount(4, $normales);
+        $this->assertCount(2, $replicas);
+        $this->assertSame($normales[0]['nombre_muestra'] . '-CR', $replicas[0]['nombre_muestra']);
+        $this->assertSame($normales[2]['nombre_muestra'] . '-CR', $replicas[1]['nombre_muestra']);
+
+        // Verificar que hojas_solicitud_detalles guardó las 6 filas incluyendo las 2 -CR con su producto real
+        $stmtHsd = $this->db->prepare("SELECT codigo_muestra, id_detalle_cotizacion FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = ? ORDER BY orden ASC, id ASC");
+        $stmtHsd->execute([$idHoja]);
+        $hsdRows = $stmtHsd->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(6, $hsdRows);
+        $this->assertSame($replicas[0]['nombre_muestra'], $hsdRows[1]['codigo_muestra']);
+        $this->assertSame($this->idDetProd1, (int)$hsdRows[1]['id_detalle_cotizacion']);
+        $this->assertSame($replicas[1]['nombre_muestra'], $hsdRows[4]['codigo_muestra']);
+        $this->assertSame($this->idDetProd3, (int)$hsdRows[4]['id_detalle_cotizacion']);
+
+        // Verificar Hoja RT-FM-60 incluye las réplicas -CR con su ensayo real
+        $_SESSION['permisos']['laboratorio'] = ['ver' => 1, 'crear_editar' => 1];
+        $_GET = ['id_hoja' => $idHoja];
+        $labCtrl = new \Cycsa\Modulos\Operaciones\Controladores\LaboratorioControlador();
+        ob_start();
+        $labCtrl->imprimirHojaSolicitud(new Peticion(), new RespuestaCapturaDistribuidor());
+        $htmlFm60 = (string)ob_get_clean();
+        $this->assertStringContainsString((string)$replicas[0]['nombre_muestra'], $htmlFm60);
+        $this->assertStringContainsString((string)$replicas[1]['nombre_muestra'], $htmlFm60);
+        $this->assertStringNotContainsStringIgnoringCase('Servicio mensual de laboratorio', $htmlFm60);
+
+        // Verificar ingreso a Laboratorio crea filas con is_qa_qc = 1 y replica_codigo = '-CR'
+        $resIng = $this->opModelo->ingresarMuestrasHojaALaboratorio($this->idOS, $idHoja, 1, false);
+        $this->assertTrue((bool)($resIng['ok'] ?? false), 'Ingreso a laboratorio con réplicas debe completarse.');
+        $stmtRm = $this->db->prepare("SELECT codigo_muestra, is_qa_qc, replica_codigo FROM recepcion_muestras WHERE id_hoja = ? ORDER BY id ASC");
+        $stmtRm->execute([$idHoja]);
+        $rmRows = $stmtRm->fetchAll(PDO::FETCH_ASSOC);
+        $rmReplicas = array_values(array_filter($rmRows, static fn($r) => (int)($r['is_qa_qc'] ?? 0) === 1 && ($r['replica_codigo'] ?? '') === '-CR'));
+        $this->assertCount(2, $rmReplicas, 'Laboratorio debe recibir exactamente 2 réplicas marcadas como is_qa_qc=1 y replica_codigo=-CR.');
     }
 }

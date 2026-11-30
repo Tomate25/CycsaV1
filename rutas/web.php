@@ -289,6 +289,7 @@ $app->enrutador->post('/laboratorio/registrar-rotura', [LaboratorioControlador::
 $app->enrutador->post('/laboratorio/registrar-roturas-lote', [LaboratorioControlador::class, 'registrarRoturasLote'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/guardar-ruptura', [LaboratorioControlador::class, 'guardarRuptura'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/generar-informe-parcial', [LaboratorioControlador::class, 'generarInformeParcial'], [AuthMiddleware::class]);
+$app->enrutador->post('/laboratorio/generar-informe-seleccion', [LaboratorioControlador::class, 'generarInformeSeleccion'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/procesar-revision-informe', [LaboratorioControlador::class, 'procesarRevisionInforme'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/generar-informe-consolidado', [LaboratorioControlador::class, 'generarInformeConsolidado'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/generar-informe-consolidado-lote', [LaboratorioControlador::class, 'generarInformeConsolidadoLote'], [AuthMiddleware::class]);

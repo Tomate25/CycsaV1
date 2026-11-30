@@ -75,12 +75,33 @@ class ConfiguracionControlador extends ControladorBase {
         foreach (['codigo_formato', 'version_documento', 'titulo_informe', 'ensayo_titulo', 'firmante_nombre', 'firmante_cargo'] as $obligatorio) {
             if ($config[$obligatorio] === '') throw new \InvalidArgumentException("El campo {$obligatorio} es obligatorio.");
         }
+        foreach (['firmante_izq_nombre' => 150, 'firmante_izq_cargo' => 150] as $campoOpt => $limOpt) {
+            if (array_key_exists($campoOpt, $entrada)) {
+                $valOpt = is_string($entrada[$campoOpt]) ? trim($entrada[$campoOpt]) : '';
+                if (mb_strlen($valOpt) > $limOpt) {
+                    throw new \InvalidArgumentException("El campo {$campoOpt} excede el límite.");
+                }
+                $config[$campoOpt] = $valOpt;
+            }
+        }
         if (!preg_match('/^[A-Za-z0-9._-]+$/', $config['version_documento'])) {
             throw new \InvalidArgumentException('Versión documental inválida.');
         }
 
         $orientacion = strtolower(trim((string)($entrada['orientacion'] ?? ($actual['orientacion'] ?? 'horizontal'))));
         $config['orientacion'] = in_array($orientacion, ['vertical', 'horizontal'], true) ? $orientacion : 'horizontal';
+
+        if (array_key_exists('es_acreditado', $entrada)) {
+            $rawAcred = $entrada['es_acreditado'];
+            if (is_bool($rawAcred)) {
+                $config['es_acreditado'] = $rawAcred;
+            } else {
+                $strAcred = mb_strtolower(trim((string)$rawAcred), 'UTF-8');
+                $config['es_acreditado'] = in_array($strAcred, ['1', 'true', 'si', 'sí', 'acreditado', 'yes'], true);
+            }
+        } elseif (!array_key_exists('es_acreditado', $config)) {
+            $config['es_acreditado'] = false;
+        }
 
         $columnas = $entrada['columns'] ?? null;
         if (!is_array($columnas) || !array_is_list($columnas) || count($columnas) < 1 || count($columnas) > 60) {

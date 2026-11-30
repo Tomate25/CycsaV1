@@ -1285,6 +1285,312 @@ class RoturasModelo {
     }
 
     /**
+     * Asegura que `informes_rotura` soporte `muestras_ids_json` y códigos oficiales `CYCSA-INF-...` extensos.
+     */
+    public function asegurarEsquemaSeleccionInformes(): bool {
+        try {
+            $colSel = $this->db->query("SHOW COLUMNS FROM `informes_rotura` LIKE 'muestras_ids_json'")->fetch(PDO::FETCH_ASSOC);
+            if (!$colSel) {
+                $ruta046 = dirname(__DIR__, 4) . '/database/migrations/046_informes_rotura_seleccion_muestras.php';
+                if (file_exists($ruta046)) {
+                    require_once $ruta046;
+                    if (function_exists('ejecutarMigracion046')) {
+                        ejecutarMigracion046($this->db);
+                    }
+                } else {
+                    $this->db->exec("ALTER TABLE `informes_rotura` MODIFY COLUMN `numero` VARCHAR(255) NOT NULL");
+                    $this->db->exec("ALTER TABLE `informes_rotura` ADD COLUMN `muestras_ids_json` TEXT NULL AFTER `plan_edad_id`");
+                }
+            }
+            return true;
+        } catch (\Throwable $e) {
+            error_log('RoturasModelo::asegurarEsquemaSeleccionInformes error: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Analiza una lista de códigos de muestra (ej. MC-0001-26, MC-0003-26) y determina si son
+     * 'unica', 'consecutivo' (rango con guion) o 'no_consecutivo' (salteadas con comas).
+     */
+    public static function clasificarSecuenciaCodigosMuestra(array $codigos): string {
+        $codigosLimpios = array_values(array_filter(array_map('trim', $codigos), static fn($c) => $c !== ''));
+        if (count($codigosLimpios) <= 1) {
+            return 'unica';
+        }
+        $grupos = [];
+        foreach ($codigosLimpios as $cod) {
+            if (preg_match('/([A-Za-z]{2,3})[-_](\d+)(?:[-_](\d{2,4}))?/i', $cod, $m)) {
+                $clave = strtoupper($m[1]) . '-' . (!empty($m[3]) ? substr($m[3], -2) : date('y'));
+                $grupos[$clave][] = (int)$m[2];
+            }
+        }
+        if (empty($grupos)) {
+            return 'no_consecutivo';
+        }
+        if (count($grupos) > 1) {
+            return 'no_consecutivo';
+        }
+        $nums = array_values(array_unique(reset($grupos)));
+        sort($nums, SORT_NUMERIC);
+        if (count($nums) <= 1) {
+            return 'unica';
+        }
+        for ($i = 0; $i < count($nums) - 1; $i++) {
+            if ($nums[$i + 1] !== $nums[$i] + 1) {
+                return 'no_consecutivo';
+            }
+        }
+        return 'consecutivo';
+    }
+
+    /**
+     * Genera un informe oficial en Laboratorio para un conjunto específico de muestras con resultados
+     * seleccionadas por el usuario (consecutivas o salteadas).
+     *
+     * El número del informe sigue la norma institucional CYCSA (`generarCodigoInformeEnsayo`):
+     * - Muestra única: CYCSA-INF-MC-0001-26
+     * - Consecutivas: CYCSA-INF-MC-0001-0004-26
+     * - No consecutivas (salteadas): CYCSA-INF-MC-0001, 0003, 0005-26
+     */
+    public function generarInformeSeleccionMuestras(int $idHoja, array $muestraIds, int $usuarioId): array {
+        if ($idHoja <= 0) {
+            return ['exito' => false, 'mensaje' => 'Identificador de hoja de trabajo no válido.'];
+        }
+        if ($usuarioId <= 0) {
+            return ['exito' => false, 'mensaje' => 'Sesión de usuario no válida para emitir el informe.'];
+        }
+
+        $idsLimpios = array_values(array_unique(array_filter(array_map('intval', $muestraIds), static fn($v) => $v > 0)));
+        if (empty($idsLimpios)) {
+            return ['exito' => false, 'mensaje' => 'Seleccione al menos una muestra con resultados para generar el informe.'];
+        }
+
+        $this->asegurarEsquemaSeleccionInformes();
+
+        try {
+            $placeholders = implode(',', array_fill(0, count($idsLimpios), '?'));
+            $stmtM = $this->db->prepare("
+                SELECT rm.id, rm.id_os, rm.id_hoja, rm.codigo_muestra, rm.codigo_campo,
+                       rm.is_qa_qc, rm.replica_codigo, rm.id_detalle_cotizacion
+                FROM recepcion_muestras rm
+                WHERE rm.id_hoja = ? AND rm.id IN ({$placeholders})
+                ORDER BY rm.orden_en_lote ASC, rm.id ASC
+            ");
+            $stmtM->execute(array_merge([$idHoja], $idsLimpios));
+            $muestrasSel = $stmtM->fetchAll(PDO::FETCH_ASSOC);
+
+            if (count($muestrasSel) !== count($idsLimpios)) {
+                return ['exito' => false, 'mensaje' => 'Algunas muestras seleccionadas no pertenecen a este lote de trabajo.'];
+            }
+
+            // Bloquear réplicas internas -CR
+            $replicasDetectadas = [];
+            foreach ($muestrasSel as $mRow) {
+                $codUpper = strtoupper(trim((string)($mRow['codigo_muestra'] ?? '')));
+                $esReplica = !empty($mRow['is_qa_qc'])
+                    || strtoupper(trim((string)($mRow['replica_codigo'] ?? ''))) === '-CR'
+                    || str_ends_with($codUpper, '-CR');
+                if ($esReplica) {
+                    $replicasDetectadas[] = $codUpper;
+                }
+            }
+            if (!empty($replicasDetectadas)) {
+                return [
+                    'exito' => false,
+                    'mensaje' => 'Las réplicas internas de Control de Calidad (-CR) no pueden incluirse en informes públicos: ' . implode(', ', $replicasDetectadas) . '.'
+                ];
+            }
+
+            // Cargar filas de matriz de la hoja (soporta resultados guardados en matriz además de tabla `roturas`)
+            $filasMatrizHoja = [];
+            $capturaTecnicaHoja = [];
+            $stmtHoja = $this->db->prepare("
+                SELECT hs.id, hs.id_os, hs.id_detalle_cotizacion, hs.fecha_hora_toma_muestra,
+                       os.codigo_os, os.fecha_muestreo
+                FROM hojas_solicitud hs
+                LEFT JOIN ordenes_servicio os ON os.id = hs.id_os
+                WHERE hs.id = :id_hoja
+                LIMIT 1
+            ");
+            $stmtHoja->execute(['id_hoja' => $idHoja]);
+            $hojaInfo = $stmtHoja->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $detallesIds = [];
+            if (!empty($hojaInfo['id_detalle_cotizacion'])) {
+                $detallesIds[(int)$hojaInfo['id_detalle_cotizacion']] = true;
+            }
+            foreach ($muestrasSel as $mRow) {
+                if (!empty($mRow['id_detalle_cotizacion'])) {
+                    $detallesIds[(int)$mRow['id_detalle_cotizacion']] = true;
+                }
+            }
+            try {
+                $stmtHsd = $this->db->prepare("
+                    SELECT DISTINCT id_detalle_cotizacion
+                    FROM hojas_solicitud_detalles
+                    WHERE id_hoja_solicitud = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0
+                ");
+                $stmtHsd->execute(['hid' => $idHoja]);
+                foreach ($stmtHsd->fetchAll(PDO::FETCH_COLUMN) as $did) {
+                    if ((int)$did > 0) {
+                        $detallesIds[(int)$did] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+
+            $tipoMuestraRef = '';
+            foreach (array_keys($detallesIds) as $did) {
+                $stmtDet = $this->db->prepare("SELECT descripcion_ensayo, resultados_json FROM cotizacion_detalles WHERE id = :id LIMIT 1");
+                $stmtDet->execute(['id' => $did]);
+                $detRow = $stmtDet->fetch(PDO::FETCH_ASSOC);
+                if ($detRow) {
+                    if ($tipoMuestraRef === '' && !empty($detRow['descripcion_ensayo'])) {
+                        $tipoMuestraRef = (string)$detRow['descripcion_ensayo'];
+                    }
+                    $jsonMat = function_exists('obtenerResultadosJsonMatriz')
+                        ? obtenerResultadosJsonMatriz($this->db, $did, $idHoja, isset($detRow['resultados_json']) ? (string)$detRow['resultados_json'] : null)
+                        : ($detRow['resultados_json'] ?? null);
+                    if (!empty($jsonMat)) {
+                        $dec = json_decode((string)$jsonMat, true);
+                        if (is_array($dec)) {
+                            if (!empty($dec['filas']) && is_array($dec['filas'])) {
+                                $filasMatrizHoja = array_merge($filasMatrizHoja, $dec['filas']);
+                            }
+                            if (!empty($dec['captura_tecnica']) && is_array($dec['captura_tecnica'])) {
+                                $capturaTecnicaHoja = array_merge($capturaTecnicaHoja, $dec['captura_tecnica']);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Verificar que TODAS las muestras seleccionadas tengan resultados registrados
+            $stmtEspCheck = $this->db->prepare("
+                SELECT COUNT(*)
+                FROM especimenes esp
+                LEFT JOIN roturas r ON r.especimen_id = esp.id
+                WHERE esp.muestra_id = :mid
+                  AND (esp.estado = 'ensayado' OR (r.id IS NOT NULL AND r.carga > 0))
+            ");
+
+            $sinResultados = [];
+            $codigosSeleccionados = [];
+            $muestraIdsOrdenados = [];
+
+            foreach ($muestrasSel as $mRow) {
+                $mId = (int)$mRow['id'];
+                $codLab = trim((string)$mRow['codigo_muestra']);
+
+                $stmtEspCheck->execute(['mid' => $mId]);
+                $tieneRoturaDb = ((int)$stmtEspCheck->fetchColumn()) > 0;
+
+                $tieneRoturaMatriz = false;
+                if (!$tieneRoturaDb && !empty($filasMatrizHoja) && function_exists('obtenerDatosMuestraDesdeMatriz')) {
+                    $dm = obtenerDatosMuestraDesdeMatriz($filasMatrizHoja, $codLab, $capturaTecnicaHoja);
+                    if (!empty($dm['carga']) && (float)$dm['carga'] > 0 && ((!empty($dm['resistencia_psi']) && (float)$dm['resistencia_psi'] > 0) || (!empty($dm['area']) && (float)$dm['area'] > 0))) {
+                        $tieneRoturaMatriz = true;
+                    }
+                }
+
+                if (!$tieneRoturaDb && !$tieneRoturaMatriz) {
+                    $sinResultados[] = $codLab;
+                    continue;
+                }
+
+                $muestraIdsOrdenados[] = $mId;
+                $codigosSeleccionados[] = $codLab;
+            }
+
+            if (!empty($sinResultados)) {
+                return [
+                    'exito' => false,
+                    'mensaje' => 'Solo puede seleccionar muestras que ya tengan resultados registrados. Pendientes: ' . implode(', ', $sinResultados) . '.'
+                ];
+            }
+
+            // Generar código oficial CYCSA-INF-... (consecutivo con guion o no consecutivo con comas)
+            $fechaRef = !empty($hojaInfo['fecha_muestreo'])
+                ? (string)$hojaInfo['fecha_muestreo']
+                : (!empty($hojaInfo['fecha_hora_toma_muestra']) ? (string)$hojaInfo['fecha_hora_toma_muestra'] : null);
+            $codigoOS = !empty($hojaInfo['codigo_os']) ? (string)$hojaInfo['codigo_os'] : null;
+
+            $codigoOficialBase = generarCodigoInformeEnsayo($codigosSeleccionados, $fechaRef, $tipoMuestraRef, $codigoOS);
+            $modoSecuencia = self::clasificarSecuenciaCodigosMuestra($codigosSeleccionados);
+
+            // Garantizar unicidad sin reutilizar códigos existentes o anulados (PT-13 Sec. 5.6 b)
+            $numeroInforme = $codigoOficialBase;
+            $sufijoDup = 0;
+            $stmtDup = $this->db->prepare("SELECT COUNT(*) FROM informes_rotura WHERE numero = :num");
+            $tieneTablaAnulados = false;
+            try {
+                $chkAnul = $this->db->query("SHOW TABLES LIKE 'informes_anulados'");
+                $tieneTablaAnulados = $chkAnul && (bool)$chkAnul->fetch(PDO::FETCH_NUM);
+            } catch (\Throwable $e) {
+                $tieneTablaAnulados = false;
+            }
+            $stmtAnul = $tieneTablaAnulados
+                ? $this->db->prepare("SELECT COUNT(*) FROM informes_anulados WHERE codigo_informe = :num")
+                : null;
+
+            while (true) {
+                $stmtDup->execute(['num' => $numeroInforme]);
+                $existeEnRot = ((int)$stmtDup->fetchColumn()) > 0;
+                $existeEnAnul = false;
+                if (!$existeEnRot && $stmtAnul) {
+                    $stmtAnul->execute(['num' => $numeroInforme]);
+                    $existeEnAnul = ((int)$stmtAnul->fetchColumn()) > 0;
+                }
+                if (!$existeEnRot && !$existeEnAnul) {
+                    break;
+                }
+                $sufijoDup++;
+                $numeroInforme = $codigoOficialBase . '-' . $sufijoDup;
+            }
+
+            $muestrasIdsJson = json_encode($muestraIdsOrdenados, JSON_UNESCAPED_UNICODE);
+            $obsSeleccion = 'Muestras seleccionadas (' . count($codigosSeleccionados) . '): ' . implode(', ', $codigosSeleccionados);
+
+            $stmtInsert = $this->db->prepare("
+                INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, muestras_ids_json, numero, version, estado, observaciones)
+                VALUES ('parcial', :muestra_id, NULL, :muestras_ids_json, :numero, 1, 'en_revision', :observaciones)
+            ");
+            $stmtInsert->execute([
+                'muestra_id' => $muestraIdsOrdenados[0],
+                'muestras_ids_json' => $muestrasIdsJson,
+                'numero' => $numeroInforme,
+                'observaciones' => $obsSeleccion,
+            ]);
+            $informeId = (int)$this->db->lastInsertId();
+
+            $etiquetaModo = $modoSecuencia === 'no_consecutivo'
+                ? 'formato no consecutivo'
+                : ($modoSecuencia === 'consecutivo' ? 'formato consecutivo' : 'muestra única');
+
+            registrarBitacora(
+                'laboratorio',
+                'generar_informe_seleccion',
+                "Informe {$numeroInforme} ({$etiquetaModo}) generado para " . count($codigosSeleccionados) . " muestra(s) seleccionada(s): " . implode(', ', $codigosSeleccionados),
+                $informeId
+            );
+
+            return [
+                'exito' => true,
+                'mensaje' => "Informe {$numeroInforme} ({$etiquetaModo}) generado para " . count($codigosSeleccionados) . " muestra(s) seleccionada(s) y enviado a revisión de Calidad.",
+                'informe_id' => $informeId,
+                'numero' => $numeroInforme,
+                'modo_secuencia' => $modoSecuencia,
+                'muestra_ids' => $muestraIdsOrdenados,
+                'codigos_muestras' => $codigosSeleccionados,
+            ];
+        } catch (\Throwable $e) {
+            error_log('RoturasModelo::generarInformeSeleccionMuestras error: ' . $e->getMessage());
+            return ['exito' => false, 'mensaje' => 'Error interno al generar el informe para las muestras seleccionadas.'];
+        }
+    }
+
+    /**
      * Procesa la revisión y aprobación/devolución de un informe de laboratorio.
      * Si el informe ya está aprobado, se bloquea cualquier modificación posterior (ISO/IEC 17025).
      * Al aprobar, genera una ruta simulada/real de PDF e inscribe un hash SHA-256 inmutable.
@@ -1475,8 +1781,20 @@ class RoturasModelo {
                 'id' => $informeId
             ]);
 
-            // 2. Calcular versión N+1: consultar MAX(version) de informes_rotura para esa misma muestra_id y plan_edad_id
-            if ($planEdadId !== null) {
+            // 2. Calcular versión N+1: consultar MAX(version) de informes_rotura para esa misma selección / muestra_id y plan_edad_id
+            $muestrasIdsActual = $informeActual['muestras_ids_json'] ?? null;
+            if (!empty($muestrasIdsActual)) {
+                $stmtMaxVer = $this->db->prepare("
+                    SELECT COALESCE(MAX(version), 0)
+                    FROM informes_rotura
+                    WHERE muestra_id = :mid AND muestras_ids_json = :mjson AND tipo = :tipo
+                ");
+                $stmtMaxVer->execute([
+                    'mid' => $muestraId,
+                    'mjson' => $muestrasIdsActual,
+                    'tipo' => $informeActual['tipo']
+                ]);
+            } elseif ($planEdadId !== null) {
                 $stmtMaxVer = $this->db->prepare("
                     SELECT COALESCE(MAX(version), 0) 
                     FROM informes_rotura 
@@ -1508,10 +1826,10 @@ class RoturasModelo {
                 $sufijoPrevio = '-' . ($versionActual - 1);
                 if (str_ends_with($numeroBase, $sufijoPrevio)) {
                     $numeroBase = substr($numeroBase, 0, -strlen($sufijoPrevio));
-                } elseif (preg_match('/^(INF-\d{4}-\d{4}|CYCSA-INF-[A-Z]+-\d+-\d{2})-\d+$/', $numeroBase, $mBase)) {
+                } elseif (preg_match('/^(INF-\d{4}-\d{4}|CYCSA-INF-[A-Z]{2,3}-[0-9,\s-]*\d{4}-\d{2})-\d+$/', $numeroBase, $mBase)) {
                     $numeroBase = $mBase[1];
                 }
-            } elseif (preg_match('/^(INF-\d{4}-\d{4}|CYCSA-INF-[A-Z]+-\d+-\d{2})-\d+$/', $numeroBase, $mBase)) {
+            } elseif (preg_match('/^(INF-\d{4}-\d{4}|CYCSA-INF-[A-Z]{2,3}-[0-9,\s-]*\d{4}-\d{2})-\d+$/', $numeroBase, $mBase)) {
                 $numeroBase = $mBase[1];
             }
 
@@ -1531,20 +1849,37 @@ class RoturasModelo {
                 $nuevoNumero = $numeroBase . '-' . $sufijoReemision;
             }
 
-            // 4. Insertar el nuevo informe con tipo = 'parcial', muestra_id, plan_edad_id, nuevo numero, version N+1, estado = 'en_revision'
+            // 4. Insertar el nuevo informe preservando `muestras_ids_json` y `observaciones` si aplica
             $tipoNuevo = ($informeActual['tipo'] === 'consolidado') ? 'consolidado' : 'parcial';
-            $stmtInsert = $this->db->prepare("
-                INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, numero, version, estado, sustituye_a)
-                VALUES (:tipo, :muestra_id, :plan_edad_id, :numero, :version, 'en_revision', :sustituye_a)
-            ");
-            $stmtInsert->execute([
-                'tipo' => $tipoNuevo,
-                'muestra_id' => $muestraId,
-                'plan_edad_id' => $planEdadId,
-                'numero' => $nuevoNumero,
-                'version' => $nuevaVersion,
-                'sustituye_a' => $informeActual['numero']
-            ]);
+            if (!empty($muestrasIdsActual)) {
+                $stmtInsert = $this->db->prepare("
+                    INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, muestras_ids_json, numero, version, estado, sustituye_a, observaciones)
+                    VALUES (:tipo, :muestra_id, :plan_edad_id, :muestras_ids_json, :numero, :version, 'en_revision', :sustituye_a, :observaciones)
+                ");
+                $stmtInsert->execute([
+                    'tipo' => $tipoNuevo,
+                    'muestra_id' => $muestraId,
+                    'plan_edad_id' => $planEdadId,
+                    'muestras_ids_json' => $muestrasIdsActual,
+                    'numero' => $nuevoNumero,
+                    'version' => $nuevaVersion,
+                    'sustituye_a' => $informeActual['numero'],
+                    'observaciones' => $informeActual['observaciones'] ?? null
+                ]);
+            } else {
+                $stmtInsert = $this->db->prepare("
+                    INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, numero, version, estado, sustituye_a)
+                    VALUES (:tipo, :muestra_id, :plan_edad_id, :numero, :version, 'en_revision', :sustituye_a)
+                ");
+                $stmtInsert->execute([
+                    'tipo' => $tipoNuevo,
+                    'muestra_id' => $muestraId,
+                    'plan_edad_id' => $planEdadId,
+                    'numero' => $nuevoNumero,
+                    'version' => $nuevaVersion,
+                    'sustituye_a' => $informeActual['numero']
+                ]);
+            }
             $nuevoInformeId = (int)$this->db->lastInsertId();
 
             // Registrar en documentos_reemisiones (Fase B TAREA-059)

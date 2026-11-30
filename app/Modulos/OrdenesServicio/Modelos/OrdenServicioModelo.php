@@ -146,14 +146,17 @@ class OrdenServicioModelo {
                 WHERE cd.id_cotizacion = :id_cot
             ");
             $stmtDet->execute(['id_cot' => $osItem['id_cotizacion']]);
-            $osItem['items'] = $stmtDet->fetchAll(PDO::FETCH_ASSOC);
+            $itemsRawOS = $stmtDet->fetchAll(PDO::FETCH_ASSOC);
+            $osItem['items'] = function_exists('filtrarEnsayosOperativosSinLineaMensual')
+                ? filtrarEnsayosOperativosSinLineaMensual($itemsRawOS)
+                : $itemsRawOS;
 
             // Cargar todas las Hojas de Solicitud de la O/S (Soporte Contratos Activos y Múltiples RT-FM-13)
             $stmtHojas = $this->db->prepare("
                 SELECT hs.id, hs.id_detalle_cotizacion, hs.id_producto, hs.ensayo_id, hs.codigo_documento, hs.numero_registro,
                        hs.fecha_creacion, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio,
                        hs.nombre_persona_toma_muestra, hs.nombre_persona_entrega_muestra, hs.muestras_json, hs.procedencia_punto_muestreo,
-                       cd.descripcion_ensayo,
+                       cd.descripcion_ensayo, cd.id_producto AS det_id_producto, cd.observaciones AS det_observaciones,
                        COALESCE(cd.codigo_servicio, p.codigo_servicio, '') AS codigo_servicio,
                        COALESCE(p.nombre_comercial, '') AS nombre_comercial
                 FROM hojas_solicitud hs
@@ -164,6 +167,16 @@ class OrdenServicioModelo {
             ");
             $stmtHojas->execute(['id_os' => $osItem['id']]);
             $hojasList = $stmtHojas->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($hojasList as &$hClean) {
+                if (!empty($hClean['descripcion_ensayo']) && function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual([
+                    'id_producto' => $hClean['det_id_producto'] ?? $hClean['id_producto'] ?? null,
+                    'observaciones' => $hClean['det_observaciones'] ?? '',
+                    'descripcion_ensayo' => $hClean['descripcion_ensayo'],
+                ])) {
+                    $hClean['descripcion_ensayo'] = '';
+                }
+            }
+            unset($hClean);
 
             // Cargar documentos 40 B (programacion_muestreo) por hoja o generales de esta O/S
             $pmPorHoja = [];
@@ -340,10 +353,13 @@ class OrdenServicioModelo {
             $ensayo['permitido'] = $permitido ? 1 : 0;
         }
         unset($ensayo);
-        $os['ensayos'] = array_values(array_filter(
+        $ensayosPermitidos = array_values(array_filter(
             $ensayos,
             static fn(array $ensayo): bool => (int)($ensayo['permitido'] ?? 1) === 1
         ));
+        $os['ensayos'] = function_exists('filtrarEnsayosOperativosSinLineaMensual')
+            ? filtrarEnsayosOperativosSinLineaMensual($ensayosPermitidos)
+            : $ensayosPermitidos;
 
         $trazas = $this->obtenerTrazabilidadMuestras((int)$os['id']);
         foreach ($os['ensayos'] as &$ensayo) {

@@ -630,4 +630,39 @@ class FlujoRecepcionVsTecnicoRtfm13Test extends TestCase {
         ]);
         $this->assertSame('2026-11-12', $meta['fecha_emision']);
     }
+
+    public function testRecepcionCalculaFechaEnsayoAutomaticaDesdeFabricacionYEdad(): void
+    {
+        $campos = [
+            ['nombre' => 'Nombre muestra'],
+            ['nombre' => 'Fecha de Fabricación'],
+            ['nombre' => 'Edad (Días)'],
+            ['nombre' => 'Fecha de Ensayo'],
+        ];
+
+        // 1. Fecha de Fabricación + Edad (Días) sin Fecha de Ensayo -> calcula Fecha de Ensayo
+        $res1 = normalizarYCompletarDatosRecepcionMuestra([
+            'Nombre muestra' => 'Columna C1',
+            'Fecha de Fabricación' => '2026-11-01',
+            'Edad (Días)' => '7',
+        ], $campos);
+        $this->assertSame('7', $res1['Edad (Días)'] ?? null);
+        $this->assertSame('2026-11-08', $res1['Fecha de Ensayo'] ?? null);
+
+        // 2. Si el usuario cambia Edad (Días) de 7 a 28 aunque venga Fecha de Ensayo anterior -> recalcula Fecha de Ensayo
+        $res2 = normalizarYCompletarDatosRecepcionMuestra([
+            'Nombre muestra' => 'Columna C1',
+            'Fecha de Fabricación' => '2026-11-01',
+            'Edad (Días)' => '28',
+            'Fecha de Ensayo' => '2026-11-08',
+        ], $campos);
+        $this->assertSame('28', $res2['Edad (Días)'] ?? null);
+        $this->assertSame('2026-11-29', $res2['Fecha de Ensayo'] ?? null);
+
+        // 3. Verificar en la vista de Recepción que Edad (Días) es editable y Fecha de Ensayo es auto-calculada
+        $vistaOs = (string)file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/OrdenesServicio/Vistas/index.php');
+        $this->assertStringContainsString('Calculado automáticamente: Fecha de Fabricación + Edad (Días)', $vistaOs);
+        $this->assertStringContainsString('const esAutoCalcFechaEns = tieneFabYEdad', $vistaOs);
+        $this->assertStringNotContainsString('const esAutoCalcEdad = tieneAmbasFechas', $vistaOs);
+    }
 }

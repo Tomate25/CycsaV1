@@ -58,11 +58,18 @@ class ControlCalidadReplicasTest extends TestCase {
 
     public function testVistaMatrizIncluyeSelectorYPersistenciaDeRelacion(): void {
         $vista = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/captura_matriz.php');
+        $vistaOS = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/OrdenesServicio/Vistas/index.php');
+        $vistaHS = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/HojasServicio/Vistas/index.php');
+        $partialDist = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/HojasServicio/Vistas/partials/distribuidor_muestras_productos_rtfm13.php');
         $controlador = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Controladores/OperacionesControlador.php');
         $rutas = file_get_contents(dirname(__DIR__, 2) . '/rutas/web.php');
 
-        $this->assertStringContainsString('replica-selector', $vista);
-        $this->assertStringContainsString('sincronizarReplicasSeleccionadas', $vista);
+        // La selección de réplicas (-CR) se realiza desde el RT-FM-13 al agregar muestras (no desde Captura Técnica)
+        $this->assertStringContainsString('chk-replica-rtfm13', $vistaOS);
+        $this->assertStringContainsString('chk-replica-rtfm13', $vistaHS);
+        $this->assertStringContainsString('toggleReplicaFilaRTFM13', $partialDist);
+        $this->assertStringContainsString('aplicarCantidadReplicasRTFM13', $partialDist);
+        $this->assertStringNotContainsString('className = \'replica-selector\'', $vista, 'Captura Técnica no debe permitir elegir/crear réplicas; las hereda del RT-FM-13.');
         $this->assertStringContainsString('_muestra_origen', $vista);
         $this->assertStringContainsString('normalizarReplicasMatriz', $controlador);
         $this->assertStringContainsString("'/control-calidad'", $rutas);

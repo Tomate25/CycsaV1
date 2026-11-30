@@ -813,6 +813,7 @@ class PlantillaModelo {
                     }
                     $stmtIns->execute($paramsIns);
 
+                    $esRepItem = str_ends_with(strtoupper((string)$cod), '-CR');
                     $itemJson = [
                         'nombre_muestra' => $cod,
                         'descripcion' => $desc,
@@ -822,6 +823,10 @@ class PlantillaModelo {
                         'plantilla_id' => $pidDb,
                         'plantilla_version_id' => $vid
                     ];
+                    if ($esRepItem) {
+                        $itemJson['es_replica'] = 1;
+                        $itemJson['muestra_origen'] = trim((string)preg_replace('/-CR$/i', '', (string)$cod));
+                    }
                     if ($dRecJson) {
                         $dRecArr = json_decode($dRecJson, true);
                         if (is_array($dRecArr) && !empty($dRecArr)) {
@@ -835,14 +840,21 @@ class PlantillaModelo {
                 // Solo reconstruir el JSON desde la tabla relacional sin destruirla
                 $existentes = $this->obtenerDetallesPorHoja($idHoja);
                 foreach ($existentes as $ex) {
+                    $codEx = (string)($ex['codigo_muestra'] ?? '');
+                    $esRepEx = str_ends_with(strtoupper($codEx), '-CR');
                     $itemJson = [
-                        'nombre_muestra' => $ex['codigo_muestra'],
+                        'nombre_muestra' => $codEx,
                         'descripcion' => $ex['descripcion_ubicacion'],
                         'info_importante' => $ex['observacion_edad'],
+                        'id_detalle_cotizacion' => !empty($ex['id_detalle_cotizacion']) ? (int)$ex['id_detalle_cotizacion'] : null,
                         'ensayo_id' => $ex['ensayo_id'],
                         'plantilla_id' => $ex['plantilla_id'],
                         'plantilla_version_id' => $ex['plantilla_version_id']
                     ];
+                    if ($esRepEx) {
+                        $itemJson['es_replica'] = 1;
+                        $itemJson['muestra_origen'] = trim((string)preg_replace('/-CR$/i', '', $codEx));
+                    }
                     if (!empty($ex['datos_recepcion_json'])) {
                         $dRecArr = json_decode((string)$ex['datos_recepcion_json'], true);
                         if (is_array($dRecArr) && !empty($dRecArr)) {

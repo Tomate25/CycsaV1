@@ -146,7 +146,10 @@ class OrdenesServicioControlador extends ControladorBase {
             return;
         }
 
-        $detalles = $cotizacionModelo->obtenerDetalles($idCotizacion);
+        $detalles = $cotizacionModelo->obtenerDetalles($idCotizacion, true);
+        if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+            $detalles = filtrarEnsayosOperativosSinLineaMensual($detalles);
+        }
         $osModelo = new OrdenServicioModelo();
         $nuevoCodigoOS = $osModelo->generarCodigoOS();
 
@@ -361,7 +364,10 @@ class OrdenesServicioControlador extends ControladorBase {
 
         $cotizacionModelo = new CotizacionModelo();
         $cotizacion = $cotizacionModelo->obtenerPorId((int)$os['id_cotizacion']);
-        $detalles = $cotizacion ? $cotizacionModelo->obtenerDetalles((int)$os['id_cotizacion']) : ($os['ensayos'] ?? []);
+        $detalles = $cotizacion ? $cotizacionModelo->obtenerDetalles((int)$os['id_cotizacion'], true) : ($os['ensayos'] ?? []);
+        if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+            $detalles = filtrarEnsayosOperativosSinLineaMensual($detalles);
+        }
 
         $clientes = \Cycsa\Nucleo\Conexion::obtenerInstancia()
             ->query("SELECT id, nombre_razon_social, numero_ruc FROM clientes ORDER BY nombre_razon_social ASC")
@@ -523,20 +529,41 @@ class OrdenesServicioControlador extends ControladorBase {
 
             // Si la O/S corresponde a un servicio mensual con ensayos operativos incluidos desde el Anexo Mensual,
             // incluirlos automáticamente en la whitelist al aprobar la O/S para que no marquen "fuera de alcance"
+            // y excluir la línea comercial genérica de cobro mensual para que no se cuente como producto operativo.
             try {
                 $stAnxMens = $db->prepare("
-                    SELECT cd.id
+                    SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, COALESCE(cd.es_incluido_anexo_mensual, 0) AS es_incluido_anexo_mensual
                     FROM cotizacion_detalles cd
                     INNER JOIN cotizaciones c ON cd.id_cotizacion = c.id
                     WHERE cd.id_cotizacion = :id_cot
                       AND c.es_mensual = 1
-                      AND (COALESCE(cd.es_incluido_anexo_mensual, 0) = 1 OR COALESCE(cd.observaciones, '') = 'Incluido en Servicio Mensual')
                 ");
                 $stAnxMens->execute(['id_cot' => (int)$os['id_cotizacion']]);
-                foreach ($stAnxMens->fetchAll(\PDO::FETCH_COLUMN) as $idDetAnx) {
-                    $idDetAnxInt = (int)$idDetAnx;
-                    if ($idDetAnxInt > 0 && !in_array($idDetAnxInt, $idsPermitidos, true)) {
-                        $idsPermitidos[] = $idDetAnxInt;
+                $filasMens = $stAnxMens->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                $idsAnxOperativos = [];
+                $idsLineaComercial = [];
+                foreach ($filasMens as $fM) {
+                    $idDetM = (int)($fM['id'] ?? 0);
+                    if ($idDetM <= 0) {
+                        continue;
+                    }
+                    $esIncAnx = ((int)($fM['es_incluido_anexo_mensual'] ?? 0) === 1) || trim((string)($fM['observaciones'] ?? '')) === 'Incluido en Servicio Mensual';
+                    if ($esIncAnx) {
+                        $idsAnxOperativos[] = $idDetM;
+                        if (!in_array($idDetM, $idsPermitidos, true)) {
+                            $idsPermitidos[] = $idDetM;
+                        }
+                    } elseif (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($fM)) {
+                        $idsLineaComercial[$idDetM] = true;
+                    }
+                }
+                if (!empty($idsLineaComercial) && (!empty($idsAnxOperativos) || count($idsPermitidos) > count($idsLineaComercial))) {
+                    $idsPermitidosSinCom = array_values(array_filter(
+                        $idsPermitidos,
+                        static fn(int $idP): bool => !isset($idsLineaComercial[$idP])
+                    ));
+                    if (!empty($idsPermitidosSinCom)) {
+                        $idsPermitidos = $idsPermitidosSinCom;
                     }
                 }
             } catch (\Throwable $e) {
@@ -1056,6 +1083,59 @@ class OrdenesServicioControlador extends ControladorBase {
         $vigencia = function_exists('calcularVigenciaContratoOS') ? calcularVigenciaContratoOS($os) : [];
         $esAprobada = function_exists('esOrdenServicioAprobada') ? esOrdenServicioAprobada((string)($os['estado'] ?? '')) : false;
 
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $idCotOS = (int)($os['id_cotizacion'] ?? 0);
+        $detallesOS = [];
+        $catalogoProductos = [];
+        $esServicioMensual = false;
+        try {
+            $idsConHistorial = [];
+            try {
+                $stHsd = $db->prepare("SELECT DISTINCT hsd.id_detalle_cotizacion FROM hojas_solicitud_detalles hsd INNER JOIN hojas_solicitud hs ON hs.id = hsd.id_hoja_solicitud WHERE hs.id_os = :id_os AND hsd.id_detalle_cotizacion IS NOT NULL");
+                $stHsd->execute(['id_os' => $idOS]);
+                foreach ($stHsd->fetchAll(\PDO::FETCH_COLUMN) as $hid) {
+                    $idsConHistorial[(int)$hid] = true;
+                }
+            } catch (\Throwable $e) {
+            }
+            try {
+                $stRm = $db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM recepcion_muestras WHERE id_os = :id_os AND id_detalle_cotizacion IS NOT NULL");
+                $stRm->execute(['id_os' => $idOS]);
+                foreach ($stRm->fetchAll(\PDO::FETCH_COLUMN) as $rid) {
+                    $idsConHistorial[(int)$rid] = true;
+                }
+            } catch (\Throwable $e) {
+            }
+
+            if ($idCotOS > 0) {
+                $stCotMens = $db->prepare("SELECT es_mensual FROM cotizaciones WHERE id = :id_cot LIMIT 1");
+                $stCotMens->execute(['id_cot' => $idCotOS]);
+                $esServicioMensual = ((int)$stCotMens->fetchColumn() === 1);
+            }
+
+            foreach (($os['ensayos'] ?? []) as $ensRow) {
+                $idDetE = (int)($ensRow['id'] ?? 0);
+                if ($idDetE <= 0) continue;
+                $detallesOS[] = [
+                    'id' => $idDetE,
+                    'id_producto' => (int)($ensRow['id_producto'] ?? 0),
+                    'descripcion_ensayo' => (string)($ensRow['descripcion_ensayo'] ?? ($ensRow['nombre_ensayo'] ?? '')),
+                    'codigo_servicio' => (string)($ensRow['codigo_servicio'] ?? ''),
+                    'norma_astm' => (string)($ensRow['norma_astm'] ?? ''),
+                    'unidad_medida' => (string)($ensRow['unidad_medida'] ?? 'Unidad'),
+                    'cantidad' => (float)($ensRow['cantidad'] ?? 1),
+                    'precio_unitario' => (float)($ensRow['precio_unitario'] ?? 0),
+                    'subtotal' => (float)($ensRow['subtotal'] ?? 0),
+                    'tiene_historial' => isset($idsConHistorial[$idDetE]) || (!empty($ensRow['resultados_json']) && !in_array(trim((string)$ensRow['resultados_json']), ['', '[]', '{}'], true)),
+                ];
+            }
+
+            $stCat = $db->query("SELECT id, nombre_comercial, ensayo_servicio, codigo_servicio, norma_astm, procedimiento_muestreo, COALESCE(unidad_medida, 'Unidad') AS unidad_medida, COALESCE(precio, 0) AS precio FROM productos WHERE activo = 1 ORDER BY COALESCE(NULLIF(nombre_comercial, ''), ensayo_servicio) ASC");
+            $catalogoProductos = $stCat ? ($stCat->fetchAll(\PDO::FETCH_ASSOC) ?: []) : [];
+        } catch (\Throwable $e) {
+            error_log('periodoContratoDatosAjax productos/catalogo: ' . $e->getMessage());
+        }
+
         $respuesta->enviarJson([
             'status' => 'success',
             'os' => [
@@ -1068,12 +1148,15 @@ class OrdenesServicioControlador extends ControladorBase {
                 'solo_lectura' => in_array((string)($os['estado'] ?? ''), ['Finalizado', 'Archivado', 'Cerrado'], true),
                 'tipo_contrato' => $os['tipo_contrato'] ?? 'Puntual',
                 'es_multimes' => !empty($os['es_multimes']) ? 1 : 0,
+                'es_servicio_mensual' => $esServicioMensual ? 1 : 0,
                 'duracion_meses' => $vigencia['duracion_meses'] ?? (!empty($os['duracion_meses']) ? (int)$os['duracion_meses'] : 3),
                 'fecha_inicio' => $os['fecha_inicio'] ?: ($os['fecha_emision'] ?: date('Y-m-d')),
                 'fecha_fin' => $vigencia['fecha_fin'] ?? ($os['fecha_fin'] ?: date('Y-m-d', strtotime('+3 months'))),
                 'periodicidad' => $os['periodicidad'] ?: 'Mensual',
             ],
             'vigencia' => $vigencia,
+            'detalles_os' => $detallesOS,
+            'catalogo_productos' => $catalogoProductos,
         ]);
     }
 
@@ -1126,6 +1209,21 @@ class OrdenesServicioControlador extends ControladorBase {
             return;
         }
 
+        // Decodificar cambios de productos (agregar / modificar / quitar) si fueron enviados junto al período
+        $productosModificar = $datos['productos_modificar'] ?? [];
+        if (is_string($productosModificar)) {
+            $productosModificar = json_decode($productosModificar, true) ?: [];
+        }
+        $productosAgregar = $datos['productos_agregar'] ?? [];
+        if (is_string($productosAgregar)) {
+            $productosAgregar = json_decode($productosAgregar, true) ?: [];
+        }
+        $productosQuitar = $datos['productos_quitar'] ?? [];
+        if (is_string($productosQuitar)) {
+            $productosQuitar = json_decode($productosQuitar, true) ?: [];
+        }
+        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($productosQuitar));
+
         $ok = $osModelo->actualizarPeriodoContrato($idOS, [
             'es_multimes' => $esMultimes ? 1 : 0,
             'tipo_contrato' => $esMultimes ? 'Marco' : 'Puntual',
@@ -1140,26 +1238,80 @@ class OrdenesServicioControlador extends ControladorBase {
             return;
         }
 
+        // Sincronizar período también en la cotización vinculada cuando aplica
+        if (!empty($os['id_cotizacion']) && $esMultimes) {
+            try {
+                $dbSync = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+                $osTempVig = $osModelo->obtenerPorId($idOS);
+                $dbSync->prepare("UPDATE cotizaciones SET es_mensual = 1, duracion_meses = :dur, fecha_inicio_periodo = :fini, fecha_fin_periodo = :ffin, periodicidad = :per WHERE id = :id_cot")
+                    ->execute([
+                        'dur' => $osTempVig['duracion_meses'] ?? $duracionMeses,
+                        'fini' => $osTempVig['fecha_inicio'] ?? $fechaInicio,
+                        'ffin' => $osTempVig['fecha_fin'] ?? $fechaFin,
+                        'per' => trim((string)($datos['periodicidad'] ?? 'Mensual')) ?: 'Mensual',
+                        'id_cot' => (int)$os['id_cotizacion'],
+                    ]);
+            } catch (\Throwable $eSyncCot) {
+            }
+        }
+
+        $resumenCambiosProds = ['modificados' => [], 'agregados' => [], 'quitados' => []];
+        if ($hayCambiosProductos) {
+            $hsCtrl = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
+            $resProds = $hsCtrl->ejecutarAmpliacionPeriodoYProductos(
+                $idOS,
+                [
+                    'omitir_actualizacion_periodo' => true,
+                    'motivo' => trim((string)($datos['motivo'] ?? 'Actualización de período y productos desde Orden de Servicio')),
+                    'productos_modificar' => $productosModificar,
+                    'productos_agregar' => $productosAgregar,
+                    'productos_quitar' => $productosQuitar,
+                ],
+                (int)($_SESSION['usuario_id'] ?? 0),
+                (string)($_SESSION['usuario_nombre'] ?? 'Usuario')
+            );
+            if (empty($resProds['ok'])) {
+                $respuesta->enviarJson([
+                    'status' => 'error',
+                    'message' => $resProds['message'] ?? 'No se pudieron actualizar los productos de la Orden de Servicio.',
+                ], (int)($resProds['http_code'] ?? 422));
+                return;
+            }
+            $resumenCambiosProds = $resProds['resumen_cambios'] ?? $resumenCambiosProds;
+        }
+
         $osActualizada = $osModelo->obtenerPorId($idOS);
         $vigencia = $osActualizada['vigencia_contrato'] ?? [];
+
+        $detalleProdsTxt = '';
+        if ($hayCambiosProductos) {
+            $partesP = [];
+            if (!empty($resumenCambiosProds['agregados'])) $partesP[] = count($resumenCambiosProds['agregados']) . ' agregado(s)';
+            if (!empty($resumenCambiosProds['modificados'])) $partesP[] = count($resumenCambiosProds['modificados']) . ' modificado(s)';
+            if (!empty($resumenCambiosProds['quitados'])) $partesP[] = count($resumenCambiosProds['quitados']) . ' quitado(s)';
+            if (!empty($partesP)) {
+                $detalleProdsTxt = ' · Productos: ' . implode(', ', $partesP);
+            }
+        }
 
         registrarEventoOS(
             'ordenes_servicio',
             'periodo_contrato',
-            $esMultimes
+            ($esMultimes
                 ? "Período de contrato largo configurado: {$vigencia['etiqueta_corta']} (estado conservado: {$os['estado']})"
-                : "Modalidad cambiada a Puntual (estado conservado: {$os['estado']})",
+                : "Modalidad cambiada a Puntual (estado conservado: {$os['estado']})") . $detalleProdsTxt,
             $idOS,
-            ['datos' => $vigencia]
+            ['datos' => array_merge($vigencia, ['productos_cambios' => $resumenCambiosProds])]
         );
 
         $respuesta->enviarJson([
             'status' => 'success',
-            'message' => $esMultimes
-                ? 'Período mensual de contrato largo guardado correctamente sin alterar la aprobación de la O/S.'
-                : 'Orden de Servicio configurada como Puntual sin alterar su aprobación.',
+            'message' => ($esMultimes
+                ? 'Período mensual y productos guardados correctamente sin alterar la aprobación de la O/S.'
+                : 'Orden de Servicio y productos actualizados correctamente sin alterar su aprobación.'),
             'estado_conservado' => $osActualizada['estado'] ?? $os['estado'],
             'vigencia' => $vigencia,
+            'resumen_cambios' => $resumenCambiosProds,
         ]);
     }
 
@@ -1430,20 +1582,41 @@ class OrdenesServicioControlador extends ControladorBase {
 
             // Si la O/S corresponde a un servicio mensual con ensayos operativos incluidos desde el Anexo Mensual,
             // incluirlos automáticamente en la whitelist al aprobar la O/S para que no marquen "fuera de alcance"
+            // y excluir la línea comercial genérica de cobro mensual para que no se cuente como producto operativo.
             try {
                 $stAnxMens = $db->prepare("
-                    SELECT cd.id
+                    SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, COALESCE(cd.es_incluido_anexo_mensual, 0) AS es_incluido_anexo_mensual
                     FROM cotizacion_detalles cd
                     INNER JOIN cotizaciones c ON cd.id_cotizacion = c.id
                     WHERE cd.id_cotizacion = :id_cot
                       AND c.es_mensual = 1
-                      AND (COALESCE(cd.es_incluido_anexo_mensual, 0) = 1 OR COALESCE(cd.observaciones, '') = 'Incluido en Servicio Mensual')
                 ");
                 $stAnxMens->execute(['id_cot' => (int)$os['id_cotizacion']]);
-                foreach ($stAnxMens->fetchAll(\PDO::FETCH_COLUMN) as $idDetAnx) {
-                    $idDetAnxInt = (int)$idDetAnx;
-                    if ($idDetAnxInt > 0 && !in_array($idDetAnxInt, $idsPermitidos, true)) {
-                        $idsPermitidos[] = $idDetAnxInt;
+                $filasMens = $stAnxMens->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+                $idsAnxOperativos = [];
+                $idsLineaComercial = [];
+                foreach ($filasMens as $fM) {
+                    $idDetM = (int)($fM['id'] ?? 0);
+                    if ($idDetM <= 0) {
+                        continue;
+                    }
+                    $esIncAnx = ((int)($fM['es_incluido_anexo_mensual'] ?? 0) === 1) || trim((string)($fM['observaciones'] ?? '')) === 'Incluido en Servicio Mensual';
+                    if ($esIncAnx) {
+                        $idsAnxOperativos[] = $idDetM;
+                        if (!in_array($idDetM, $idsPermitidos, true)) {
+                            $idsPermitidos[] = $idDetM;
+                        }
+                    } elseif (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($fM)) {
+                        $idsLineaComercial[$idDetM] = true;
+                    }
+                }
+                if (!empty($idsLineaComercial) && (!empty($idsAnxOperativos) || count($idsPermitidos) > count($idsLineaComercial))) {
+                    $idsPermitidosSinCom = array_values(array_filter(
+                        $idsPermitidos,
+                        static fn(int $idP): bool => !isset($idsLineaComercial[$idP])
+                    ));
+                    if (!empty($idsPermitidosSinCom)) {
+                        $idsPermitidos = $idsPermitidosSinCom;
                     }
                 }
             } catch (\Throwable $e) {

@@ -767,11 +767,12 @@
                         <th style="width:36px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">
                             <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                         </th>
-                        <th style="width:18%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Identificación Espécimen</th>
-                        <th style="width:30%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Descripción de la Muestra / Elemento</th>
-                        <th style="width:28%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Producto / Ensayo Destino</th>
-                        <th style="width:14%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Plantilla</th>
-                        <th style="width:7%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">Acción</th>
+                        <th style="width:17%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Identificación Espécimen</th>
+                        <th style="width:27%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Descripción de la Muestra / Elemento</th>
+                        <th style="width:25%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Producto / Ensayo Destino</th>
+                        <th style="width:13%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Plantilla</th>
+                        <th style="width:82px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;" title="Marcar las muestras que llevarán réplica interna (-CR)">Réplica CR</th>
+                        <th style="width:6%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">Acción</th>
                     </tr>
                 </thead>
                 <tbody id="hs-tbody-muestras">
@@ -1650,7 +1651,7 @@
         if (!tbody) return;
         tbody.innerHTML = `
             <tr id="fila-sin-muestras">
-                <td colspan="6" style="text-align:center; padding:32px 16px; color:#64748b; background:#f8fafc; border-radius:6px;">
+                <td colspan="7" style="text-align:center; padding:32px 16px; color:#64748b; background:#f8fafc; border-radius:6px;">
                     <div style="font-size:26px; color:#94a3b8; margin-bottom:6px;"><i class="fa-solid fa-vial-circle-check"></i></div>
                     <div style="font-size:13px; font-weight:700; color:#334155;">No hay muestras registradas en esta hoja</div>
                     <div style="font-size:11.5px; color:#64748b; margin-top:3px;">Use el panel superior <strong>"Distribución de Muestras por Producto"</strong> para generar y repartir en lote, o haga clic en <strong>"+ Agregar Muestra"</strong>.</div>
@@ -1713,13 +1714,26 @@
             optsProdHtml += `<option value="${pId}" data-prod-id="${parseInt(p.id_producto || 0, 10)}"${selAttr}>${escapeHtml(pLbl)}</option>`;
         });
 
+        const esReplica = /-CR$/i.test(String(nombre || '').trim());
+        const muestraOrigen = esReplica ? String(nombre || '').trim().replace(/-CR$/i, '') : '';
+
         const tr = document.createElement('tr');
+        tr.dataset.esReplica = esReplica ? '1' : '0';
+        tr.dataset.muestraOrigen = muestraOrigen;
+        if (esReplica) {
+            tr.style.background = '#f0fdfa';
+        }
         tr.innerHTML = `
             <td style="padding:6px; text-align:center; vertical-align:middle;">
                 <input type="checkbox" class="chk-sel-muestra-rtfm13" ${bloqueado ? 'disabled' : ''} onchange="if(typeof actualizarBarraSeleccionLoteRTFM13==='function') actualizarBarraSeleccionLoteRTFM13();" style="cursor:pointer; width:15px; height:15px;">
             </td>
             <td style="padding:6px 8px; vertical-align:middle;">
-                <input type="text" name="m_nombre[]" value="${nombre}" readonly required class="form-control" style="font-size:12px; padding:5px 8px; font-weight:700; font-family:monospace; color:var(--cycsa-azul); background:#f8fafc; cursor:not-allowed; border-color:#cbd5e1;" title="Código consecutivo asignado por el sistema">
+                <div style="display:flex; align-items:center; gap:5px;">
+                    ${esReplica ? '<span class="badge" style="background:#0f766e; color:#ffffff; font-size:10px; font-weight:800; padding:3px 5px; border-radius:4px;" title="Réplica interna de Control de Calidad (-CR)">CR</span>' : ''}
+                    <input type="text" name="m_nombre[]" value="${nombre}" readonly required class="form-control" style="font-size:12px; padding:5px 8px; font-weight:700; font-family:monospace; color:${esReplica ? '#0f766e' : 'var(--cycsa-azul)'}; background:${esReplica ? '#ccfbf1' : '#f8fafc'}; cursor:not-allowed; border-color:${esReplica ? '#5eead4' : '#cbd5e1'};" title="${esReplica ? 'Réplica interna (-CR) de ' + escapeHtml(muestraOrigen) : 'Código consecutivo asignado por el sistema'}">
+                </div>
+                <input type="hidden" name="m_es_replica[]" value="${esReplica ? 1 : 0}">
+                <input type="hidden" name="m_muestra_origen[]" value="${escapeHtml(muestraOrigen)}">
                 <input type="hidden" name="m_info[]" value="${escapeHtml(info)}">
                 <input type="hidden" name="m_ensayo_id[]" value="${ensayoId || 1}" class="input-ensayo-muestra">
                 <input type="hidden" name="m_plantilla_id[]" value="${plantillaId || ''}" class="input-plantilla-muestra">
@@ -1732,7 +1746,7 @@
                 ${motivoCambio ? `<div class="text-warning small text-truncate mt-1" style="font-size:10px;" title="${escapeHtml(motivoCambio)}"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(motivoCambio)}</div>` : ''}
             </td>
             <td style="padding:6px 8px; vertical-align:middle;">
-                <select name="m_detalle_cotizacion[]" class="form-control select-destino-muestra" style="font-size:12px; padding:5px 8px;" ${bloqueado ? 'disabled' : ''} onchange="(function(sel){ const opt = sel.options[sel.selectedIndex]; const prodId = opt ? parseInt(opt.getAttribute('data-prod-id') || '0', 10) : 0; const inpEns = sel.closest('tr')?.querySelector('.input-ensayo-muestra'); if (inpEns && prodId > 0) inpEns.value = String(prodId); if (typeof sincronizarResumenDistribuidorRTFM13 === 'function') sincronizarResumenDistribuidorRTFM13(); })(this)">
+                <select name="m_detalle_cotizacion[]" class="form-control select-destino-muestra" style="font-size:12px; padding:5px 8px;" ${bloqueado ? 'disabled' : ''} onchange="(function(sel){ const opt = sel.options[sel.selectedIndex]; const prodId = opt ? parseInt(opt.getAttribute('data-prod-id') || '0', 10) : 0; const trCur = sel.closest('tr'); const inpEns = trCur?.querySelector('.input-ensayo-muestra'); if (inpEns && prodId > 0) inpEns.value = String(prodId); if (typeof sincronizarProductoReplicaConOrigenRTFM13 === 'function') sincronizarProductoReplicaConOrigenRTFM13(trCur); if (typeof sincronizarResumenDistribuidorRTFM13 === 'function') sincronizarResumenDistribuidorRTFM13(); })(this)">
                     ${optsProdHtml}
                 </select>
             </td>
@@ -1744,10 +1758,16 @@
                 </div>
             </td>
             <td style="padding:6px 8px; text-align:center; vertical-align:middle;">
+                ${esReplica
+                    ? '<span style="display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:10px; background:#ccfbf1; color:#115e59; font-size:10.5px; font-weight:800;" title="Réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-vials"></i> RÉPLICA</span>'
+                    : `<input type="checkbox" class="chk-replica-rtfm13" ${bloqueado ? 'disabled' : ''} onchange="toggleReplicaFilaRTFM13(this)" title="Marcar para generar réplica interna (-CR) de esta muestra" style="width:17px; height:17px; accent-color:#0f766e; cursor:${bloqueado ? 'not-allowed' : 'pointer'};">`
+                }
+            </td>
+            <td style="padding:6px 8px; text-align:center; vertical-align:middle; white-space:nowrap;">
                 ${bloqueado ? 
                     '<span class="badge bg-secondary" style="font-size:10px;">Congelado</span>' 
                     : 
-                    '<button type="button" class="btn-accion-hs btn-pdf" style="padding:5px 8px; font-size:11px;" onclick="eliminarFilaMuestraModal(this)" title="Eliminar muestra"><i class="fa-solid fa-trash"></i></button>'
+                    `<button type="button" class="btn-accion-hs btn-pdf" style="padding:5px 8px; font-size:11px;" onclick="eliminarFilaMuestraModal(this)" title="${esReplica ? 'Eliminar réplica (-CR)' : 'Eliminar muestra'}"><i class="fa-solid fa-trash"></i></button>`
                 }
             </td>
         `;
@@ -1757,7 +1777,19 @@
 
     function eliminarFilaMuestraModal(btn) {
         const tr = btn.closest('tr');
-        if (tr) tr.remove();
+        if (tr) {
+            const esRep = tr.dataset?.esReplica === '1';
+            const codElim = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').trim().toUpperCase();
+            if (!esRep && codElim) {
+                document.querySelectorAll('#hs-tbody-muestras tr').forEach(r => {
+                    const rOrig = String(r.dataset?.muestraOrigen || '').trim().toUpperCase();
+                    if (r.dataset?.esReplica === '1' && rOrig === codElim) {
+                        r.remove();
+                    }
+                });
+            }
+            tr.remove();
+        }
         const tbody = document.getElementById('hs-tbody-muestras');
         if (tbody && tbody.querySelectorAll('tr').length === 0) {
             mostrarEstadoVacioMuestras();

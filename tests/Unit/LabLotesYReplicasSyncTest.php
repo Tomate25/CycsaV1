@@ -625,26 +625,22 @@ class LabLotesYReplicasSyncTest extends TestCase
 
         sincronizarReplicasMatrizConLab($this->db, $fx['id_os'], $fx['id_hoja'], $fx['id_detalle'], $filasMatriz, $capturaTecnica);
 
-        // 1. Espécimen 1 debe quedar automáticamente en estado 'ensayado' con rotura en BD; Espécimen 2 sigue 'programado'
-        $stmtEsp1 = $this->db->prepare("SELECT estado, dimensiones FROM especimenes WHERE muestra_id = :mid LIMIT 1");
+        // 1. Espécimen 1 NO debe marcarse 'ensayado' automáticamente al guardar matriz; queda 'programado' con dimensiones y plan listos para pulsar "Romper"
+        $stmtEsp1 = $this->db->prepare("SELECT id, estado, dimensiones FROM especimenes WHERE muestra_id = :mid LIMIT 1");
         $stmtEsp1->execute(['mid' => (int)$muestrasOrig[0]['id']]);
         $esp1 = $stmtEsp1->fetch(PDO::FETCH_ASSOC);
-        $this->assertSame('ensayado', $esp1['estado'] ?? null);
+        $this->assertSame('programado', $esp1['estado'] ?? null);
         $this->assertSame('4x8 in (10x20 cm)', $esp1['dimensiones'] ?? null);
 
-        $stmtRot1 = $this->db->prepare("SELECT carga, esfuerzo_psi, esfuerzo_kgcm2, tipo_falla FROM roturas r JOIN especimenes e ON r.especimen_id = e.id WHERE e.muestra_id = :mid LIMIT 1");
-        $stmtRot1->execute(['mid' => (int)$muestrasOrig[0]['id']]);
-        $rot1 = $stmtRot1->fetch(PDO::FETCH_ASSOC);
-        $this->assertNotFalse($rot1);
-        $this->assertEqualsWithDelta(44840.0, (float)$rot1['carga'], 0.1);
-        $this->assertEqualsWithDelta(3610.0, (float)$rot1['esfuerzo_psi'], 1.0);
-        $this->assertStringContainsString('Tipo 1', (string)$rot1['tipo_falla']);
+        $stmtRot1Check = $this->db->prepare("SELECT COUNT(*) FROM roturas WHERE especimen_id = :eid");
+        $stmtRot1Check->execute(['eid' => (int)$esp1['id']]);
+        $this->assertSame(0, (int)$stmtRot1Check->fetchColumn(), 'No debe crearse rotura automática hasta pulsar el botón Romper');
 
         $stmtEsp2 = $this->db->prepare("SELECT estado FROM especimenes WHERE muestra_id = :mid LIMIT 1");
         $stmtEsp2->execute(['mid' => (int)$muestrasOrig[1]['id']]);
         $this->assertSame('programado', $stmtEsp2->fetchColumn());
 
-        // 2. Renderizar detalleLote: muestra 1 sale como Ensayado con 3,610 PSI y 44,840 lb; muestra 2 sí conserva botón Romper
+        // 2. Renderizar detalleLote: muestra 1 sale como "Listo para romper" con 3,610 PSI y 44,840 lb precargados + botón Romper automático en 1 clic
         $_SERVER['REQUEST_METHOD'] = 'GET';
         $_GET = ['id_hoja' => $fx['id_hoja']];
         $ctrl = new LaboratorioControlador();
@@ -652,11 +648,40 @@ class LabLotesYReplicasSyncTest extends TestCase
         $ctrl->detalleLote(new Peticion(), new Respuesta());
         $html = (string)ob_get_clean();
 
+        $this->assertStringContainsString('Listo para romper', $html);
         $this->assertStringContainsString('3,610 PSI', $html);
         $this->assertStringContainsString('44,840 lb', $html);
         $this->assertStringContainsString('4x8 in (10x20 cm)', $html);
-        $this->assertStringNotContainsString("abrirModalRegistrarRoturaLote(" . (int)$muestrasOrig[0]['id'] . ",", $html, 'Muestra ya capturada en matriz no debe pedir Romper de nuevo');
+        $this->assertStringContainsString('Romper Listas con Datos (1)', $html);
+        $this->assertStringContainsString("romperAutomaticoDesdeMatriz(" . (int)$muestrasOrig[0]['id'] . ",", $html, 'Muestra con datos en matriz debe ofrecer botón Romper automático con sus datos');
         $this->assertStringContainsString("abrirModalRegistrarRoturaLote(" . (int)$muestrasOrig[1]['id'] . ",", $html, 'Muestra aún pendiente de rotura sí debe permitir Romper en Laboratorio');
+
+        // 3. Al ejecutar Romper con los datos precargados de matriz, ahora sí pasa a 'ensayado' y registra rotura
+        $this->db->prepare("UPDATE hojas_solicitud SET recepcion_completa = 1, etapa_flujo = 'recepcion_completa' WHERE id = :hid")
+                 ->execute(['hid' => $fx['id_hoja']]);
+        $stmtPe1 = $this->db->prepare("SELECT plan_edad_id FROM plan_rotura_asignaciones WHERE especimen_id = :eid LIMIT 1");
+        $stmtPe1->execute(['eid' => (int)$esp1['id']]);
+        $planEdad1 = (int)$stmtPe1->fetchColumn();
+        $this->assertGreaterThan(0, $planEdad1);
+
+        $rotMod = new \Cycsa\Modulos\Operaciones\Modelos\RoturasModelo($this->db);
+        $resRot = $rotMod->registrarRotura([
+            'especimen_id' => (int)$esp1['id'],
+            'plan_edad_id' => $planEdad1,
+            'fecha_real' => '2026-11-17 09:15:00',
+            'carga' => 44840,
+            'diametro_1' => 10.10,
+            'diametro_2' => 10.10,
+            'largo_1' => 20.20,
+            'largo_2' => 20.20,
+            'masa_kg' => 3.920,
+            'tipo_falla' => 'Tipo 1 (Cono bien formado)',
+        ], $fx['id_usuario']);
+        $this->assertTrue($resRot['exito'], $resRot['mensaje'] ?? '');
+
+        $stmtEsp1Post = $this->db->prepare("SELECT estado FROM especimenes WHERE id = :eid");
+        $stmtEsp1Post->execute(['eid' => (int)$esp1['id']]);
+        $this->assertSame('ensayado', $stmtEsp1Post->fetchColumn());
     }
 
     /**

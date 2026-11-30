@@ -21,6 +21,9 @@
             <span id="dist_pill_total" style="background:#e0e7ff; color:#1F3864; font-size:11px; font-weight:700; padding:3px 9px; border-radius:12px;">
                 Total: 0
             </span>
+            <span id="dist_pill_replicas" style="background:#ccfbf1; color:#115e59; border:1px solid #99f6e4; font-size:11px; font-weight:700; padding:3px 9px; border-radius:12px;" title="Réplicas internas de Control de Calidad (-CR)">
+                Réplicas (-CR): 0
+            </span>
             <span id="dist_pill_asignadas" style="background:#dcfce7; color:#166534; font-size:11px; font-weight:700; padding:3px 9px; border-radius:12px;">
                 Asignadas: 0
             </span>
@@ -35,6 +38,13 @@
                 <input type="number" id="dist_total_muestras_input" min="1" max="200" value="1" style="width:62px; padding:3px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; font-weight:700; text-align:center; color:#0f172a;">
                 <button type="button" onclick="generarCantidadMuestrasRTFM13()" style="background:#1F3864; color:#ffffff; border:none; border-radius:5px; padding:4px 10px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap;" title="Crea o ajusta el total de muestras en la tabla">
                     <i class="fa-solid fa-layer-group me-1"></i> Generar
+                </button>
+            </div>
+            <div style="display:inline-flex; align-items:center; gap:5px; background:#f0fdfa; border:1px solid #5eead4; border-radius:7px; padding:3px 8px;" title="Decida cuántas réplicas internas de Control de Calidad (-CR) llevarán las muestras de esta RT-FM-13">
+                <label for="dist_total_replicas_input" style="font-size:11.5px; font-weight:700; color:#0f766e; margin:0; white-space:nowrap;"><i class="fa-solid fa-clone me-1"></i>Réplicas (-CR):</label>
+                <input type="number" id="dist_total_replicas_input" min="0" max="200" value="0" onkeydown="if(event.key==='Enter'){event.preventDefault(); aplicarCantidadReplicasRTFM13();}" style="width:56px; padding:3px 6px; border:1px solid #5eead4; border-radius:5px; font-size:12px; font-weight:700; text-align:center; color:#0f766e; background:#ffffff;">
+                <button type="button" onclick="aplicarCantidadReplicasRTFM13()" style="background:#0f766e; color:#ffffff; border:none; border-radius:5px; padding:4px 10px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap;" title="Agrega o ajusta la cantidad exacta de réplicas (-CR) para las muestras de esta hoja">
+                    Aplicar
                 </button>
             </div>
             <button type="button" id="btn_toggle_panel_distribuidor" onclick="togglePanelDistribuidorRTFM13()" style="background:#ffffff; color:#1F3864; border:1.5px solid #1F3864; border-radius:7px; padding:4px 11px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
@@ -95,6 +105,9 @@
             <button type="button" onclick="asignarSeleccionadasAProductoRTFM13()" style="background:#1d4ed8; color:#ffffff; border:none; border-radius:6px; padding:5px 12px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;">
                 Aplicar a seleccionadas
             </button>
+            <button type="button" onclick="generarReplicasSeleccionadasRTFM13()" style="background:#0f766e; color:#ffffff; border:none; border-radius:6px; padding:5px 12px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;" title="Crear réplica interna (-CR) para las muestras seleccionadas">
+                <i class="fa-solid fa-clone me-1"></i> + Réplica (-CR)
+            </button>
             <button type="button" onclick="desmarcarTodasMuestrasRTFM13()" style="background:#ffffff; color:#475569; border:1px solid #cbd5e1; border-radius:6px; padding:5px 10px; font-size:11.5px; cursor:pointer;">
                 Quitar selección
             </button>
@@ -130,11 +143,162 @@
         return tecnicos.length > 0 ? tecnicos : lista;
     }
 
+    function esFilaReplicaTR(tr) {
+        if (!tr) return false;
+        if (tr.dataset && tr.dataset.esReplica === '1') return true;
+        const inpRep = tr.querySelector('input[name="m_es_replica[]"]');
+        if (inpRep && inpRep.value === '1') return true;
+        const cod = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+        return /-CR$/i.test(cod);
+    }
+
     function obtenerFilasMuestrasRTFM13() {
         const tbody = document.getElementById('hs-tbody-muestras');
         if (!tbody) return [];
         return Array.from(tbody.querySelectorAll('tr')).filter(tr => tr.id !== 'fila-sin-muestras' && tr.querySelector('input[name="m_nombre[]"]'));
     }
+
+    function obtenerFilasMuestrasNormalesRTFM13() {
+        return obtenerFilasMuestrasRTFM13().filter(tr => !esFilaReplicaTR(tr));
+    }
+
+    function obtenerFilasReplicasRTFM13() {
+        return obtenerFilasMuestrasRTFM13().filter(tr => esFilaReplicaTR(tr));
+    }
+
+    function buscarFilaReplicaPorOrigen(codigoOrigen) {
+        const key = String(codigoOrigen || '').trim().toUpperCase();
+        if (!key) return null;
+        return obtenerFilasReplicasRTFM13().find(tr => {
+            const orig = String(tr.dataset?.muestraOrigen || (tr.querySelector('input[name="m_nombre[]"]')?.value || '').replace(/-CR$/i, '')).trim().toUpperCase();
+            return orig === key;
+        }) || null;
+    }
+
+    function crearFilaReplicaParaTR(trOrigen) {
+        if (!trOrigen || esFilaReplicaTR(trOrigen)) return null;
+        const codOrig = (trOrigen.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+        if (!codOrig) return null;
+        if (buscarFilaReplicaPorOrigen(codOrig)) return null;
+
+        const pref = codOrig.toUpperCase().startsWith('MS-') ? 'MS' : 'MC';
+        const descOrig = (trOrigen.querySelector('input[name="m_desc[]"]')?.value || '').trim();
+        const infoOrig = (trOrigen.querySelector('input[name="m_info[]"]')?.value || '').trim();
+        const ensOrig = parseInt(trOrigen.querySelector('input[name="m_ensayo_id[]"]')?.value || '0', 10) || null;
+        const pltOrig = trOrigen.querySelector('input[name="m_plantilla_id[]"]')?.value || null;
+        const detOrig = parseInt(trOrigen.querySelector('select[name="m_detalle_cotizacion[]"]')?.value || '0', 10) || 0;
+
+        const tbody = document.getElementById('hs-tbody-muestras');
+        if (!tbody || typeof agregarFilaMuestraModal !== 'function') return null;
+
+        const antes = tbody.querySelectorAll('tr').length;
+        // Soportar ambas firmas: OrdenesServicio (12 args) y HojasServicio (10 args)
+        if (agregarFilaMuestraModal.length >= 12) {
+            agregarFilaMuestraModal(pref, codOrig + '-CR', descOrig, infoOrig, ensOrig, pltOrig, 0, '', 0, '', '', detOrig);
+        } else {
+            agregarFilaMuestraModal(pref, codOrig + '-CR', descOrig, infoOrig, ensOrig, pltOrig, 0, '', 0, detOrig);
+        }
+        const filasDespues = tbody.querySelectorAll('tr');
+        if (filasDespues.length > antes) {
+            const nuevaTr = filasDespues[filasDespues.length - 1];
+            if (nuevaTr && trOrigen.parentNode === tbody) {
+                tbody.insertBefore(nuevaTr, trOrigen.nextSibling);
+            }
+            return nuevaTr;
+        }
+        return null;
+    }
+
+    window.sincronizarProductoReplicaConOrigenRTFM13 = function (trOrigen) {
+        if (!trOrigen || esFilaReplicaTR(trOrigen)) return;
+        const codOrig = (trOrigen.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+        const trRep = buscarFilaReplicaPorOrigen(codOrig);
+        if (!trRep) return;
+        const selOrig = trOrigen.querySelector('select[name="m_detalle_cotizacion[]"]');
+        const detId = selOrig ? parseInt(selOrig.value || '0', 10) : 0;
+        const prodId = parseInt(trOrigen.querySelector('input[name="m_ensayo_id[]"]')?.value || '0', 10) || 0;
+        asignarProductoAFilaTR(trRep, detId, prodId);
+    };
+
+    window.toggleReplicaFilaRTFM13 = function (el) {
+        const tr = el ? el.closest('tr') : null;
+        if (!tr || esFilaReplicaTR(tr)) return;
+        const codOrig = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+        if (!codOrig) return;
+        const esCheckbox = el && el.tagName === 'INPUT' && el.type === 'checkbox';
+        const quiereActiva = esCheckbox ? !!el.checked : !buscarFilaReplicaPorOrigen(codOrig);
+        const trRepExist = buscarFilaReplicaPorOrigen(codOrig);
+        if (!quiereActiva) {
+            if (trRepExist) {
+                const blq = trRepExist.querySelector('input[name="m_bloqueado[]"]');
+                if (blq && blq.value === '1') {
+                    if (esCheckbox) el.checked = true;
+                    alert('Esta réplica ya está bloqueada por recepción física.');
+                    return;
+                }
+                trRepExist.remove();
+            }
+        } else if (!trRepExist) {
+            crearFilaReplicaParaTR(tr);
+        }
+        if (typeof actualizarContadorEspecimenes === 'function') actualizarContadorEspecimenes();
+        sincronizarResumenDistribuidorRTFM13();
+    };
+
+    window.aplicarCantidadReplicasRTFM13 = function () {
+        const inpRep = document.getElementById('dist_total_replicas_input');
+        const filasNormales = obtenerFilasMuestrasNormalesRTFM13();
+        if (filasNormales.length === 0) {
+            if (inpRep) inpRep.value = '0';
+            alert('Primero genere o agregue al menos una muestra antes de definir réplicas (-CR).');
+            return;
+        }
+        const rawObj = parseInt((inpRep && inpRep.value) ? inpRep.value : '0', 10) || 0;
+        const objetivo = Math.max(0, Math.min(filasNormales.length, rawObj));
+        if (inpRep) inpRep.value = String(objetivo);
+
+        let replicasActuales = obtenerFilasReplicasRTFM13();
+        if (replicasActuales.length < objetivo) {
+            let faltan = objetivo - replicasActuales.length;
+            for (let i = 0; i < filasNormales.length && faltan > 0; i++) {
+                const trOrig = filasNormales[i];
+                const codOrig = (trOrig.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+                if (!codOrig || buscarFilaReplicaPorOrigen(codOrig)) continue;
+                if (crearFilaReplicaParaTR(trOrig)) {
+                    faltan--;
+                }
+            }
+        } else if (replicasActuales.length > objetivo) {
+            let sobran = replicasActuales.length - objetivo;
+            for (let i = replicasActuales.length - 1; i >= 0 && sobran > 0; i--) {
+                const blq = replicasActuales[i].querySelector('input[name="m_bloqueado[]"]');
+                if (blq && blq.value === '1') continue;
+                replicasActuales[i].remove();
+                sobran--;
+            }
+        }
+
+        if (typeof actualizarContadorEspecimenes === 'function') actualizarContadorEspecimenes();
+        sincronizarResumenDistribuidorRTFM13();
+    };
+
+    window.generarReplicasSeleccionadasRTFM13 = function () {
+        const marcadas = Array.from(document.querySelectorAll('#hs-tbody-muestras .chk-sel-muestra-rtfm13:checked'));
+        let creadas = 0;
+        marcadas.forEach(chk => {
+            const tr = chk.closest('tr');
+            if (tr && !esFilaReplicaTR(tr)) {
+                if (crearFilaReplicaParaTR(tr)) {
+                    creadas++;
+                }
+            }
+            chk.checked = false;
+        });
+        const master = document.getElementById('chk_sel_todas_muestras_rtfm13');
+        if (master) master.checked = false;
+        if (typeof actualizarContadorEspecimenes === 'function') actualizarContadorEspecimenes();
+        sincronizarResumenDistribuidorRTFM13();
+    };
 
     function etiquetaProductoDist(p) {
         const desc = String(p.descripcion_ensayo || p.nombre_comercial || 'Ensayo').trim();
@@ -164,10 +328,11 @@
             selLote.innerHTML = htmlOpt;
         }
 
-        // Inicializar mapa de cantidades leyendo lo que ya tienen las filas de la tabla
+        // Inicializar mapa de cantidades leyendo únicamente las muestras normales (las réplicas -CR heredan el producto de su muestra origen)
         window._distCantidadesMap = {};
-        const filas = obtenerFilasMuestrasRTFM13();
-        filas.forEach(tr => {
+        const filasNormalesInit = obtenerFilasMuestrasNormalesRTFM13();
+        const filasReplicasInit = obtenerFilasReplicasRTFM13();
+        filasNormalesInit.forEach(tr => {
             const sel = tr.querySelector('select[name="m_detalle_cotizacion[]"]');
             const detId = sel ? parseInt(sel.value || '0', 10) : 0;
             if (detId > 0) {
@@ -177,7 +342,12 @@
 
         const inpTotal = document.getElementById('dist_total_muestras_input');
         if (inpTotal) {
-            inpTotal.value = String(Math.max(1, filas.length));
+            inpTotal.value = String(Math.max(1, filasNormalesInit.length));
+        }
+        const inpRep = document.getElementById('dist_total_replicas_input');
+        if (inpRep) {
+            inpRep.value = String(filasReplicasInit.length);
+            inpRep.max = String(Math.max(0, filasNormalesInit.length));
         }
 
         renderizarListaDistribuidorRTFM13();
@@ -379,7 +549,7 @@
         const objetivo = Math.max(1, Math.min(200, parseInt((inp && inp.value) ? inp.value : '1', 10) || 1));
         if (inp) inp.value = String(objetivo);
 
-        const filas = obtenerFilasMuestrasRTFM13();
+        const filas = obtenerFilasMuestrasNormalesRTFM13();
         if (filas.length < objetivo) {
             const crear = objetivo - filas.length;
             for (let i = 0; i < crear; i++) {
@@ -393,6 +563,9 @@
             for (let i = filas.length - 1; i >= 0 && removidas < sobrantes; i--) {
                 const blq = filas[i].querySelector('input[name="m_bloqueado[]"]');
                 if (blq && blq.value === '1') continue;
+                const codElim = (filas[i].querySelector('input[name="m_nombre[]"]')?.value || '').trim();
+                const repAsociada = buscarFilaReplicaPorOrigen(codElim);
+                if (repAsociada) repAsociada.remove();
                 filas[i].remove();
                 removidas++;
             }
@@ -438,8 +611,8 @@
             return;
         }
 
-        // Asegurar suficientes filas no bloqueadas en la tabla
-        let filas = obtenerFilasMuestrasRTFM13();
+        // Asegurar suficientes filas normales no bloqueadas en la tabla
+        let filas = obtenerFilasMuestrasNormalesRTFM13();
         let editables = filas.filter(tr => {
             const blq = tr.querySelector('input[name="m_bloqueado[]"]');
             return !blq || blq.value !== '1';
@@ -452,20 +625,21 @@
                     agregarFilaMuestraModal();
                 }
             }
-            filas = obtenerFilasMuestrasRTFM13();
+            filas = obtenerFilasMuestrasNormalesRTFM13();
             editables = filas.filter(tr => {
                 const blq = tr.querySelector('input[name="m_bloqueado[]"]');
                 return !blq || blq.value !== '1';
             });
         }
 
-        // Asignar en orden exacto según las cantidades definidas
+        // Asignar en orden exacto según las cantidades definidas y propagar a su réplica -CR si existe
         editables.forEach((tr, idx) => {
             if (idx < plan.length) {
                 asignarProductoAFilaTR(tr, plan[idx].detId, plan[idx].prodId);
             } else {
                 asignarProductoAFilaTR(tr, 0, 0);
             }
+            sincronizarProductoReplicaConOrigenRTFM13(tr);
         });
 
         const inpTot = document.getElementById('dist_total_muestras_input');
@@ -476,8 +650,10 @@
     };
 
     window.sincronizarResumenDistribuidorRTFM13 = function () {
-        const filas = obtenerFilasMuestrasRTFM13();
-        const total = filas.length;
+        const filasNormales = obtenerFilasMuestrasNormalesRTFM13();
+        const filasReplicas = obtenerFilasReplicasRTFM13();
+        const total = filasNormales.length;
+        const totalReplicas = filasReplicas.length;
         let asignadas = 0;
         const conteoPorDet = {};
         const codigosPorDet = {};
@@ -487,7 +663,13 @@
             mapaProds[parseInt(p.id_detalle_cotizacion || 0, 10)] = p;
         });
 
-        filas.forEach(tr => {
+        const origenesConRep = {};
+        filasReplicas.forEach(trR => {
+            const oKey = String(trR.dataset?.muestraOrigen || (trR.querySelector('input[name="m_nombre[]"]')?.value || '').replace(/-CR$/i, '')).trim().toUpperCase();
+            if (oKey) origenesConRep[oKey] = true;
+        });
+
+        filasNormales.forEach(tr => {
             const sel = tr.querySelector('select[name="m_detalle_cotizacion[]"]');
             const detId = sel ? parseInt(sel.value || '0', 10) : 0;
             const cod = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').trim();
@@ -497,13 +679,29 @@
                 if (!codigosPorDet[detId]) codigosPorDet[detId] = [];
                 if (cod) codigosPorDet[detId].push(cod);
             }
+            // Sincronizar casilla de columna Réplica CR en cada fila normal
+            const chkCr = tr.querySelector('.chk-replica-rtfm13');
+            if (chkCr) {
+                chkCr.checked = !!origenesConRep[cod.toUpperCase()];
+            }
         });
         const pendientes = Math.max(0, total - asignadas);
 
         const pTot = document.getElementById('dist_pill_total');
+        const pRep = document.getElementById('dist_pill_replicas');
         const pAsig = document.getElementById('dist_pill_asignadas');
         const pPend = document.getElementById('dist_pill_pendientes');
+        const inpRep = document.getElementById('dist_total_replicas_input');
         if (pTot) pTot.innerText = `Total: ${total}`;
+        if (pRep) {
+            pRep.innerText = `Réplicas (-CR): ${totalReplicas}`;
+            pRep.style.background = totalReplicas > 0 ? '#0f766e' : '#ccfbf1';
+            pRep.style.color = totalReplicas > 0 ? '#ffffff' : '#115e59';
+        }
+        if (inpRep && document.activeElement !== inpRep) {
+            inpRep.value = String(totalReplicas);
+            inpRep.max = String(Math.max(0, total));
+        }
         if (pAsig) {
             pAsig.innerText = `Asignadas: ${asignadas}/${total}`;
             pAsig.style.background = (total > 0 && pendientes === 0) ? '#dcfce7' : '#e0f2fe';
@@ -579,6 +777,9 @@
             const tr = chk.closest('tr');
             if (tr) {
                 asignarProductoAFilaTR(tr, detId, prodId);
+                if (!esFilaReplicaTR(tr)) {
+                    sincronizarProductoReplicaConOrigenRTFM13(tr);
+                }
                 chk.checked = false;
             }
         });
@@ -586,9 +787,9 @@
         const master = document.getElementById('chk_sel_todas_muestras_rtfm13');
         if (master) master.checked = false;
 
-        // Re-sincronizar mapa de cantidades con la tabla actual
+        // Re-sincronizar mapa de cantidades con la tabla actual (solo muestras normales)
         window._distCantidadesMap = {};
-        obtenerFilasMuestrasRTFM13().forEach(tr => {
+        obtenerFilasMuestrasNormalesRTFM13().forEach(tr => {
             const sel = tr.querySelector('select[name="m_detalle_cotizacion[]"]');
             const d = sel ? parseInt(sel.value || '0', 10) : 0;
             if (d > 0) window._distCantidadesMap[d] = (window._distCantidadesMap[d] || 0) + 1;

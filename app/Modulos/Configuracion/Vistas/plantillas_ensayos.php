@@ -299,7 +299,18 @@ foreach ($plantillas as $p) {
             <?php foreach ($plantillas as $plantilla): ?>
                 <tr data-nombre="<?= strtolower($esc($plantilla['nombre'])) ?>" data-codigo="<?= strtolower($esc($plantilla['codigo_vigente'])) ?>" data-norma="<?= strtolower($esc($plantilla['norma'])) ?>">
                     <td>
-                        <strong style="color:#0f172a; font-size:13.5px;"><?= $esc($plantilla['nombre']) ?></strong>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <strong style="color:#0f172a; font-size:13.5px;"><?= $esc($plantilla['nombre']) ?></strong>
+                            <?php if (!empty($plantilla['es_acreditado'])): ?>
+                                <span style="display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:700; color:#166534; background:#dcfce7; border:1px solid #86efac; padding:1px 7px; border-radius:999px;" title="Formato acreditado ante PJLA # 134013">
+                                    <i class="fa-solid fa-award"></i> Acreditado PJLA #134013
+                                </span>
+                            <?php else: ?>
+                                <span style="display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:600; color:#64748b; background:#f1f5f9; border:1px solid #cbd5e1; padding:1px 7px; border-radius:999px;">
+                                    No acreditado
+                                </span>
+                            <?php endif; ?>
+                        </div>
                         <div style="font-size:11.5px; color:#64748b; font-family:monospace; margin-top:2px;">
                             <?= $esc($plantilla['archivo_markdown']) ?> &bull; <?= $esc($plantilla['version_formato']) ?>
                         </div>
@@ -389,6 +400,13 @@ foreach ($plantillas as $p) {
                         </select>
                     </label>
                     <label class="plantilla-field">
+                        Acreditación ISO/IEC 17025 (Sello PJLA #134013)
+                        <select data-key="es_acreditado">
+                            <option value="0">No acreditado (sin sello por defecto)</option>
+                            <option value="1">Acreditado (precargar sello oficial PJLA #134013)</option>
+                        </select>
+                    </label>
+                    <label class="plantilla-field">
                         Título del Informe
                         <input data-key="titulo_informe" placeholder="INFORME DE ENSAYO" maxlength="120">
                     </label>
@@ -461,11 +479,19 @@ foreach ($plantillas as $p) {
             <div class="plantilla-pane" data-pane="firmas">
                 <div class="plantilla-grid">
                     <label class="plantilla-field">
-                        Firmante Oficial Responsable
+                        Firmante Izquierda (Opcional — vacío = línea en blanco)
+                        <input data-key="firmante_izq_nombre" placeholder="Dejar vacío para línea en blanco" maxlength="150">
+                    </label>
+                    <label class="plantilla-field">
+                        Cargo / Etiqueta Izquierda (Opcional)
+                        <input data-key="firmante_izq_cargo" placeholder="Ej. Revisado por / Jefe de Laboratorio" maxlength="150">
+                    </label>
+                    <label class="plantilla-field">
+                        Firmante Oficial Responsable (Derecha)
                         <input data-key="firmante_nombre" placeholder="Ing. Noel Quintana Lira" maxlength="150">
                     </label>
                     <label class="plantilla-field">
-                        Cargo del Firmante
+                        Cargo del Firmante (Derecha)
                         <input data-key="firmante_cargo" placeholder="Gerente General" maxlength="150">
                     </label>
                 </div>
@@ -888,7 +914,11 @@ async function abrirPlantilla(id) {
         document.getElementById('campo-nombre-formato').value = data.plantilla.nombre || '';
         
         modalPlantilla.querySelectorAll('[data-key]').forEach(el => {
-            el.value = plantillaConfig[el.dataset.key] || '';
+            if (el.dataset.key === 'es_acreditado') {
+                el.value = plantillaConfig.es_acreditado ? '1' : '0';
+            } else {
+                el.value = plantillaConfig[el.dataset.key] || '';
+            }
         });
 
         const columnas = document.getElementById('plantilla-columnas');
@@ -936,7 +966,10 @@ function abrirModalCrear() {
         metodo_muestreo: 'DE-ASTM',
         tipo_muestra: 'Muestra Estándar',
         orientacion: 'horizontal',
+        es_acreditado: false,
         disclaimer: 'Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA.  ** Información Proporcionada por el cliente.',
+        firmante_izq_nombre: '',
+        firmante_izq_cargo: '',
         firmante_nombre: 'Ing. Noel Quintana Lira',
         firmante_cargo: 'Gerente General',
         columns: ['Código laboratorio', 'Nombre muestra', 'Resultado', 'Observaciones'],
@@ -945,7 +978,11 @@ function abrirModalCrear() {
     };
 
     modalPlantilla.querySelectorAll('[data-key]').forEach(el => {
-        el.value = plantillaConfig[el.dataset.key] || '';
+        if (el.dataset.key === 'es_acreditado') {
+            el.value = plantillaConfig.es_acreditado ? '1' : '0';
+        } else {
+            el.value = plantillaConfig[el.dataset.key] || '';
+        }
     });
 
     const columnas = document.getElementById('plantilla-columnas');
@@ -969,7 +1006,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarPlanti
 
 function recogerPlantilla() {
     const config = {...(plantillaConfig || {})};
-    modalPlantilla.querySelectorAll('[data-key]').forEach(el => { config[el.dataset.key] = el.value.trim(); });
+    modalPlantilla.querySelectorAll('[data-key]').forEach(el => {
+        if (el.dataset.key === 'es_acreditado') {
+            config.es_acreditado = (el.value === '1' || el.value === 'true');
+        } else {
+            config[el.dataset.key] = el.value.trim();
+        }
+    });
     
     config.columns = [];
     config.column_methods = {};

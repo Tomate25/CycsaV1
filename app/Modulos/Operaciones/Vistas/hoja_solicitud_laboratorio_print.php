@@ -1,12 +1,16 @@
 <?php
 // Vista imprimible de la Hoja de Solicitud de Laboratorio - Conforme a ISO 17025
+$numRegFm60 = !empty($hoja['numero_registro'])
+    ? trim((string)$hoja['numero_registro'])
+    : (!empty($hoja['id']) ? ('#' . (int)$hoja['id']) : 'S/N');
+$codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
 ?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hoja de Solicitud de Laboratorio - <?= htmlspecialchars($os['codigo_os'] ?? '') ?></title>
+    <title>Hoja de Solicitud de Laboratorio CYCSA-<?= htmlspecialchars($codigoIdFm60, ENT_QUOTES, 'UTF-8') ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
@@ -259,7 +263,10 @@
                 <span style="border: 1.5px solid #103487; padding: 4px 8px; font-weight: 800; font-size: 11px; font-family: monospace; color: #103487; border-radius: 4px; display: inline-block; white-space: nowrap;">
                     CYCSA-RT-FM-60
                 </span>
-                <div style="font-size: 9.5px; color: #64748b; margin-top: 3px; white-space: nowrap;">Edición 1 / Rev. 0</div>
+                <div style="font-family: monospace; font-size: 11.5px; font-weight: 800; color: #0f172a; margin-top: 4px; white-space: nowrap;">
+                    <?= htmlspecialchars($codigoIdFm60, ENT_QUOTES, 'UTF-8') ?>
+                </div>
+                <div style="font-size: 9.5px; color: #64748b; margin-top: 2px; white-space: nowrap;">Edición 1 / Rev. 0</div>
             </div>
         </div>
 
@@ -281,14 +288,29 @@
                 <td class="etiqueta-col">Ensayo a realizar:</td>
                 <td class="valor-col" style="font-weight: 700;">
                     <?php 
-                    if (!empty($hoja['descripcion_ensayo'])) {
-                        echo htmlspecialchars($hoja['descripcion_ensayo']);
+                    $ensayosUnicosMuestras = [];
+                    foreach (($muestrasLote ?? []) as $mHead) {
+                        $nHead = trim((string)($mHead['nombre_ensayo'] ?? ''));
+                        if ($nHead !== '' && !(function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual(['descripcion_ensayo' => $nHead]))) {
+                            $ensayosUnicosMuestras[$nHead] = $nHead;
+                        }
+                    }
+                    if (!empty($ensayosUnicosMuestras)) {
+                        echo htmlspecialchars(implode(' / ', array_values($ensayosUnicosMuestras)), ENT_QUOTES, 'UTF-8');
+                    } elseif (!empty($hoja['descripcion_ensayo']) && !(function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($hoja))) {
+                        echo htmlspecialchars($hoja['descripcion_ensayo'], ENT_QUOTES, 'UTF-8');
                     } else {
                         $nombresEnsayos = [];
                         foreach ($ensayos as $e) {
-                            $nombresEnsayos[] = htmlspecialchars($e['descripcion_ensayo'] ?? $e['nombre_ensayo'] ?? '');
+                            if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($e)) {
+                                continue;
+                            }
+                            $nE = trim((string)($e['descripcion_ensayo'] ?? ($e['nombre_ensayo'] ?? '')));
+                            if ($nE !== '') {
+                                $nombresEnsayos[$nE] = $nE;
+                            }
                         }
-                        echo implode(' / ', array_filter($nombresEnsayos)) ?: 'Ensayos de Laboratorio Solicitados';
+                        echo htmlspecialchars(implode(' / ', array_values($nombresEnsayos)) ?: 'Ensayos de Laboratorio Solicitados', ENT_QUOTES, 'UTF-8');
                     }
                     ?>
                 </td>
@@ -356,8 +378,8 @@
                     - <?= htmlspecialchars($hoja['observaciones']) ?>
                 <?php endif; ?>
             </div>
-            <div style="margin-top: 4px; color: #475569;">
-                HSS-<?= htmlspecialchars($os['codigo_os'] ?? '') ?>
+            <div style="margin-top: 4px; color: #475569; font-family: monospace; font-weight: 700;">
+                Identificación Laboratorio: <?= htmlspecialchars($codigoIdFm60, ENT_QUOTES, 'UTF-8') ?>
             </div>
         </div>
 

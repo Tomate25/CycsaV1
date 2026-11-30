@@ -463,8 +463,11 @@ $resolverTolAstmDash = static function (int $edadDias, $tolRaw) use ($edadesAstm
                             <?php if (!empty($m['id_hoja'])): ?>
                                 <a href="/Cycsa/publico/laboratorio/detalle-lote?id_hoja=<?= (int)$m['id_hoja'] ?>" style="display:inline-flex; align-items:center; gap:5px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:700; text-decoration:none; font-family:monospace;">
                                     <i class="fa-solid fa-file-lines"></i>
-                                    RT-FM-13 <?= !empty($m['hoja_numero_registro']) ? ('Reg. ' . htmlspecialchars($m['hoja_numero_registro'], ENT_QUOTES, 'UTF-8')) : ('#' . (int)$m['id_hoja']) ?>
+                                    RT-FM-60 <?= !empty($m['hoja_numero_registro']) ? ('· Reg. ' . htmlspecialchars($m['hoja_numero_registro'], ENT_QUOTES, 'UTF-8')) : ('· #' . (int)$m['id_hoja']) ?>
                                 </a>
+                                <div style="font-size:10px; color:#64748b; font-family:monospace; margin-top:2px;">
+                                    RT-FM-13 <?= !empty($m['hoja_numero_registro']) ? ('Reg. ' . htmlspecialchars($m['hoja_numero_registro'], ENT_QUOTES, 'UTF-8')) : ('#' . (int)$m['id_hoja']) ?>
+                                </div>
                             <?php else: ?>
                                 <span style="font-size:11.5px; color:#94a3b8;">Ingreso directo</span>
                             <?php endif; ?>

@@ -12,9 +12,8 @@ use Cycsa\Modulos\Operaciones\Modelos\OperacionModelo;
  * Módulo independiente "Captura Técnica" (/captura-tecnica).
  *
  * Mismo diseño sobrio que Operaciones, 100% ciego (ISO/IEC 17025):
- * el técnico únicamente visualiza códigos de O/S y ensayos asignados para llenar
- * sus mediciones técnicas y enviarlas a revisión, sin acceso a cliente, proyecto,
- * datos de Recepción, impresión, PDF ni envío por correo.
+ * el técnico se guía estrictamente por la Hoja de Solicitud de Laboratorio (RT-FM-60 · Reg. XX)
+ * y los códigos de muestra (MC/MS), sin exponer OS-2026-000X, cliente, proyecto ni datos comerciales.
  */
 class CapturaTecnicaControlador extends ControladorBase {
 
@@ -34,7 +33,7 @@ class CapturaTecnicaControlador extends ControladorBase {
     }
 
     /**
-     * Bandeja principal de Captura Técnica (mismo diseño sobrio de Operaciones, 100% ciego).
+     * Bandeja principal de Captura Técnica (100% ciega, identificada por Hoja RT-FM-60 y códigos de muestra).
      */
     public function index(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarAccesoCaptura($respuesta);
@@ -51,16 +50,13 @@ class CapturaTecnicaControlador extends ControladorBase {
 
         $modelo = new OperacionModelo();
         $db = Conexion::obtenerInstancia();
-        $ordenesRaw = $modelo->obtenerOSActivas($busqueda, 'activas');
+        // Cargar órdenes activas sin filtrar por código comercial para poder buscar por RT-FM-60, Reg. XX o códigos de muestra
+        $ordenesRaw = $modelo->obtenerOSActivas('', 'activas');
 
-        $conteos = [
-            'pendientes' => 0,
-            'devueltas' => 0,
-            'en_revision' => 0,
-            'todas' => 0,
-        ];
+        // Agrupar ítems técnicos por Hoja RT-FM-60 (`id_hoja`), para que cada fila coincida 1:1 con la Hoja RT-FM-60 física
+        $gruposPorHoja = [];
+        $hojasIdsParaMuestras = [];
 
-        $ordenesCiegas = [];
         foreach ($ordenesRaw as $o) {
             $idOS = (int)($o['id'] ?? 0);
             if ($idOS <= 0) {
@@ -85,6 +81,102 @@ class CapturaTecnicaControlador extends ControladorBase {
                 continue;
             }
 
+            foreach ($items as $it) {
+                $idHojaIt = (int)($it['id_hoja'] ?? 0);
+                $regHojaIt = trim((string)($it['hoja_numero_registro'] ?? ''));
+                $claveGrupo = $idHojaIt > 0 ? ('h_' . $idHojaIt) : ('os_' . $idOS);
+
+                if (!isset($gruposPorHoja[$claveGrupo])) {
+                    $gruposPorHoja[$claveGrupo] = [
+                        'grupo_key' => $claveGrupo,
+                        'id_os' => $idOS,
+                        'id_hoja' => $idHojaIt,
+                        'hoja_numero_registro' => $regHojaIt,
+                        'items_raw' => [],
+                    ];
+                }
+                if ($gruposPorHoja[$claveGrupo]['hoja_numero_registro'] === '' && $regHojaIt !== '') {
+                    $gruposPorHoja[$claveGrupo]['hoja_numero_registro'] = $regHojaIt;
+                }
+                $gruposPorHoja[$claveGrupo]['items_raw'][] = $it;
+                if ($idHojaIt > 0) {
+                    $hojasIdsParaMuestras[$idHojaIt] = true;
+                }
+            }
+        }
+
+        // Precargar códigos de muestra y número de registro de cada Hoja RT-FM-60 en lote
+        $codigosPorHoja = [];
+        $regPorHojaDb = [];
+        if (!empty($hojasIdsParaMuestras)) {
+            $idsH = array_keys($hojasIdsParaMuestras);
+            $phH = implode(',', array_fill(0, count($idsH), '?'));
+            try {
+                $stmtHReg = $db->prepare("SELECT id, numero_registro FROM hojas_solicitud WHERE id IN ({$phH})");
+                $stmtHReg->execute($idsH);
+                foreach ($stmtHReg->fetchAll(\PDO::FETCH_ASSOC) as $hr) {
+                    $regPorHojaDb[(int)$hr['id']] = trim((string)($hr['numero_registro'] ?? ''));
+                }
+            } catch (\Throwable $e) {
+            }
+            try {
+                $stmtRm = $db->prepare("
+                    SELECT id_hoja, codigo_muestra
+                    FROM recepcion_muestras
+                    WHERE id_hoja IN ({$phH})
+                      AND COALESCE(is_qa_qc, 0) = 0
+                    ORDER BY orden_en_lote ASC, id ASC
+                ");
+                $stmtRm->execute($idsH);
+                foreach ($stmtRm->fetchAll(\PDO::FETCH_ASSOC) as $rm) {
+                    $hid = (int)$rm['id_hoja'];
+                    $cod = trim((string)($rm['codigo_muestra'] ?? ''));
+                    if ($cod !== '' && !str_ends_with(strtoupper($cod), '-CR')) {
+                        $codigosPorHoja[$hid][$cod] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+            try {
+                $stmtHsd = $db->prepare("
+                    SELECT id_hoja_solicitud AS id_hoja, codigo_muestra
+                    FROM hojas_solicitud_detalles
+                    WHERE id_hoja_solicitud IN ({$phH})
+                    ORDER BY orden ASC, id ASC
+                ");
+                $stmtHsd->execute($idsH);
+                foreach ($stmtHsd->fetchAll(\PDO::FETCH_ASSOC) as $hsd) {
+                    $hid = (int)$hsd['id_hoja'];
+                    $cod = trim((string)($hsd['codigo_muestra'] ?? ''));
+                    if ($cod !== '' && !str_ends_with(strtoupper($cod), '-CR')) {
+                        $codigosPorHoja[$hid][$cod] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        $conteos = [
+            'pendientes' => 0,
+            'devueltas' => 0,
+            'en_revision' => 0,
+            'todas' => 0,
+        ];
+
+        $ordenesCiegas = [];
+        $busqLower = mb_strtolower($busqueda, 'UTF-8');
+
+        foreach ($gruposPorHoja as $grupo) {
+            $idHojaG = (int)$grupo['id_hoja'];
+            $idOsG = (int)$grupo['id_os'];
+            $regHojaG = $grupo['hoja_numero_registro'] !== ''
+                ? $grupo['hoja_numero_registro']
+                : ($regPorHojaDb[$idHojaG] ?? '');
+            $codigoRtFm60 = $regHojaG !== ''
+                ? ('RT-FM-60 · Reg. ' . $regHojaG)
+                : ($idHojaG > 0 ? ('RT-FM-60 · #' . $idHojaG) : ('RT-FM-60 · Lote #' . $idOsG));
+
+            $items = $grupo['items_raw'];
             $total = count($items);
             $llenadas = 0;
             $aprobadas = 0;
@@ -97,14 +189,14 @@ class CapturaTecnicaControlador extends ControladorBase {
             $primerItemId = null;
             $primerItemHoja = 0;
 
+            $codsMuestraSet = isset($codigosPorHoja[$idHojaG]) ? $codigosPorHoja[$idHojaG] : [];
             $itemsLimpios = [];
             foreach ($items as $it) {
                 $idDet = (int)($it['id'] ?? 0);
-                $idHojaIt = (int)($it['id_hoja'] ?? 0);
+                $idHojaIt = (int)($it['id_hoja'] ?? $idHojaG);
                 $rev = obtenerEstadoRevisionMatriz($it['resultados_json'] ?? null);
                 $est = (string)($rev['estado'] ?? 'pendiente');
                 // Solo se considera capturada por el técnico cuando ya fue enviada a revisión o aprobada.
-                // Si está en 'borrador' (p. ej. pre-poblada con datos de Recepción) sigue pendiente en Captura Técnica.
                 $estaCapturadaTec = in_array($est, ['en_revision', 'aprobada'], true);
                 $tieneRes = $estaCapturadaTec;
                 if ($estaCapturadaTec) {
@@ -132,7 +224,7 @@ class CapturaTecnicaControlador extends ControladorBase {
                     }
                 }
 
-                // Contar muestras sin exponer ningún dato de recepción/cliente
+                // Contar muestras y recolectar códigos sin exponer ningún dato de recepción/cliente
                 $filasRaw = [];
                 if (!empty($it['resultados_json'])) {
                     $dec = json_decode((string)$it['resultados_json'], true);
@@ -140,12 +232,19 @@ class CapturaTecnicaControlador extends ControladorBase {
                         $filasRaw = isset($dec['filas']) && is_array($dec['filas']) ? $dec['filas'] : (array_is_list($dec) ? $dec : []);
                     }
                 }
+                foreach ($filasRaw as $fr) {
+                    if (!is_array($fr)) continue;
+                    $codF = trim((string)($fr['Código laboratorio'] ?? ($fr['Codigo laboratorio'] ?? ($fr['codigo_lab'] ?? ''))));
+                    if ($codF !== '' && !str_ends_with(strtoupper($codF), '-CR')) {
+                        $codsMuestraSet[$codF] = true;
+                    }
+                }
                 $cantMuestras = max(1, (int)($it['cantidad'] ?? 1), count($filasRaw));
 
                 $itemsLimpios[] = [
                     'id' => $idDet,
                     'id_hoja' => $idHojaIt,
-                    'hoja_numero_registro' => (string)($it['hoja_numero_registro'] ?? ''),
+                    'hoja_numero_registro' => $regHojaG !== '' ? $regHojaG : (string)($it['hoja_numero_registro'] ?? ''),
                     'descripcion_ensayo' => (string)($it['descripcion_ensayo'] ?? 'Ensayo técnico'),
                     'norma_astm' => (string)($it['norma_astm'] ?? ''),
                     'cantidad' => $cantMuestras,
@@ -155,6 +254,26 @@ class CapturaTecnicaControlador extends ControladorBase {
                     'usuario_revisor' => (string)($rev['usuario_revisor'] ?? 'Supervisor'),
                     'fecha_revision' => (string)($rev['fecha_revision'] ?? ''),
                 ];
+            }
+
+            $codigosMuestras = array_keys($codsMuestraSet);
+            natsort($codigosMuestras);
+            $codigosMuestras = array_values($codigosMuestras);
+            $cantCodsM = count($codigosMuestras);
+            $rangoMuestras = $cantCodsM > 1
+                ? ($codigosMuestras[0] . ' al ' . $codigosMuestras[$cantCodsM - 1] . ' (' . $cantCodsM . ')')
+                : ($cantCodsM === 1 ? $codigosMuestras[0] : '');
+
+            // Filtrado por búsqueda (RT-FM-60, Reg. XX, código de muestra MC/MS o ensayo)
+            if ($busqLower !== '') {
+                $pajarBusq = mb_strtolower(
+                    $codigoRtFm60 . ' ' . $regHojaG . ' ' . implode(' ', $codigosMuestras) . ' ' .
+                    implode(' ', array_map(static fn($x) => $x['descripcion_ensayo'] . ' ' . $x['norma_astm'], $itemsLimpios)),
+                    'UTF-8'
+                );
+                if (!str_contains($pajarBusq, $busqLower)) {
+                    continue;
+                }
             }
 
             $tienePendientes = ($aprobadas < $total && ($llenadas < $total || $devueltas > 0));
@@ -183,9 +302,15 @@ class CapturaTecnicaControlador extends ControladorBase {
 
             $idAccion = $primerDevueltoId ?? $primerPendienteId ?? $primerItemId;
             $idHojaAccion = $primerDevueltoId !== null ? $primerDevueltoHoja : ($primerPendienteId !== null ? $primerPendienteHoja : $primerItemHoja);
+            $idFilaDom = $idHojaG > 0 ? ('h_' . $idHojaG) : ('os_' . $idOsG);
             $ordenesCiegas[] = [
-                'id' => $idOS,
-                'codigo_os' => (string)($o['codigo_os'] ?? ('OS-' . $idOS)),
+                'id' => $idFilaDom,
+                'id_os' => $idOsG,
+                'id_hoja' => $idHojaG,
+                'hoja_numero_registro' => $regHojaG,
+                'codigo_rt_fm_60' => $codigoRtFm60,
+                'codigos_muestras' => $codigosMuestras,
+                'rango_muestras' => $rangoMuestras,
                 'items' => $itemsLimpios,
                 'total_ensayos' => $total,
                 'llenadas' => $llenadas,

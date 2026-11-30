@@ -420,10 +420,25 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             <h2 style="margin: 0; color: #1e293b; font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 8px;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
                 <i class="fa-solid fa-flask-vial" style="color: var(--cycsa-azul);"></i> 
                 <span><?= htmlspecialchars($schemaInfo['codigo_formato'] ?? $metadatos['codigo_formato'] ?? 'RT-FM-22') ?></span>
+                <?php
+                $idHojaBannerCT = (int)($detalle['id_hoja'] ?? ($_GET['id_hoja'] ?? 0));
+                $numRegBannerCT = trim((string)($detalle['numero_registro'] ?? ''));
+                $etiquetaIdFm60 = $numRegBannerCT !== ''
+                    ? ('RT-FM-60 · Reg. ' . $numRegBannerCT)
+                    : ($idHojaBannerCT > 0 ? ('RT-FM-60 · #' . $idHojaBannerCT) : 'RT-FM-60');
+                $ocultarCodigoOsCT = ($modoSoloCapturaTecnica || $esLaboratorista);
+                ?>
                 <span style="font-family: monospace; font-size: 13px; font-weight: 700; color: var(--cycsa-azul); background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 6px;">
-                    <?= htmlspecialchars($detalle['codigo_os']) ?>
+                    <?= htmlspecialchars($ocultarCodigoOsCT ? $etiquetaIdFm60 : (string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                 </span>
             </h2>
+            <?php if ($ocultarCodigoOsCT && $idHojaBannerCT > 0): ?>
+                <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= $idHojaBannerCT ?>"
+                   target="_blank"
+                   style="font-size: 12px; font-weight: 700; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; padding: 3px 9px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;">
+                    <i class="fa-solid fa-file-lines"></i> Hoja RT-FM-60
+                </a>
+            <?php endif; ?>
             <span class="text-secondary d-none d-md-inline" style="font-size: 12.5px; max-width: 480px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
                 &bull; <?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>
             </span>
@@ -699,7 +714,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 <div id="informe-codigo-consecutivo" style="font-family: 'Consolas', 'Courier New', monospace; font-size: 13px; font-weight: 800; color: #103487; letter-spacing: 0.8px; margin-top: 2px; margin-bottom: 2px;">
                     <?= htmlspecialchars($codigoInformeConsecutivo) ?>
                 </div>
-                <div class="informe-subtitulo-texto"><?= htmlspecialchars($schemaInfo['subtitulo_laboratorio'] ?? 'Laboratorio de Ensayos y Control de Calidad') ?> &bull; Orden de Servicio: <strong style="color: #103487; font-family: monospace;"><?= htmlspecialchars($detalle['codigo_os']) ?></strong></div>
+                <div class="informe-subtitulo-texto"><?= htmlspecialchars($schemaInfo['subtitulo_laboratorio'] ?? 'Laboratorio de Ensayos y Control de Calidad') ?> &bull; <?= $ocultarCodigoOsCT ? 'Hoja de Laboratorio:' : 'Orden de Servicio:' ?> <strong style="color: #103487; font-family: monospace;"><?= htmlspecialchars($ocultarCodigoOsCT ? $etiquetaIdFm60 : (string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
                 <div class="informe-subtitulo-texto">Norma técnica: <?= htmlspecialchars($schemaInfo['norma'] ?? ($detalle['norma_astm'] ?? '')) ?></div>
             </div>
             <div class="informe-badge-box">
@@ -830,35 +845,61 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             </div>
         </div>
 
-        <!-- Apartado Oficial para Sello / Logotipo de Acreditación (ISO/IEC 17025 / ONA) -->
-        <div class="apartado-acreditacion-box" style="margin-top: 18px; padding: 14px 18px; background: #f8fafc; border: 1.5px dashed #94a3b8; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;">
-            <div style="display: flex; align-items: center; gap: 14px; max-width: 65%;">
-                <div style="background: #e0f2fe; color: #0284c7; width: 44px; height: 44px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;">
-                    <i class="fa-solid fa-award"></i>
+        <!-- Apartado Oficial para Sello / Logotipo de Acreditación (ISO/IEC 17025 / PJLA # 134013) -->
+        <?php
+        $logoAcredOficialUrl = (string)($metadatos['logo_acreditacion_oficial'] ?? (function_exists('obtenerLogoAcreditacionOficialUrl') ? obtenerLogoAcreditacionOficialUrl() : '/Cycsa/publico/img/sello_acreditacion_pjla_134013.png'));
+        $logoAcredActual = trim((string)($metadatos['logo_acreditacion'] ?? ''));
+        $esAcredActiva = ($logoAcredActual !== '');
+        $esAcredPorDefecto = !empty($metadatos['acreditado_por_defecto']);
+        $usaLogoOficialPjla = ($esAcredActiva && ($logoAcredActual === $logoAcredOficialUrl || str_contains($logoAcredActual, 'sello_acreditacion_pjla_134013') || str_contains($logoAcredActual, 'sello_acreditacion_default')));
+        ?>
+        <div class="apartado-acreditacion-box" style="margin-top: 18px; padding: 14px 18px; background: <?= $esAcredActiva ? '#f0fdf4' : '#f8fafc' ?>; border: 1.5px dashed <?= $esAcredActiva ? '#22c55e' : '#94a3b8' ?>; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;">
+            <div style="display: flex; align-items: center; gap: 14px; max-width: 62%;">
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; width: 52px; height: 52px; border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 4px; flex-shrink: 0;">
+                    <img id="mini-preview-sello-acreditacion" src="<?= htmlspecialchars($esAcredActiva ? $logoAcredActual : $logoAcredOficialUrl, ENT_QUOTES, 'UTF-8') ?>" alt="PJLA #134013" style="max-height: 44px; max-width: 44px; object-fit: contain; opacity: <?= $esAcredActiva ? '1' : '0.35' ?>;">
                 </div>
                 <div>
-                    <div style="font-weight: 700; font-size: 13.5px; color: #0f172a; display: flex; align-items: center; gap: 8px;">
-                        <span>Sello / Logotipo de Acreditación</span>
-                        <span style="font-size: 11px; background: #e2e8f0; color: #334155; padding: 2px 7px; border-radius: 4px; font-weight: 600;">ISO/IEC 17025</span>
+                    <div style="font-weight: 700; font-size: 13.5px; color: #0f172a; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span>Estado de Acreditación y Sello Oficial</span>
+                        <span style="font-size: 11px; background: #dbeafe; color: #1e40af; padding: 2px 7px; border-radius: 4px; font-weight: 700;">PJLA Testing # 134013</span>
+                        <?php if ($esAcredPorDefecto): ?>
+                            <span style="font-size: 11px; background: #dcfce7; color: #166534; border: 1px solid #86efac; padding: 2px 7px; border-radius: 4px; font-weight: 700;">
+                                <i class="fa-solid fa-certificate"></i> Precargado como Acreditado
+                            </span>
+                        <?php else: ?>
+                            <span style="font-size: 11px; background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 2px 7px; border-radius: 4px; font-weight: 600;">
+                                Formato No Acreditado por defecto
+                            </span>
+                        <?php endif; ?>
                     </div>
-                    <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
-                        Cargue la imagen del organismo acreditador (ej. ONA). Se presentará a la par del logo de CYCSA con el mismo tamaño (52px de alto) en la cabecera, al imprimir y en el PDF enviado al cliente.
+                    <div style="font-size: 12px; color: #475569; margin-top: 3px;">
+                        Define si este informe se emite como <strong>Acreditado</strong> (muestra automáticamente el sello oficial PJLA #134013 arriba a la izquierda junto al logo de CYCSA) o <strong>No acreditado</strong> (sin sello). También puede cargar una imagen personalizada.
                     </div>
                 </div>
             </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                 <input type="file" id="input_file_acreditacion" name="logo_acreditacion_file" accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml" style="display: none;" onchange="manejarSubidaLogoAcreditacion(this)">
-                <input type="hidden" name="metadatos[logo_acreditacion]" id="input_hidden_logo_acreditacion" value="<?= htmlspecialchars($metadatos['logo_acreditacion'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="metadatos[logo_acreditacion]" id="input_hidden_logo_acreditacion" value="<?= htmlspecialchars($logoAcredActual, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="metadatos[acreditacion_activa]" id="input_hidden_acreditacion_activa" value="<?= $esAcredActiva ? '1' : '0' ?>">
 
-                <div id="badge-acreditacion-estado" style="<?= !empty($metadatos['logo_acreditacion']) ? '' : 'display: none;' ?> font-size: 12px; color: #059669; font-weight: 600; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 6px;">
-                    <i class="fa-solid fa-circle-check"></i> Logo asignado
+                <label for="chk_informe_acreditado" style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; background: #ffffff; border: 1.5px solid <?= $esAcredActiva ? '#16a34a' : '#cbd5e1' ?>; padding: 6px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 700; color: <?= $esAcredActiva ? '#166534' : '#334155' ?>; margin: 0;">
+                    <input type="checkbox" id="chk_informe_acreditado" <?= $esAcredActiva ? 'checked' : '' ?> onchange="alternarAcreditacionOficial(this.checked)" style="width: 16px; height: 16px; accent-color: #16a34a; cursor: pointer;">
+                    <span>Informe Acreditado (PJLA #134013)</span>
+                </label>
+
+                <div id="badge-acreditacion-estado" style="<?= $esAcredActiva ? '' : 'display: none;' ?> font-size: 12px; color: #059669; font-weight: 600; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 6px;">
+                    <i class="fa-solid fa-circle-check"></i> <span id="lbl-badge-acreditacion-estado"><?= $usaLogoOficialPjla ? 'Sello PJLA #134013 activo' : 'Logo personalizado activo' ?></span>
                 </div>
 
-                <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="document.getElementById('input_file_acreditacion').click()" style="padding: 6px 14px; font-size: 12.5px; cursor: pointer; border-radius: 6px; background: #fff; border: 1.5px solid #2563eb; color: #2563eb;">
-                    <i class="fa-solid fa-cloud-arrow-up me-1"></i> <span id="lbl-btn-subir-acreditacion"><?= !empty($metadatos['logo_acreditacion']) ? 'Cambiar imagen' : 'Subir imagen de acreditación' ?></span>
+                <button type="button" id="btn_usar_oficial_pjla" class="btn btn-sm btn-outline-success fw-bold" style="<?= ($esAcredActiva && $usaLogoOficialPjla) ? 'display: none;' : '' ?> padding: 6px 12px; font-size: 12.5px; cursor: pointer; border-radius: 6px; background: #fff; border: 1.5px solid #16a34a; color: #15803d;" onclick="activarSelloOficialPjla()">
+                    <i class="fa-solid fa-award me-1"></i> Usar sello oficial PJLA
                 </button>
 
-                <button type="button" id="btn_quitar_acreditacion" class="btn btn-sm btn-outline-danger" style="<?= !empty($metadatos['logo_acreditacion']) ? '' : 'display: none;' ?> padding: 6px 12px; font-size: 12.5px; cursor: pointer; border-radius: 6px; background: #fff; border: 1.5px solid #dc2626; color: #dc2626;" onclick="quitarLogoAcreditacion()">
+                <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="document.getElementById('input_file_acreditacion').click()" style="padding: 6px 14px; font-size: 12.5px; cursor: pointer; border-radius: 6px; background: #fff; border: 1.5px solid #2563eb; color: #2563eb;">
+                    <i class="fa-solid fa-cloud-arrow-up me-1"></i> <span id="lbl-btn-subir-acreditacion"><?= $esAcredActiva ? 'Cambiar imagen' : 'Subir imagen personalizada' ?></span>
+                </button>
+
+                <button type="button" id="btn_quitar_acreditacion" class="btn btn-sm btn-outline-danger" style="<?= $esAcredActiva ? '' : 'display: none;' ?> padding: 6px 12px; font-size: 12.5px; cursor: pointer; border-radius: 6px; background: #fff; border: 1.5px solid #dc2626; color: #dc2626;" onclick="quitarLogoAcreditacion()">
                     <i class="fa-solid fa-trash-can me-1"></i> Quitar
                 </button>
             </div>
@@ -1206,16 +1247,11 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 </div>
             </div>
             <?php endif; ?>
-            <div id="replicas-control-bar" style="display:none; margin: 0 0 14px; padding: 13px 15px; border: 1px solid #99f6e4; background: #f0fdfa; border-radius: 9px; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+            <div id="replicas-control-bar" style="display:none; margin: 0 0 14px; padding: 11px 15px; border: 1px solid #99f6e4; background: #f0fdfa; border-radius: 9px; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
                 <div style="font-size: 12.5px; color: #115e59; line-height: 1.45;">
-                    <strong><i class="fa-solid fa-code-compare"></i> Réplicas de Control de Calidad</strong><br>
-                    Marque la casilla de las muestras que requieren réplica. Se cargará automáticamente una fila duplicada con el sufijo <strong>-CR</strong> para capturar sus mediciones de forma independiente.
+                    <strong><i class="fa-solid fa-code-compare"></i> Réplicas de Control de Calidad (-CR) definidas en RT-FM-13</strong><br>
+                    Las filas marcadas como <strong>RÉPLICA CR</strong> fueron seleccionadas desde la Hoja de Solicitud RT-FM-13 para capturar sus mediciones de forma independiente.
                 </div>
-                <?php if (!$esModoHistorico): ?>
-                <button type="button" class="btn-matriz-secondary" onclick="sincronizarReplicasSeleccionadas()" style="background:#0f766e; color:#fff; border-color:#0f766e;">
-                    <i class="fa-solid fa-arrows-rotate"></i> Actualizar réplicas
-                </button>
-                <?php endif; ?>
             </div>
             <?php if ($esSupervisor):
                 $disclaimerDefaultCap = (string)($schemaInfo['disclaimer'] ?? 'Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente');
@@ -1622,7 +1658,10 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
         const aliases = schema.column_aliases || {};
         columnaCodigoReplica = columnasActuales.find(col => ['Código laboratorio', 'Codigo laboratorio', 'codigo_lab', 'codigo_muestra'].includes(aliases[col] || col)) || null;
         columnaNombreReplica = columnasActuales.find(col => (aliases[col] || col) === 'Nombre muestra') || null;
+        const tieneReplicasEnMatriz = (Array.isArray(DATOS_INICIALES) && DATOS_INICIALES.some(r => r && (r._es_replica === true || /-CR$/i.test(String(r[columnaCodigoReplica] || '')))))
+            || (Array.isArray(MUESTRAS_SETEADAS) && MUESTRAS_SETEADAS.some(m => m && /-CR$/i.test(String(m.codigo_lab || m.codigo_campo || ''))));
         replicasHabilitadas = !!columnaCodigoReplica
+            && tieneReplicasEnMatriz
             && !ARCHIVO_MARKDOWN.includes('granulometria')
             && !ARCHIVO_MARKDOWN.includes('granulomnetria')
             && !ARCHIVO_MARKDOWN.includes('bloques');
@@ -1845,8 +1884,13 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             filas = MUESTRAS_SETEADAS.map((m, i) => {
                 const row = {};
                 columnasActuales.forEach(col => { row[col] = ''; });
-                if (row.hasOwnProperty(codigoCol)) row[codigoCol] = m.codigo_lab || '';
+                const codLabStr = String(m.codigo_lab || '');
+                if (row.hasOwnProperty(codigoCol)) row[codigoCol] = codLabStr;
                 if (row.hasOwnProperty(nombreCol)) row[nombreCol] = m.nombre_muestra || m.codigo_campo || '';
+                if (/-CR$/i.test(codLabStr)) {
+                    row._es_replica = true;
+                    row._muestra_origen = codLabStr.replace(/-CR$/i, '');
+                }
                 return aplicarDatosRecepcionEnFila(row, i);
             });
         } else {
@@ -1937,27 +1981,9 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 const tdReplica = document.createElement('td');
                 tdReplica.style.textAlign = 'center';
                 if (esReplica) {
-                    const origenCode = tr.dataset.muestraOrigen || '';
-                    tdReplica.innerHTML = '<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:12px;background:#ccfbf1;color:#115e59;font-size:11px;font-weight:800;"><i class="fa-solid fa-vials"></i> RÉPLICA</span>';
-                    if (!ES_MODO_HISTORICO) {
-                        const btnQuitar = document.createElement('button');
-                        btnQuitar.type = 'button';
-                        btnQuitar.style.cssText = 'margin-left:6px;border:none;background:none;color:#ef4444;cursor:pointer;padding:2px 4px;font-size:12px;';
-                        btnQuitar.title = 'Quitar esta réplica';
-                        btnQuitar.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
-                        btnQuitar.addEventListener('click', () => quitarReplicaDe(origenCode));
-                        tdReplica.appendChild(btnQuitar);
-                    }
+                    tdReplica.innerHTML = '<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:12px;background:#ccfbf1;color:#115e59;font-size:11px;font-weight:800;" title="Réplica de Control de Calidad (-CR) definida en RT-FM-13"><i class="fa-solid fa-vials"></i> RÉPLICA CR</span>';
                 } else {
-                    const checkbox = document.createElement('input');
-                    checkbox.type = 'checkbox';
-                    checkbox.className = 'replica-selector';
-                    checkbox.checked = filas.some(f => (f._es_replica === true || /-CR$/i.test(String(f[columnaCodigoReplica] || ''))) && String(f._muestra_origen || String(f[columnaCodigoReplica] || '').replace(/-CR$/i, '')).toUpperCase() === String(rowData[columnaCodigoReplica] || '').toUpperCase());
-                    checkbox.disabled = ES_MODO_HISTORICO;
-                    checkbox.title = 'Generar réplica de control para esta muestra';
-                    checkbox.style.cssText = 'width:18px;height:18px;accent-color:#0f766e;cursor:pointer;';
-                    checkbox.addEventListener('change', sincronizarReplicasSeleccionadas);
-                    tdReplica.appendChild(checkbox);
+                    tdReplica.innerHTML = '<span style="color:#94a3b8;font-size:11px;">—</span>';
                 }
                 tr.appendChild(tdReplica);
             }
@@ -2450,10 +2476,17 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             if (fFabInput && fEnsInput && edadInput) {
                 const msFab = parseUtcMs(fFabInput.value);
                 const msEns = parseUtcMs(fEnsInput.value);
+                const edadRaw = String(edadInput.value || '').trim();
+                const edadNum = /^\d+$/.test(edadRaw) ? parseInt(edadRaw, 10) : NaN;
                 if (msFab !== null && msEns !== null) {
                     const diffDays = Math.round((msEns - msFab) / 86400000);
                     edadInput.value = diffDays >= 0 ? String(diffDays) : '';
-                } else {
+                } else if (msFab !== null && msEns === null && !isNaN(edadNum) && edadNum >= 0) {
+                    const dEnsCalc = new Date(msFab + edadNum * 86400000);
+                    if (!isNaN(dEnsCalc.getTime())) {
+                        fEnsInput.value = dEnsCalc.toISOString().substring(0, 10);
+                    }
+                } else if (msFab === null && msEns === null) {
                     edadInput.value = '';
                 }
             }
@@ -2584,6 +2617,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             metaObj.metodo_muestreo = document.getElementById('meta_metodo_muestreo') ? document.getElementById('meta_metodo_muestreo').value : '';
             metaObj.codigo_formato = <?= json_encode($metadatos['codigo_formato'], JSON_UNESCAPED_UNICODE) ?>;
             metaObj.logo_acreditacion = document.getElementById('input_hidden_logo_acreditacion') ? document.getElementById('input_hidden_logo_acreditacion').value : '';
+            metaObj.acreditacion_activa = (metaObj.logo_acreditacion !== '');
             metaObj.nota_aditivos = document.getElementById('meta_nota_aditivos') ? document.getElementById('meta_nota_aditivos').value : '';
             metaObj.observaciones_pendientes = document.getElementById('meta_observaciones_pendientes') ? document.getElementById('meta_observaciones_pendientes').value : '';
             metaObj.columnas_asterisco = document.getElementById('meta_columnas_asterisco') ? document.getElementById('meta_columnas_asterisco').value : '';
@@ -2645,6 +2679,94 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
         }
     }
 
+    const LOGO_ACREDITACION_OFICIAL_URL = <?= json_encode($metadatos['logo_acreditacion_oficial'] ?? (function_exists('obtenerLogoAcreditacionOficialUrl') ? obtenerLogoAcreditacionOficialUrl() : '/Cycsa/publico/img/sello_acreditacion_pjla_134013.png'), JSON_UNESCAPED_UNICODE) ?>;
+
+    function actualizarUiAcreditacion(url) {
+        const activa = !!(url && String(url).trim() !== '');
+        const esOficial = activa && (url === LOGO_ACREDITACION_OFICIAL_URL || url.includes('sello_acreditacion_pjla_134013') || url.includes('sello_acreditacion_default'));
+
+        const hiddenLogo = document.getElementById('input_hidden_logo_acreditacion');
+        if (hiddenLogo) hiddenLogo.value = activa ? url : '';
+        const hiddenActiva = document.getElementById('input_hidden_acreditacion_activa');
+        if (hiddenActiva) hiddenActiva.value = activa ? '1' : '0';
+
+        const chk = document.getElementById('chk_informe_acreditado');
+        if (chk) chk.checked = activa;
+
+        const wrapper = document.getElementById('wrapper-header-logo-acreditacion');
+        const preview = document.getElementById('header-logo-acreditacion-preview');
+        if (wrapper && preview) {
+            preview.src = activa ? url : '';
+            wrapper.style.display = activa ? 'flex' : 'none';
+        }
+
+        const miniPrev = document.getElementById('mini-preview-sello-acreditacion');
+        if (miniPrev) {
+            miniPrev.src = activa ? url : LOGO_ACREDITACION_OFICIAL_URL;
+            miniPrev.style.opacity = activa ? '1' : '0.35';
+        }
+
+        const box = document.querySelector('.apartado-acreditacion-box');
+        if (box) {
+            box.style.background = activa ? '#f0fdf4' : '#f8fafc';
+            box.style.borderColor = activa ? '#22c55e' : '#94a3b8';
+        }
+
+        const badge = document.getElementById('badge-acreditacion-estado');
+        if (badge) badge.style.display = activa ? 'inline-block' : 'none';
+        const lblBadge = document.getElementById('lbl-badge-acreditacion-estado');
+        if (lblBadge) lblBadge.textContent = esOficial ? 'Sello PJLA #134013 activo' : 'Logo personalizado activo';
+
+        const btnOficial = document.getElementById('btn_usar_oficial_pjla');
+        if (btnOficial) btnOficial.style.display = (activa && esOficial) ? 'none' : 'inline-block';
+
+        const btnQuitar = document.getElementById('btn_quitar_acreditacion');
+        if (btnQuitar) btnQuitar.style.display = activa ? 'inline-block' : 'none';
+
+        const btnSubir = document.getElementById('lbl-btn-subir-acreditacion');
+        if (btnSubir) btnSubir.textContent = activa ? 'Cambiar imagen' : 'Subir imagen personalizada';
+    }
+
+    function activarSelloOficialPjla() {
+        actualizarUiAcreditacion(LOGO_ACREDITACION_OFICIAL_URL);
+
+        const fd = new FormData();
+        fd.append('usar_oficial', '1');
+        fd.append('id_detalle', '<?= (int)$detalle['id'] ?>');
+        fd.append('csrf_token', '<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>');
+
+        fetch('/Cycsa/publico/operaciones/subir-logo-acreditacion', {
+            method: 'POST',
+            body: fd
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.exito && data.url) {
+                actualizarUiAcreditacion(data.url);
+            }
+        })
+        .catch(err => console.error(err));
+    }
+
+    function alternarAcreditacionOficial(activado) {
+        if (activado) {
+            activarSelloOficialPjla();
+            return;
+        }
+        actualizarUiAcreditacion('');
+        const input = document.getElementById('input_file_acreditacion');
+        if (input) input.value = '';
+
+        const fd = new FormData();
+        fd.append('id_detalle', '<?= (int)$detalle['id'] ?>');
+        fd.append('csrf_token', '<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>');
+
+        fetch('/Cycsa/publico/operaciones/eliminar-logo-acreditacion', {
+            method: 'POST',
+            body: fd
+        }).catch(err => console.error(err));
+    }
+
     function manejarSubidaLogoAcreditacion(input) {
         if (!input.files || input.files.length === 0) return;
         const file = input.files[0];
@@ -2681,50 +2803,25 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
         .then(res => res.json())
         .then(data => {
             if (data.exito) {
-                document.getElementById('input_hidden_logo_acreditacion').value = data.url;
-                const preview = document.getElementById('header-logo-acreditacion-preview');
-                const wrapper = document.getElementById('wrapper-header-logo-acreditacion');
-                if (preview && wrapper) {
-                    preview.src = data.url;
-                    wrapper.style.display = 'flex';
-                }
-                const btnQuitar = document.getElementById('btn_quitar_acreditacion');
-                if (btnQuitar) btnQuitar.style.display = 'inline-block';
-                const badge = document.getElementById('badge-acreditacion-estado');
-                if (badge) badge.style.display = 'inline-block';
-                if (btnSubir) btnSubir.textContent = 'Cambiar imagen';
+                actualizarUiAcreditacion(data.url);
             } else {
                 alert('Error al subir logotipo: ' + (data.error || 'Error inesperado'));
-                if (btnSubir) btnSubir.textContent = 'Subir imagen de acreditación';
+                if (btnSubir) btnSubir.textContent = 'Subir imagen personalizada';
             }
         })
         .catch(err => {
             console.error(err);
             alert('Error en la comunicación con el servidor al subir la imagen.');
-            if (btnSubir) btnSubir.textContent = 'Subir imagen de acreditación';
+            if (btnSubir) btnSubir.textContent = 'Subir imagen personalizada';
         });
     }
 
     function quitarLogoAcreditacion() {
-        if (!confirm('¿Desea retirar el logotipo de acreditación de este informe?')) return;
+        if (!confirm('¿Desea marcar este informe como NO acreditado y retirar el logotipo de acreditación?')) return;
 
-        document.getElementById('input_hidden_logo_acreditacion').value = '';
+        actualizarUiAcreditacion('');
         const input = document.getElementById('input_file_acreditacion');
         if (input) input.value = '';
-
-        const wrapper = document.getElementById('wrapper-header-logo-acreditacion');
-        const preview = document.getElementById('header-logo-acreditacion-preview');
-        if (wrapper && preview) {
-            wrapper.style.display = 'none';
-            preview.src = '';
-        }
-
-        const btnQuitar = document.getElementById('btn_quitar_acreditacion');
-        if (btnQuitar) btnQuitar.style.display = 'none';
-        const badge = document.getElementById('badge-acreditacion-estado');
-        if (badge) badge.style.display = 'none';
-        const btnSubir = document.getElementById('lbl-btn-subir-acreditacion');
-        if (btnSubir) btnSubir.textContent = 'Subir imagen de acreditación';
 
         const fd = new FormData();
         fd.append('id_detalle', '<?= (int)$detalle['id'] ?>');

@@ -2,16 +2,18 @@
 /**
  * Script de Exportación Oficial de Base de Datos para Producción (CYCSA ERP / LIMS)
  *
- * Genera un volcado SQL 100% limpio y optimizado para importar directamente
- * en phpMyAdmin de Bluehost (cycsanic_cycsa_db).
+ * Genera un volcado SQL 100% limpio, dinámico (TODAS las tablas y vistas reales de cycsa_db)
+ * y optimizado para importar directamente en phpMyAdmin de Bluehost (cycsanic_cycsa_db).
  *
  * Características:
  * - Sin CREATE DATABASE ni USE cycsa_db (evita errores de permisos en cPanel).
- * - Sin DEFINER (evita errores de privilegios de usuario en MariaDB).
+ * - Sin cláusulas DEFINER ni SQL SECURITY DEFINER (compatibilidad total con cPanel/MariaDB).
  * - UTF-8mb4 universal sin pérdida de caracteres.
- * - Incluye catálogos maestros completos (112 productos con precios, 456 clientes,
- *   21 formatos de ensayos con esquemas JSON, 361 cuentas contables, 19 usuarios, roles, etc.).
- * - Tablas transaccionales limpias con AUTO_INCREMENT en 1 (cotizaciones, órdenes, hojas de servicio, etc.).
+ * - Exporta el 100% de las tablas de catálogo/configuración con sus datos completos
+ *   (productos, clientes, formatos_ensayos con acreditación PJLA #134013, plantillas ISO 17025,
+ *   cuentas contables, equipos de calibración, usuarios, roles, técnicos, vehículos, etc.).
+ * - Exporta TODAS las demás tablas (transaccionales/operativas) con estructura limpia,
+ *   0 registros y AUTO_INCREMENT=1 (y secuencias_muestras reiniciada a 0 para el año vigente).
  */
 
 $host = '127.0.0.1';
@@ -22,127 +24,94 @@ $pass = '';
 try {
     $pdo = new PDO("mysql:host={$host};dbname={$dbname};charset=utf8mb4", $user, $pass, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    $pdo->exec("SET NAMES utf8mb4");
 } catch (Exception $e) {
-    die("Error al conectar a la base de datos: " . $e->getMessage() . "\n");
+    fwrite(STDERR, "Error al conectar a la base de datos: " . $e->getMessage() . "\n");
+    exit(1);
 }
 
-// Tablas de catálogo / configuración (se exportan estructura + datos completos)
+// Tablas maestras / de catálogo / configuración (se exporta estructura + datos completos)
 $tablasCatalogos = [
     'roles',
     'usuarios',
     'bancos_cuentas',
     'clientes',
     'configuracion_comercial',
+    'configuracion_correcciones_hc',
+    'config_calculo_lab',
+    'config_cuentas',
     'cuentas_contables',
+    'equipos_calibracion',
+    'equipos_calibracion_constantes',
+    'equipos_calibracion_picnometros',
+    'equipos_traslados',
+    'equipos_ubicacion',
     'formatos_ensayos',
-    'productos',
-    'tecnicos',
-    'vehiculos',
-    'secuencias_muestras',
-    'unidades_medida',
-    'variables',
-    'plantillas',
-    'plantilla_secciones',
-    'plantilla_campos',
-    'plantilla_versiones'
-];
-
-// Tablas operativas / transaccionales (se exporta solo la estructura limpia, 0 datos)
-$tablasOperativas = [
-    'cotizaciones',
-    'cotizacion_detalles',
-    'cotizacion_versiones',
-    'ordenes_servicio',
-    'hojas_solicitud',
-    'hojas_solicitud_detalles',
-    'programacion_muestreo',
-    'recepcion_muestras',
-    'lotes_muestras',
-    'informes_control',
-    'cuentas_por_cobrar',
-    'cuentas_por_pagar',
-    'partidas_diario',
-    'partidas_diario_detalles',
-    'bancos_transacciones',
-    'bitacora',
-    'ensayo_edades',
-    'ensayos_parametros',
-    'especimenes',
-    'planes_rotura',
-    'plan_rotura_edades',
-    'plan_rotura_asignaciones',
-    'roturas',
-    'informes_rotura',
-    'bitacora_reidentificacion'
-];
-
-// Orden canónico para respetar integridad referencial
-$todasLasTablas = [
-    'roles',
-    'usuarios',
-    'cuentas_contables',
-    'bancos_cuentas',
-    'clientes',
-    'formatos_ensayos',
-    'productos',
-    'tecnicos',
-    'vehiculos',
-    'secuencias_muestras',
-    'unidades_medida',
-    'variables',
     'plantillas',
     'plantilla_secciones',
     'plantilla_campos',
     'plantilla_versiones',
-    'configuracion_comercial',
-    'cotizaciones',
-    'cotizacion_detalles',
-    'cotizacion_versiones',
-    'ordenes_servicio',
-    'hojas_solicitud',
-    'hojas_solicitud_detalles',
-    'programacion_muestreo',
-    'recepcion_muestras',
-    'lotes_muestras',
-    'informes_control',
-    'ensayo_edades',
-    'ensayos_parametros',
-    'especimenes',
-    'planes_rotura',
-    'plan_rotura_edades',
-    'plan_rotura_asignaciones',
-    'roturas',
-    'informes_rotura',
-    'cuentas_por_cobrar',
-    'cuentas_por_pagar',
-    'partidas_diario',
-    'partidas_diario_detalles',
-    'bancos_transacciones',
-    'bitacora',
-    'bitacora_reidentificacion'
+    'productos',
+    'rrhh_departamentos',
+    'secuencias_muestras',
+    'tecnicos',
+    'unidades_medida',
+    'variables',
+    'vehiculos',
 ];
 
+// Descubrir dinámicamente TODAS las tablas base y vistas de cycsa_db
+$todasTablasDb = [];
+$todasVistasDb = [];
+$stmtObjs = $pdo->query("
+    SELECT TABLE_NAME, TABLE_TYPE
+    FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE()
+    ORDER BY TABLE_TYPE ASC, TABLE_NAME ASC
+");
+foreach ($stmtObjs->fetchAll() as $obj) {
+    if (($obj['TABLE_TYPE'] ?? '') === 'VIEW') {
+        $todasVistasDb[] = (string)$obj['TABLE_NAME'];
+    } else {
+        $todasTablasDb[] = (string)$obj['TABLE_NAME'];
+    }
+}
+
+// Ordenar primero catálogos (en el orden canónico) y luego el resto de tablas operativas
+$tablasOrdenadas = [];
+foreach ($tablasCatalogos as $cat) {
+    if (in_array($cat, $todasTablasDb, true)) {
+        $tablasOrdenadas[] = $cat;
+    }
+}
+foreach ($todasTablasDb as $t) {
+    if (!in_array($t, $tablasOrdenadas, true)) {
+        $tablasOrdenadas[] = $t;
+    }
+}
+
 $fechaGeneracion = date('Y-m-d H:i:s');
+$fechaTag = date('Ymd');
+$totalTablas = count($tablasOrdenadas);
+$totalVistas = count($todasVistasDb);
+
 $header = <<<SQL
 -- ==============================================================================
 -- BASE DE DATOS OFICIAL CYCSA ERP & LIMS (PRODUCCIÓN LIMPIA)
 -- Generado automáticamente: {$fechaGeneracion}
 -- Base de datos destino: cycsanic_cycsa_db (Bluehost cPanel / phpMyAdmin)
--- Total de tablas: 28
+-- Total de tablas: {$totalTablas} | Total de vistas: {$totalVistas}
 --
 -- CARACTERÍSTICAS DEL SCRIPT:
--- 1. Sin directivas CREATE DATABASE ni USE cycsa_db (importación directa infalible).
--- 2. Sin cláusulas DEFINER (compatibilidad total con privilegios cPanel).
--- 3. Catálogos maestros completos preservados:
---    - 112 Productos oficiales (precios, normas ASTM, procedimientos de muestreo).
---    - 456 Clientes registrados.
---    - 21 Formatos de Ensayos (esquemas JSON dinámicos y plantillas markdown).
---    - 361 Cuentas Contables y 8 Cuentas Bancarias.
---    - 19 Usuarios oficiales de CYCSA y 7 Roles del sistema.
---    - 8 Técnicos y 5 Vehículos.
--- 4. Tablas transaccionales limpias con correlativo reiniciado a 1.
+-- 1. Sin directivas CREATE DATABASE ni USE (importación directa infalible en cPanel).
+-- 2. Sin cláusulas DEFINER ni SQL SECURITY DEFINER (compatibilidad MariaDB/MySQL).
+-- 3. Catálogos maestros completos preservados (productos, clientes, 31 formatos de
+--    ensayos incluyendo acreditación PJLA #134013, plantillas ISO 17025, equipos de
+--    calibración, cuentas contables, usuarios, roles, técnicos, vehículos, etc.).
+-- 4. Todas las tablas transaccionales/operativas limpias (0 registros, AUTO_INCREMENT=1)
+--    y secuencias_muestras reiniciada a 0 para el año vigente.
 -- ==============================================================================
 
 SET FOREIGN_KEY_CHECKS = 0;
@@ -164,87 +133,83 @@ SET NAMES utf8mb4;
 SQL;
 
 $outSql = $header . "\n";
+$conteosCatalogo = [];
+$tablasLimpiasCount = 0;
 
-foreach ($todasLasTablas as $tabla) {
-    echo "Procesando tabla: $tabla...";
+foreach ($tablasOrdenadas as $tabla) {
+    $esCatalogo = in_array($tabla, $tablasCatalogos, true);
     $outSql .= "\n-- --------------------------------------------------------\n";
-    $outSql .= "-- Estructura de tabla para `$tabla`\n";
+    $outSql .= "-- Estructura de tabla para `{$tabla}`\n";
     $outSql .= "-- --------------------------------------------------------\n\n";
-    $outSql .= "DROP TABLE IF EXISTS `$tabla`;\n";
+    $outSql .= "DROP TABLE IF EXISTS `{$tabla}`;\n";
 
-    $createStmt = $pdo->query("SHOW CREATE TABLE `$tabla`")->fetch();
-    $createTableSql = $createStmt['Create Table'] ?? '';
+    $createStmt = $pdo->query("SHOW CREATE TABLE `{$tabla}`")->fetch();
+    $createTableSql = (string)($createStmt['Create Table'] ?? '');
 
-    // Si es tabla operativa, resetear AUTO_INCREMENT a 1
-    if (in_array($tabla, $tablasOperativas)) {
-        $createTableSql = preg_replace('/AUTO_INCREMENT=\d+/', 'AUTO_INCREMENT=1', $createTableSql);
+    // Normalizar collations problemáticas y resetear AUTO_INCREMENT=1 en tablas operativas limpias
+    if (!$esCatalogo) {
+        $createTableSql = preg_replace('/\bAUTO_INCREMENT=\d+/i', 'AUTO_INCREMENT=1', $createTableSql);
     }
 
     $outSql .= $createTableSql . ";\n\n";
 
-    // Si es catálogo, exportar sus datos
-    if (in_array($tabla, $tablasCatalogos)) {
+    if ($esCatalogo) {
         if ($tabla === 'secuencias_muestras') {
+            $anioActual = (int)date('Y');
             $rows = [
-                ['anio' => (int)date('Y'), 'tipo_muestra' => 'Campo', 'ultimo_correlativo' => 0],
-                ['anio' => (int)date('Y'), 'tipo_muestra' => 'Laboratorio', 'ultimo_correlativo' => 0]
+                ['anio' => $anioActual, 'tipo_muestra' => 'Campo', 'ultimo_correlativo' => 0],
+                ['anio' => $anioActual, 'tipo_muestra' => 'Laboratorio', 'ultimo_correlativo' => 0],
             ];
         } else {
-            $rows = $pdo->query("SELECT * FROM `$tabla`")->fetchAll();
+            $rows = $pdo->query("SELECT * FROM `{$tabla}`")->fetchAll();
         }
         $totalRows = count($rows);
-        echo " ($totalRows registros exportados)\n";
+        $conteosCatalogo[$tabla] = $totalRows;
 
         if ($totalRows > 0) {
-            $outSql .= "--\n-- Volcado de datos para la tabla `$tabla` ($totalRows registros)\n--\n\n";
-            $outSql .= "LOCK TABLES `$tabla` WRITE;\n";
-            $outSql .= "/*!40000 ALTER TABLE `$tabla` DISABLE KEYS */;\n";
+            $outSql .= "-- Volcado de datos para la tabla `{$tabla}` ({$totalRows} registros)\n";
+            $outSql .= "LOCK TABLES `{$tabla}` WRITE;\n";
+            $outSql .= "/*!40000 ALTER TABLE `{$tabla}` DISABLE KEYS */;\n";
 
-            // Obtener columnas
             $cols = array_keys($rows[0]);
             $colList = implode('`, `', $cols);
 
-            // Generar inserts por lotes de 50 filas
-            $batchSize = 50;
-            $chunks = array_chunk($rows, $batchSize);
-
-            foreach ($chunks as $chunk) {
+            foreach (array_chunk($rows, 50) as $chunk) {
                 $valuesArr = [];
                 foreach ($chunk as $row) {
                     $rowVals = [];
                     foreach ($row as $val) {
                         if ($val === null) {
                             $rowVals[] = 'NULL';
-                        } elseif (is_numeric($val) && !preg_match('/^0[0-9]+/', $val)) {
-                            $rowVals[] = $val;
+                        } elseif (is_int($val) || is_float($val)) {
+                            $rowVals[] = (string)$val;
                         } else {
-                            $rowVals[] = $pdo->quote($val);
+                            $rowVals[] = $pdo->quote((string)$val);
                         }
                     }
-                    $valuesArr[] = "(" . implode(', ', $rowVals) . ")";
+                    $valuesArr[] = '(' . implode(', ', $rowVals) . ')';
                 }
-                $outSql .= "INSERT INTO `$tabla` (`$colList`) VALUES\n" . implode(",\n", $valuesArr) . ";\n";
+                $outSql .= "INSERT INTO `{$tabla}` (`{$colList}`) VALUES\n" . implode(",\n", $valuesArr) . ";\n";
             }
 
-            $outSql .= "/*!40000 ALTER TABLE `$tabla` ENABLE KEYS */;\n";
+            $outSql .= "/*!40000 ALTER TABLE `{$tabla}` ENABLE KEYS */;\n";
             $outSql .= "UNLOCK TABLES;\n\n";
         }
     } else {
-        echo " (Estructura limpia para producción)\n";
+        $tablasLimpiasCount++;
     }
 }
 
-// Exportar vistas oficiales sin cláusulas DEFINER
-$vistas = ['v_lab_muestras', 'v_lab_especimenes'];
-foreach ($vistas as $vista) {
-    echo "Procesando vista: $vista...\n";
+// Exportar vistas oficiales sin cláusulas DEFINER ni SQL SECURITY DEFINER
+foreach ($todasVistasDb as $vista) {
     $outSql .= "\n-- --------------------------------------------------------\n";
-    $outSql .= "-- Estructura para la vista `$vista`\n";
+    $outSql .= "-- Estructura para la vista `{$vista}`\n";
     $outSql .= "-- --------------------------------------------------------\n\n";
-    $outSql .= "DROP VIEW IF EXISTS `$vista`;\n";
-    $createStmt = $pdo->query("SHOW CREATE VIEW `$vista`")->fetch();
-    $createViewSql = $createStmt['Create View'] ?? '';
-    $createViewSql = preg_replace('/DEFINER=`[^`]+`@`[^`]+`\s*/', '', $createViewSql);
+    $outSql .= "DROP VIEW IF EXISTS `{$vista}`;\n";
+    $createStmt = $pdo->query("SHOW CREATE VIEW `{$vista}`")->fetch();
+    $createViewSql = (string)($createStmt['Create View'] ?? '');
+    $createViewSql = preg_replace('/DEFINER=`[^`]+`@`[^`]+`\s*/i', '', $createViewSql);
+    $createViewSql = preg_replace('/SQL\s+SECURITY\s+DEFINER\s*/i', '', $createViewSql);
     $outSql .= $createViewSql . ";\n\n";
 }
 
@@ -259,7 +224,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
-/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+/*!40101 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
 -- Fin del volcado de producción limpia CYCSA ERP / LIMS
 SQL;
@@ -267,30 +232,25 @@ SQL;
 $outSql .= $footer . "\n";
 
 // Guardar archivos
-$archivoLimpia = __DIR__ . '/../database/cycsa_db_produccion_limpia.sql';
-$archivoParaProd = __DIR__ . '/../database/cycsa_db_para_produccion.sql';
+$destinos = [
+    __DIR__ . '/../database/cycsa_db_produccion_limpia.sql',
+    'C:/Users/abdia/Downloads/cycsa_db_produccion_limpia.sql',
+    "C:/Users/abdia/Downloads/cycsa_db_produccion_limpia_{$fechaTag}.sql",
+];
 
-file_put_contents($archivoLimpia, $outSql);
-file_put_contents($archivoParaProd, $outSql);
-
-// Copias de conveniencia para subida rápida
-$rutaDownloads = 'C:/Users/abdia/Downloads/cycsa_db_produccion_limpia.sql';
-if (is_dir('C:/Users/abdia/Downloads')) {
-    file_put_contents($rutaDownloads, $outSql);
+echo "========================================================\n";
+echo "RESUMEN DE EXPORTACIÓN DE BD LIMPIA CYCSA ERP / LIMS\n";
+echo "Tablas totales: {$totalTablas} (Catálogos con datos: " . count($conteosCatalogo) . " | Transaccionales limpias: {$tablasLimpiasCount})\n";
+echo "Vistas exportadas: {$totalVistas}\n";
+foreach ($conteosCatalogo as $tbl => $cnt) {
+    echo "  [CATÁLOGO] {$tbl}: {$cnt} registros\n";
 }
-$rutaDesktop = 'C:/Users/abdia/Desktop/cycsa_db_produccion_limpia.sql';
-if (is_dir('C:/Users/abdia/Desktop')) {
-    file_put_contents($rutaDesktop, $outSql);
-}
-
-echo "\n========================================================\n";
-echo "EXPORTACIÓN EXITOSA:\n";
-echo "1. " . realpath($archivoLimpia) . " (" . number_format(filesize($archivoLimpia) / 1024, 2) . " KB)\n";
-echo "2. " . realpath($archivoParaProd) . " (" . number_format(filesize($archivoParaProd) / 1024, 2) . " KB)\n";
-if (file_exists($rutaDownloads)) {
-    echo "3. " . realpath($rutaDownloads) . " (" . number_format(filesize($rutaDownloads) / 1024, 2) . " KB)\n";
-}
-if (file_exists($rutaDesktop)) {
-    echo "4. " . realpath($rutaDesktop) . " (" . number_format(filesize($rutaDesktop) / 1024, 2) . " KB)\n";
+echo "--------------------------------------------------------\n";
+foreach ($destinos as $dest) {
+    $dir = dirname($dest);
+    if (is_dir($dir)) {
+        file_put_contents($dest, $outSql);
+        echo "GUARDADO: " . realpath($dest) . " (" . number_format(filesize($dest) / 1024, 2) . " KB)\n";
+    }
 }
 echo "========================================================\n";

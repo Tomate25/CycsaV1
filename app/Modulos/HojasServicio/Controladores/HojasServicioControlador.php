@@ -100,6 +100,9 @@ class HojasServicioControlador extends ControladorBase {
         
         $osModelo = new \Cycsa\Modulos\OrdenesServicio\Modelos\OrdenServicioModelo();
         $osCompleta = $osModelo->obtenerPorId($idOS);
+        if (is_array($osCompleta) && !empty($osCompleta['ensayos']) && is_array($osCompleta['ensayos']) && function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+            $osCompleta['ensayos'] = filtrarEnsayosOperativosSinLineaMensual($osCompleta['ensayos']);
+        }
 
         $tecnicoMuestreo = $os['tecnico_muestreo'] ?? '';
         $fechaToma = !empty($os['fecha_muestreo']) ? $os['fecha_muestreo'] . ' ' . ($os['hora_muestreo'] ?: '08:00:00') : '';
@@ -240,10 +243,15 @@ class HojasServicioControlador extends ControladorBase {
             if (empty($hoja['nombre_persona_toma_muestra']) && !empty($tecnicoMuestreo)) $hoja['nombre_persona_toma_muestra'] = $tecnicoMuestreo;
             if (empty($hoja['procedencia_punto_muestreo'])) $hoja['procedencia_punto_muestreo'] = $procedenciaPunto;
             if (empty($hoja['naturaleza_muestra'])) $hoja['naturaleza_muestra'] = $detectado['naturaleza_muestra_str'];
-            if (empty($hoja['id_detalle_cotizacion']) && $idDetalleParam > 0) {
-                $hoja['id_detalle_cotizacion'] = $idDetalleParam;
+            $tieneMultiplesProdsOS = count($productosPermitidos) > 1;
+            $pidExplicitoGet = (int)($_GET['id_detalle_cotizacion'] ?? 0);
+            if (empty($hoja['id_detalle_cotizacion']) && ($pidExplicitoGet > 0 || (!$tieneMultiplesProdsOS && $idDetalleParam > 0))) {
+                $hoja['id_detalle_cotizacion'] = $pidExplicitoGet > 0 ? $pidExplicitoGet : $idDetalleParam;
             }
-            if (empty($hoja['descripcion_ensayo']) && $detalleSeleccionado) {
+            if (!empty($hoja['descripcion_ensayo']) && function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($hoja)) {
+                $hoja['descripcion_ensayo'] = '';
+            }
+            if (empty($hoja['descripcion_ensayo']) && $detalleSeleccionado && (!empty($hoja['id_detalle_cotizacion']) || !$tieneMultiplesProdsOS)) {
                 $hoja['descripcion_ensayo'] = $detalleSeleccionado['descripcion_ensayo'] ?? ($detalleSeleccionado['nombre_ensayo'] ?? '');
                 $hoja['codigo_servicio'] = $detalleSeleccionado['codigo_servicio'] ?? '';
             }
@@ -276,7 +284,14 @@ class HojasServicioControlador extends ControladorBase {
                 continue;
             }
             $mArr = json_decode($th['muestras_json'] ?? '[]', true) ?: [];
-            $totalYaRegistrado += count($mArr);
+            foreach ($mArr as $mRowCnt) {
+                if (!is_array($mRowCnt)) continue;
+                $cCnt = strtoupper(trim((string)($mRowCnt['nombre_muestra'] ?? ($mRowCnt['codigo_muestra'] ?? ''))));
+                if (!empty($mRowCnt['es_replica']) || str_ends_with($cCnt, '-CR')) {
+                    continue;
+                }
+                $totalYaRegistrado++;
+            }
         }
         $disponiblesOS = max(0, (int)round($totalContratado - $totalYaRegistrado));
 
@@ -389,9 +404,12 @@ class HojasServicioControlador extends ControladorBase {
             $db = Conexion::obtenerInstancia();
             $idCotOS = (int)($osCompleta['id_cotizacion'] ?? ($os['id_cotizacion'] ?? 0));
             if ($idCotOS > 0) {
-                $stmtDetCot = $db->prepare("SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.cantidad, cd.precio_unitario, cd.subtotal, COALESCE(cd.unidad_medida, p.unidad_medida, 'Unidad') AS unidad_medida, COALESCE(cd.procedimiento, p.procedimiento_muestreo, p.norma_astm) AS procedimiento, COALESCE(cd.codigo_servicio, p.codigo_servicio) AS codigo_servicio FROM cotizacion_detalles cd LEFT JOIN productos p ON cd.id_producto = p.id WHERE cd.id_cotizacion = :id_cot ORDER BY cd.id ASC");
+                $stmtDetCot = $db->prepare("SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.cantidad, cd.precio_unitario, cd.subtotal, COALESCE(cd.unidad_medida, p.unidad_medida, 'Unidad') AS unidad_medida, COALESCE(cd.procedimiento, p.procedimiento_muestreo, p.norma_astm) AS procedimiento, COALESCE(cd.codigo_servicio, p.codigo_servicio) AS codigo_servicio FROM cotizacion_detalles cd LEFT JOIN productos p ON cd.id_producto = p.id WHERE cd.id_cotizacion = :id_cot ORDER BY cd.id ASC");
                 $stmtDetCot->execute(['id_cot' => $idCotOS]);
                 $detallesCotizacionOS = $stmtDetCot->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+                    $detallesCotizacionOS = filtrarEnsayosOperativosSinLineaMensual($detallesCotizacionOS);
+                }
             }
 
             $stmtCat = $db->query("SELECT id, nombre_comercial, ensayo_servicio, codigo_servicio, norma_astm, procedimiento_muestreo, COALESCE(unidad_medida, 'Unidad') AS unidad_medida, COALESCE(precio, 0) AS precio FROM productos WHERE activo = 1 ORDER BY COALESCE(NULLIF(nombre_comercial, ''), ensayo_servicio) ASC");
@@ -581,7 +599,7 @@ class HojasServicioControlador extends ControladorBase {
             $duracionNueva = max(1, (int)($duracionAnterior ?? 0) + $mesesAdicionales);
         }
 
-        // Decodificar listas de productos a modificar y agregar
+        // Decodificar listas de productos a modificar, agregar y quitar
         $productosModificar = $payload['productos_modificar'] ?? [];
         if (is_string($productosModificar)) {
             $productosModificar = json_decode($productosModificar, true) ?: [];
@@ -590,18 +608,52 @@ class HojasServicioControlador extends ControladorBase {
         if (is_string($productosAgregar)) {
             $productosAgregar = json_decode($productosAgregar, true) ?: [];
         }
+        $productosQuitar = $payload['productos_quitar'] ?? [];
+        if (is_string($productosQuitar)) {
+            $productosQuitar = json_decode($productosQuitar, true) ?: [];
+        }
+        $idsQuitar = [];
+        if (is_array($productosQuitar)) {
+            foreach ($productosQuitar as $pq) {
+                $idQ = is_array($pq) ? (int)($pq['id_detalle'] ?? ($pq['id'] ?? 0)) : (int)$pq;
+                if ($idQ > 0) {
+                    $idsQuitar[$idQ] = $idQ;
+                }
+            }
+        }
+        $idsQuitar = array_values($idsQuitar);
 
-        $hayCambioPeriodo = ($esMultimesNuevo === 1 && ($fechaFinNueva !== $fechaFinAnterior || $duracionNueva !== $duracionAnterior || $mesesAdicionales > 0));
-        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar));
+        $omitirPeriodo = !empty($payload['omitir_actualizacion_periodo']);
+        $hayCambioPeriodo = !$omitirPeriodo && ($esMultimesNuevo === 1 && ($fechaFinNueva !== $fechaFinAnterior || $duracionNueva !== $duracionAnterior || $mesesAdicionales > 0));
+        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($idsQuitar));
 
         if (!$hayCambioPeriodo && !$hayCambiosProductos) {
             return ['ok' => false, 'http_code' => 422, 'message' => 'Debe indicar una ampliación de período o al menos un cambio en productos.'];
+        }
+
+        // Validar que no se quiten todos los productos operativos de la O/S sin dejar al menos uno
+        if ($idCotizacion > 0 && !empty($idsQuitar)) {
+            $ensayosOperativosActuales = is_array($os['ensayos'] ?? null) ? $os['ensayos'] : [];
+            $idsOperativosActuales = array_values(array_filter(array_map(static fn($e) => (int)($e['id'] ?? 0), $ensayosOperativosActuales)));
+            $restantesOperativos = array_diff($idsOperativosActuales, $idsQuitar);
+            $nuevosValidosCount = 0;
+            if (is_array($productosAgregar)) {
+                foreach ($productosAgregar as $paChk) {
+                    if (is_array($paChk) && (!empty($paChk['id_producto']) || trim((string)($paChk['descripcion_ensayo'] ?? '')) !== '')) {
+                        $nuevosValidosCount++;
+                    }
+                }
+            }
+            if (count($restantesOperativos) + $nuevosValidosCount <= 0) {
+                return ['ok' => false, 'http_code' => 422, 'message' => 'La Orden de Servicio debe mantener al menos un producto/ensayo habilitado.'];
+            }
         }
 
         $yaEnTransaccion = $db->inTransaction();
         $resumenCambios = [
             'modificados' => [],
             'agregados' => [],
+            'quitados' => [],
         ];
 
         try {
@@ -639,18 +691,19 @@ class HojasServicioControlador extends ControladorBase {
                 }
             }
 
-            // 2. Modificar productos existentes en cotizacion_detalles
+            // 2. Modificar productos existentes en cotizacion_detalles (omitir los marcados para quitar)
+            $idsQuitarSet = array_fill_keys($idsQuitar, true);
             $seModificoCotizacion = false;
             if ($idCotizacion > 0 && is_array($productosModificar) && $productosModificar !== []) {
                 $stmtGetDet = $db->prepare("SELECT id, descripcion_ensayo, cantidad, precio_unitario FROM cotizacion_detalles WHERE id = :id AND id_cotizacion = :id_cot LIMIT 1");
-                $stmtUpdDet = $db->prepare("UPDATE cotizacion_detalles SET descripcion_ensayo = :desc, cantidad = :cant, subtotal = :sub WHERE id = :id AND id_cotizacion = :id_cot");
+                $stmtUpdDet = $db->prepare("UPDATE cotizacion_detalles SET descripcion_ensayo = :desc, cantidad = :cant, precio_unitario = :precio, subtotal = :sub WHERE id = :id AND id_cotizacion = :id_cot");
 
                 foreach ($productosModificar as $pm) {
                     if (!is_array($pm)) {
                         continue;
                     }
                     $idDet = (int)($pm['id_detalle'] ?? ($pm['id'] ?? 0));
-                    if ($idDet <= 0) {
+                    if ($idDet <= 0 || isset($idsQuitarSet[$idDet])) {
                         continue;
                     }
                     $stmtGetDet->execute(['id' => $idDet, 'id_cot' => $idCotizacion]);
@@ -663,19 +716,23 @@ class HojasServicioControlador extends ControladorBase {
                     $nuevaDesc = (isset($pm['descripcion_ensayo']) && trim((string)$pm['descripcion_ensayo']) !== '')
                         ? trim((string)$pm['descripcion_ensayo'])
                         : (string)$detActual['descripcion_ensayo'];
+                    $precioAnterior = (float)$detActual['precio_unitario'];
+                    $nuevoPrecio = (array_key_exists('precio_unitario', $pm) && $pm['precio_unitario'] !== '' && $pm['precio_unitario'] !== null)
+                        ? max(0.0, (float)$pm['precio_unitario'])
+                        : $precioAnterior;
 
                     $cantAnterior = (float)$detActual['cantidad'];
                     $descAnterior = (string)$detActual['descripcion_ensayo'];
-                    if (abs($nuevaCant - $cantAnterior) < 0.0001 && $nuevaDesc === $descAnterior) {
+                    if (abs($nuevaCant - $cantAnterior) < 0.0001 && $nuevaDesc === $descAnterior && abs($nuevoPrecio - $precioAnterior) < 0.0001) {
                         continue;
                     }
 
-                    $precioUnit = (float)$detActual['precio_unitario'];
-                    $nuevoSub = round($nuevaCant * $precioUnit, 2);
+                    $nuevoSub = round($nuevaCant * $nuevoPrecio, 2);
 
                     $stmtUpdDet->execute([
                         'desc' => $nuevaDesc,
                         'cant' => $nuevaCant,
+                        'precio' => $nuevoPrecio,
                         'sub' => $nuevoSub,
                         'id' => $idDet,
                         'id_cot' => $idCotizacion,
@@ -686,7 +743,126 @@ class HojasServicioControlador extends ControladorBase {
                         'descripcion' => $nuevaDesc,
                         'cantidad_anterior' => $cantAnterior,
                         'cantidad_nueva' => $nuevaCant,
+                        'precio_unitario' => $nuevoPrecio,
                     ];
+                }
+            }
+
+            // 2b. Quitar productos solicitados (elimina si no tiene historial de laboratorio; si tiene muestras/resultados, lo deshabilita en whitelist preservando trazabilidad ISO 17025)
+            if ($idCotizacion > 0 && !empty($idsQuitar)) {
+                $stmtGetDetQ = $db->prepare("SELECT id, id_producto, descripcion_ensayo, observaciones, resultados_json FROM cotizacion_detalles WHERE id = :id AND id_cotizacion = :id_cot LIMIT 1");
+                foreach ($idsQuitar as $idDetQ) {
+                    $stmtGetDetQ->execute(['id' => $idDetQ, 'id_cot' => $idCotizacion]);
+                    $detQ = $stmtGetDetQ->fetch(PDO::FETCH_ASSOC);
+                    if (!$detQ) {
+                        continue;
+                    }
+                    // Nunca eliminar la línea comercial de cobro mensual
+                    if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($detQ)) {
+                        continue;
+                    }
+
+                    $tieneHistorial = false;
+                    $rj = trim((string)($detQ['resultados_json'] ?? ''));
+                    if ($rj !== '' && $rj !== '[]' && $rj !== '{}') {
+                        $tieneHistorial = true;
+                    }
+                    if (!$tieneHistorial) {
+                        try {
+                            $stH1 = $db->prepare("SELECT COUNT(*) FROM hojas_solicitud_detalles hsd INNER JOIN hojas_solicitud hs ON hs.id = hsd.id_hoja_solicitud WHERE hs.id_os = :id_os AND hsd.id_detalle_cotizacion = :id_det");
+                            $stH1->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                            if ((int)$stH1->fetchColumn() > 0) $tieneHistorial = true;
+                        } catch (\Throwable $e) {
+                        }
+                    }
+                    if (!$tieneHistorial) {
+                        try {
+                            $stH2 = $db->prepare("SELECT COUNT(*) FROM recepcion_muestras WHERE id_os = :id_os AND id_detalle_cotizacion = :id_det");
+                            $stH2->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                            if ((int)$stH2->fetchColumn() > 0) $tieneHistorial = true;
+                        } catch (\Throwable $e) {
+                        }
+                    }
+                    if (!$tieneHistorial) {
+                        try {
+                            $stH3 = $db->prepare("SELECT COUNT(*) FROM ensayo_edades WHERE id_detalle_cotizacion = :id_det");
+                            $stH3->execute(['id_det' => $idDetQ]);
+                            if ((int)$stH3->fetchColumn() > 0) $tieneHistorial = true;
+                        } catch (\Throwable $e) {
+                        }
+                    }
+                    if (!$tieneHistorial) {
+                        try {
+                            $stH4 = $db->prepare("SELECT COUNT(*) FROM hojas_matrices_resultados WHERE id_os = :id_os AND id_detalle_cotizacion = :id_det AND resultados_json IS NOT NULL AND TRIM(resultados_json) NOT IN ('', '[]', '{}')");
+                            $stH4->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                            if ((int)$stH4->fetchColumn() > 0) $tieneHistorial = true;
+                        } catch (\Throwable $e) {
+                        }
+                    }
+
+                    if ($tieneHistorial) {
+                        // Preservar trazabilidad ISO 17025: activar whitelist sin este detalle para que no aparezca en nuevas RT-FM-13
+                        try {
+                            $osModelo->asegurarTablaEnsayosPermitidos();
+                            $idsPermAct = $osModelo->obtenerIdsPermitidos($idOS);
+                            if ($idsPermAct === null || $idsPermAct === []) {
+                                $stAllD = $db->prepare("SELECT id FROM cotizacion_detalles WHERE id_cotizacion = :id_cot AND id <> :id_q");
+                                $stAllD->execute(['id_cot' => $idCotizacion, 'id_q' => $idDetQ]);
+                                $idsRest = array_map('intval', $stAllD->fetchAll(PDO::FETCH_COLUMN));
+                                if (!empty($idsRest)) {
+                                    $osModelo->guardarEnsayosPermitidos($idOS, $idsRest, $usuarioId > 0 ? $usuarioId : null);
+                                }
+                            } else {
+                                $db->prepare("DELETE FROM orden_servicio_ensayos_permitidos WHERE id_os = :id_os AND id_cotizacion_detalle = :id_det")
+                                   ->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                            }
+                        } catch (\Throwable $eWlQ) {
+                            error_log('Deshabilitar producto en whitelist O/S: ' . $eWlQ->getMessage());
+                        }
+                        $resumenCambios['quitados'][] = [
+                            'id_detalle' => $idDetQ,
+                            'descripcion' => (string)$detQ['descripcion_ensayo'],
+                            'accion' => 'deshabilitado_por_historial',
+                        ];
+                    } else {
+                        try {
+                            $db->prepare("DELETE FROM orden_servicio_ensayos_permitidos WHERE id_os = :id_os AND id_cotizacion_detalle = :id_det")
+                               ->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                        } catch (\Throwable $e) {
+                        }
+                        try {
+                            $db->prepare("DELETE FROM hojas_matrices_resultados WHERE id_os = :id_os AND id_detalle_cotizacion = :id_det AND (resultados_json IS NULL OR TRIM(resultados_json) IN ('', '[]', '{}'))")
+                               ->execute(['id_os' => $idOS, 'id_det' => $idDetQ]);
+                        } catch (\Throwable $e) {
+                        }
+                        $db->prepare("DELETE FROM cotizacion_detalles WHERE id = :id_det AND id_cotizacion = :id_cot")
+                           ->execute(['id_det' => $idDetQ, 'id_cot' => $idCotizacion]);
+                        $seModificoCotizacion = true;
+                        $resumenCambios['quitados'][] = [
+                            'id_detalle' => $idDetQ,
+                            'descripcion' => (string)$detQ['descripcion_ensayo'],
+                            'accion' => 'eliminado',
+                        ];
+                    }
+                }
+            }
+
+            // Detectar si esta cotización corresponde a Servicio Mensual con línea comercial de cobro
+            $tieneLineaComercialMensual = false;
+            $tieneColFlagAnexo = false;
+            if ($idCotizacion > 0 && is_array($productosAgregar) && $productosAgregar !== []) {
+                try {
+                    $chkFlag = $db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'es_incluido_anexo_mensual'");
+                    $tieneColFlagAnexo = (bool)($chkFlag && $chkFlag->fetch(PDO::FETCH_ASSOC));
+                    $stCom = $db->prepare("SELECT id, id_producto, descripcion_ensayo, observaciones FROM cotizacion_detalles WHERE id_cotizacion = :id_cot");
+                    $stCom->execute(['id_cot' => $idCotizacion]);
+                    foreach ($stCom->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rCom) {
+                        if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($rCom)) {
+                            $tieneLineaComercialMensual = true;
+                            break;
+                        }
+                    }
+                } catch (\Throwable $e) {
                 }
             }
 
@@ -694,7 +870,10 @@ class HojasServicioControlador extends ControladorBase {
             $nuevosIdsDetalle = [];
             if ($idCotizacion > 0 && is_array($productosAgregar) && $productosAgregar !== []) {
                 $stmtProd = $db->prepare("SELECT id, nombre_comercial, ensayo_servicio, condiciones_muestra, procedimiento_muestreo, unidad_medida, codigo_servicio, norma_astm, observaciones, precio FROM productos WHERE id = :id LIMIT 1");
-                $stmtInsDet = $db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant, :precio, :sub)");
+                $sqlInsDet = $tieneColFlagAnexo
+                    ? "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :es_anx, :cant, :precio, :sub)"
+                    : "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant, :precio, :sub)";
+                $stmtInsDet = $db->prepare($sqlInsDet);
 
                 foreach ($productosAgregar as $pa) {
                     if (!is_array($pa)) {
@@ -716,12 +895,14 @@ class HojasServicioControlador extends ControladorBase {
                     }
 
                     $cant = max(0.01, (float)($pa['cantidad'] ?? 1));
-                    $precio = isset($pa['precio_unitario']) && $pa['precio_unitario'] !== ''
+                    $precioExplicito = array_key_exists('precio_unitario', $pa) && $pa['precio_unitario'] !== '' && $pa['precio_unitario'] !== null;
+                    $precio = $precioExplicito
                         ? max(0.0, (float)$pa['precio_unitario'])
-                        : (float)($prodRow['precio'] ?? 0);
+                        : ($tieneLineaComercialMensual ? 0.0 : (float)($prodRow['precio'] ?? 0));
+                    $esIncluidoAnxNuevo = ($tieneLineaComercialMensual && $precio <= 0.0001) ? 1 : 0;
                     $sub = round($cant * $precio, 2);
 
-                    $stmtInsDet->execute([
+                    $paramsInsDet = [
                         'id_cot' => $idCotizacion,
                         'id_prod' => $prodRow ? (int)$prodRow['id'] : null,
                         'desc' => $desc,
@@ -730,11 +911,15 @@ class HojasServicioControlador extends ControladorBase {
                         'um' => !empty($pa['unidad_medida']) ? trim((string)$pa['unidad_medida']) : (!empty($prodRow['unidad_medida']) ? (string)$prodRow['unidad_medida'] : 'Unidad'),
                         'cod' => $pa['codigo_servicio'] ?? ($prodRow['codigo_servicio'] ?? null),
                         'norma' => $pa['norma_astm'] ?? ($prodRow['norma_astm'] ?? null),
-                        'obs' => $prodRow['observaciones'] ?? null,
+                        'obs' => $esIncluidoAnxNuevo === 1 ? 'Incluido en Servicio Mensual' : ($prodRow['observaciones'] ?? null),
                         'cant' => $cant,
                         'precio' => $precio,
                         'sub' => $sub,
-                    ]);
+                    ];
+                    if ($tieneColFlagAnexo) {
+                        $paramsInsDet['es_anx'] = $esIncluidoAnxNuevo;
+                    }
+                    $stmtInsDet->execute($paramsInsDet);
                     $nuevoIdDet = (int)$db->lastInsertId();
                     if ($nuevoIdDet > 0) {
                         $nuevosIdsDetalle[] = $nuevoIdDet;
@@ -919,10 +1104,19 @@ class HojasServicioControlador extends ControladorBase {
                 ORDER BY cd.id ASC
             ");
             $stmtDetsOs->execute(['id_cot' => (int)($os['id_cotizacion'] ?? 0)]);
-            $detallesOSLista = $stmtDetsOs->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $detallesOSListaRaw = $stmtDetsOs->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $detallesOSLista = function_exists('filtrarEnsayosOperativosSinLineaMensual')
+                ? filtrarEnsayosOperativosSinLineaMensual($detallesOSListaRaw)
+                : $detallesOSListaRaw;
             $mapaDetallesOS = [];
-            foreach ($detallesOSLista as $dOs) {
+            foreach ($detallesOSListaRaw as $dOs) {
                 $mapaDetallesOS[(int)$dOs['id']] = $dOs;
+            }
+            $hayProductosTecnicosOS = !empty($detallesOSLista) && count($detallesOSLista) < count($detallesOSListaRaw);
+
+            // Si la cabecera apuntaba a la línea comercial de servicio mensual existiendo productos técnicos, limpiar cabecera
+            if ($idDetalleCotizacion > 0 && $hayProductosTecnicosOS && isset($mapaDetallesOS[$idDetalleCotizacion]) && function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($mapaDetallesOS[$idDetalleCotizacion])) {
+                $idDetalleCotizacion = 0;
             }
 
             // Whitelist de la O/S
@@ -1062,23 +1256,100 @@ class HojasServicioControlador extends ControladorBase {
                 }
             }
             
+            $mEsReplicas = $datos['m_es_replica'] ?? [];
+            $mMuestrasOrigen = $datos['m_muestra_origen'] ?? [];
+            $cantidadReplicasSolicitadas = max(0, (int)($datos['cantidad_replicas'] ?? 0));
+
+            // Construir índice de filas normales para que las réplicas (-CR) hereden producto/plantilla si vienen vacías
+            $mapaNormalesPorCodigo = [];
             for ($i = 0; $i < count($mNombres); $i++) {
-                $nom = trim($mNombres[$i]);
-                if (empty($nom)) continue;
+                $nom = trim((string)($mNombres[$i] ?? ''));
+                if ($nom === '') continue;
+                $esRep = !empty($mEsReplicas[$i]) || str_ends_with(strtoupper($nom), '-CR');
                 $detIdMuestra = !empty($detallesPorFila[$i]) ? (int)$detallesPorFila[$i] : ($idDetalleCotizacion > 0 ? $idDetalleCotizacion : null);
                 $ensIdMuestra = !empty($mEnsayos[$i]) && (int)$mEnsayos[$i] > 0 ? (int)$mEnsayos[$i] : $ensayoId;
                 if ($detIdMuestra && isset($mapaDetallesOS[$detIdMuestra]) && !empty($mapaDetallesOS[$detIdMuestra]['id_producto'])) {
                     $ensIdMuestra = (int)$mapaDetallesOS[$detIdMuestra]['id_producto'];
                 }
-                $identMuestras[] = [
+                $origMuestra = '';
+                if ($esRep) {
+                    $origMuestra = trim((string)($mMuestrasOrigen[$i] ?? preg_replace('/-CR$/i', '', $nom)));
+                    $origUpper = strtoupper($origMuestra);
+                    if ($origUpper !== '' && isset($mapaNormalesPorCodigo[$origUpper])) {
+                        $refOrig = $mapaNormalesPorCodigo[$origUpper];
+                        if (!$detIdMuestra && !empty($refOrig['id_detalle_cotizacion'])) {
+                            $detIdMuestra = (int)$refOrig['id_detalle_cotizacion'];
+                        }
+                        if ($ensIdMuestra <= 0 && !empty($refOrig['ensayo_id'])) {
+                            $ensIdMuestra = (int)$refOrig['ensayo_id'];
+                        }
+                        if (empty($mPlantillas[$i]) && !empty($refOrig['plantilla_id'])) {
+                            $mPlantillas[$i] = (int)$refOrig['plantilla_id'];
+                        }
+                    }
+                }
+                $entryMuestra = [
                     'nombre_muestra' => $nom,
-                    'descripcion' => trim($mDescripciones[$i] ?? ''),
-                    'info_importante' => trim($mInfos[$i] ?? ''),
+                    'descripcion' => trim((string)($mDescripciones[$i] ?? '')),
+                    'info_importante' => trim((string)($mInfos[$i] ?? '')),
                     'id_detalle_cotizacion' => $detIdMuestra,
                     'ensayo_id' => $ensIdMuestra,
-                    'plantilla_id' => (int)($mPlantillas[$i] ?? 0)
+                    'plantilla_id' => (int)($mPlantillas[$i] ?? 0),
+                    'es_replica' => $esRep ? 1 : 0,
+                    'seleccion_manual' => !empty($mManuales[$i]) ? 1 : 0,
+                    'motivo_cambio' => trim((string)($mMotivos[$i] ?? '')),
                 ];
+                if ($esRep && $origMuestra !== '') {
+                    $entryMuestra['muestra_origen'] = $origMuestra;
+                } elseif (!$esRep) {
+                    $mapaNormalesPorCodigo[strtoupper($nom)] = $entryMuestra;
+                }
+                $identMuestras[] = $entryMuestra;
             }
+
+            // Soporte directo por cantidad_replicas en POST (si se indicó cantidad sin filas -CR explícitas)
+            if ($cantidadReplicasSolicitadas > 0) {
+                $replicasActuales = 0;
+                $origenesConReplica = [];
+                foreach ($identMuestras as $imChk) {
+                    if (!empty($imChk['es_replica'])) {
+                        $replicasActuales++;
+                        $origK = strtoupper(trim((string)($imChk['muestra_origen'] ?? preg_replace('/-CR$/i', '', (string)$imChk['nombre_muestra']))));
+                        if ($origK !== '') {
+                            $origenesConReplica[$origK] = true;
+                        }
+                    }
+                }
+                if ($replicasActuales < $cantidadReplicasSolicitadas) {
+                    $faltanRep = $cantidadReplicasSolicitadas - $replicasActuales;
+                    $nuevasReplicas = [];
+                    foreach ($identMuestras as $imOrig) {
+                        if ($faltanRep <= 0) break;
+                        if (!empty($imOrig['es_replica'])) continue;
+                        $codOrig = trim((string)($imOrig['nombre_muestra'] ?? ''));
+                        $origK = strtoupper($codOrig);
+                        if ($origK === '' || isset($origenesConReplica[$origK])) continue;
+                        $origenesConReplica[$origK] = true;
+                        $nuevasReplicas[] = [
+                            'nombre_muestra' => $codOrig . '-CR',
+                            'descripcion' => (string)($imOrig['descripcion'] ?? ''),
+                            'info_importante' => (string)($imOrig['info_importante'] ?? ''),
+                            'id_detalle_cotizacion' => $imOrig['id_detalle_cotizacion'] ?? null,
+                            'ensayo_id' => (int)($imOrig['ensayo_id'] ?? $ensayoId),
+                            'plantilla_id' => (int)($imOrig['plantilla_id'] ?? $plantillaGlobalId),
+                            'es_replica' => 1,
+                            'muestra_origen' => $codOrig,
+                            'seleccion_manual' => 0,
+                            'motivo_cambio' => '',
+                        ];
+                        $faltanRep--;
+                    }
+                    foreach ($nuevasReplicas as $nr) {
+                        $identMuestras[] = $nr;
+                    }
+                }
+            }
+
             $datos['identificacion_muestras_json'] = json_encode($identMuestras);
 
             $idHojaGuardada = 0;
@@ -1086,28 +1357,31 @@ class HojasServicioControlador extends ControladorBase {
                 $os = $modelo->obtenerOSPorId($idOS);
                 $hoja = $modelo->obtenerHojaSolicitudPorId($idHojaGuardada) ?: $modelo->obtenerHojaSolicitudPorOS($idOS, $idHojaGuardada);
                 
-                // Guardar en tabla relacional formal hojas_solicitud_detalles
+                // Guardar en tabla relacional formal hojas_solicitud_detalles usando las muestras saneadas (incluyendo réplicas -CR)
                 $muestrasSaneadas = json_decode($hoja['muestras_json'] ?? '[]', true) ?: [];
                 $filasDetalles = [];
-                for ($i = 0; $i < count($mNombres); $i++) {
-                    $nom = !empty($muestrasSaneadas[$i]['nombre_muestra'])
-                        ? trim($muestrasSaneadas[$i]['nombre_muestra'])
-                        : trim($mNombres[$i] ?? '');
-                    if (empty($nom)) continue;
-                    $detIdMuestra = !empty($detallesPorFila[$i]) ? (int)$detallesPorFila[$i] : ($idDetalleCotizacion > 0 ? $idDetalleCotizacion : null);
-                    $ensIdMuestra = !empty($mEnsayos[$i]) && (int)$mEnsayos[$i] > 0 ? (int)$mEnsayos[$i] : $ensayoId;
+                foreach ($muestrasSaneadas as $idxS => $mSan) {
+                    if (!is_array($mSan)) continue;
+                    $nom = trim((string)($mSan['nombre_muestra'] ?? ($mNombres[$idxS] ?? '')));
+                    if ($nom === '') continue;
+                    $detIdMuestra = !empty($mSan['id_detalle_cotizacion'])
+                        ? (int)$mSan['id_detalle_cotizacion']
+                        : (!empty($detallesPorFila[$idxS]) ? (int)$detallesPorFila[$idxS] : ($idDetalleCotizacion > 0 ? $idDetalleCotizacion : null));
+                    $ensIdMuestra = !empty($mSan['ensayo_id'])
+                        ? (int)$mSan['ensayo_id']
+                        : (!empty($mEnsayos[$idxS]) && (int)$mEnsayos[$idxS] > 0 ? (int)$mEnsayos[$idxS] : $ensayoId);
                     if ($detIdMuestra && isset($mapaDetallesOS[$detIdMuestra]) && !empty($mapaDetallesOS[$detIdMuestra]['id_producto'])) {
                         $ensIdMuestra = (int)$mapaDetallesOS[$detIdMuestra]['id_producto'];
                     }
                     $filasDetalles[] = [
                         'codigo_muestra' => $nom,
-                        'descripcion_ubicacion' => trim($mDescripciones[$i] ?? ''),
-                        'observacion_edad' => trim($mInfos[$i] ?? ''),
+                        'descripcion_ubicacion' => trim((string)($mSan['descripcion'] ?? ($mDescripciones[$idxS] ?? ''))),
+                        'observacion_edad' => trim((string)($mSan['info_importante'] ?? ($mInfos[$idxS] ?? ''))),
                         'id_detalle_cotizacion' => $detIdMuestra,
                         'ensayo_id' => $ensIdMuestra,
-                        'plantilla_id' => (int)($mPlantillas[$i] ?? 0),
-                        'seleccion_manual' => !empty($mManuales[$i]) ? 1 : 0,
-                        'motivo_cambio' => trim($mMotivos[$i] ?? '')
+                        'plantilla_id' => !empty($mSan['plantilla_id']) ? (int)$mSan['plantilla_id'] : (int)($mPlantillas[$idxS] ?? 0),
+                        'seleccion_manual' => !empty($mSan['seleccion_manual']) ? 1 : (!empty($mManuales[$idxS]) ? 1 : 0),
+                        'motivo_cambio' => trim((string)($mSan['motivo_cambio'] ?? ($mMotivos[$idxS] ?? ''))),
                     ];
                 }
                 $pltModelo = new \Cycsa\Modulos\Configuracion\Modelos\PlantillaModelo();
@@ -1767,13 +2041,16 @@ class HojasServicioControlador extends ControladorBase {
         $osModeloRec = new \Cycsa\Modulos\OrdenesServicio\Modelos\OrdenServicioModelo();
         $idsPermitidosRec = $osModeloRec->obtenerIdsPermitidos($idOS);
         $stmtProdsOs = $db->prepare("
-            SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.codigo_servicio, cd.norma_astm, cd.cantidad, cd.resultados_json
+            SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.codigo_servicio, cd.norma_astm, cd.cantidad, cd.resultados_json
             FROM cotizacion_detalles cd
             WHERE cd.id_cotizacion = :id_cot
             ORDER BY cd.id ASC
         ");
         $stmtProdsOs->execute(['id_cot' => (int)($os['id_cotizacion'] ?? 0)]);
         $prodsOsRaw = $stmtProdsOs->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+            $prodsOsRaw = filtrarEnsayosOperativosSinLineaMensual($prodsOsRaw);
+        }
         $productosOS = [];
         $camposPorDetalle = [];
         $mapaDesdeMatriz = [];
@@ -1867,7 +2144,9 @@ class HojasServicioControlador extends ControladorBase {
             foreach ($detalles as $d) {
                 $cod = trim((string)($d['codigo_muestra'] ?? ''));
                 $codKey = strtoupper($cod);
-                $datosGuardados = $mapaRecepcion[$codKey] ?? [];
+                $esRepDet = str_ends_with($codKey, '-CR');
+                $codBaseRep = $esRepDet ? strtoupper(trim((string)preg_replace('/-CR$/i', '', $cod))) : '';
+                $datosGuardados = $mapaRecepcion[$codKey] ?? ($esRepDet && $codBaseRep !== '' ? ($mapaRecepcion[$codBaseRep] ?? []) : []);
                 if (empty($datosGuardados) && isset($mapaDesdeMatriz[$codKey])) {
                     foreach ($camposRecepcion as $cr) {
                         $valMat = buscarValorEnFilaPHP($mapaDesdeMatriz[$codKey], (string)$cr['nombre']);
@@ -1894,6 +2173,7 @@ class HojasServicioControlador extends ControladorBase {
                     'descripcion_ubicacion' => (string)($d['descripcion_ubicacion'] ?? ''),
                     'observacion_edad' => (string)($d['observacion_edad'] ?? ''),
                     'id_detalle_cotizacion' => $idDetMuestraOut,
+                    'es_replica' => $esRepDet ? 1 : 0,
                     'datos_recepcion' => $datosGuardados,
                 ];
             }

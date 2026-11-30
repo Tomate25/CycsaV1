@@ -1563,11 +1563,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                     <th style="width:36px; text-align:center;">
                                         <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas las muestras para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                                     </th>
-                                    <th style="width:19%;"><i class="fa-solid fa-barcode me-1 text-primary"></i> # Muestra / Código</th>
-                                    <th style="width:26%;"><i class="fa-solid fa-location-dot me-1 text-primary"></i> Ubicación / Identificación</th>
-                                    <th style="width:17%;"><i class="fa-solid fa-calendar-days me-1 text-primary"></i> Observaciones / Edad</th>
-                                    <th style="width:28%;"><i class="fa-solid fa-flask-vial me-1 text-primary"></i> Producto / Ensayo Destino</th>
-                                    <th style="width:6%; text-align:center;"><i class="fa-solid fa-trash me-1"></i></th>
+                                    <th style="width:18%;"><i class="fa-solid fa-barcode me-1 text-primary"></i> # Muestra / Código</th>
+                                    <th style="width:24%;"><i class="fa-solid fa-location-dot me-1 text-primary"></i> Ubicación / Identificación</th>
+                                    <th style="width:16%;"><i class="fa-solid fa-calendar-days me-1 text-primary"></i> Observaciones / Edad</th>
+                                    <th style="width:25%;"><i class="fa-solid fa-flask-vial me-1 text-primary"></i> Producto / Ensayo Destino</th>
+                                    <th style="width:86px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
+                                    <th style="width:5%; text-align:center;"><i class="fa-solid fa-trash me-1"></i></th>
                                 </tr>
                             </thead>
                             <tbody id="hs-tbody-muestras">
@@ -2065,15 +2066,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 
 <!-- MODAL PERÍODO MENSUAL / CONTRATO LARGO EN LÍNEA (Sin perder aprobación) -->
 <div id="modalPeriodoContrato" class="modal-overlay" style="display:none; z-index:1065; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.72); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:16px;">
-    <div style="background:#fff; width:100%; max-width:640px; border-radius:14px; overflow:hidden; box-shadow:0 25px 50px -12px rgba(0,0,0,0.35);">
-        <div style="background:#ffffff; color:#111827; border-bottom:1px solid #E5E7EB; padding:16px 22px; display:flex; justify-content:space-between; align-items:center;">
+    <div style="background:#fff; width:100%; max-width:920px; max-height:92vh; border-radius:14px; overflow:hidden; box-shadow:0 25px 50px -12px rgba(0,0,0,0.35); display:flex; flex-direction:column;">
+        <div style="background:#ffffff; color:#111827; border-bottom:1px solid #E5E7EB; padding:16px 22px; display:flex; justify-content:space-between; align-items:center; flex-shrink:0;">
             <div style="display:flex; align-items:center; gap:12px;">
                 <span style="width:38px; height:38px; border-radius:8px; background:#EEF1F7; color:#1F3864; display:flex; align-items:center; justify-content:center; font-size:16px;">
                     <i class="fa-solid fa-calendar-days"></i>
                 </span>
                 <div>
-                    <div style="font-size:16px; font-weight:600; color:#111827;">Período Mensual / Contrato Largo</div>
-                    <div id="pc_subtitulo" style="font-size:13px; color:#6B7280;">Determinar duración y fecha de cierre de la O/S</div>
+                    <div style="font-size:16px; font-weight:600; color:#111827;">Período Mensual / Contrato Largo y Productos</div>
+                    <div id="pc_subtitulo" style="font-size:13px; color:#6B7280;">Ajustar duración, fecha de cierre y agregar o quitar productos de la O/S</div>
                 </div>
             </div>
             <button type="button" onclick="cerrarModalPeriodoContrato()" style="background:#FFFFFF; border:1px solid #E5E7EB; color:#6B7280; width:34px; height:34px; border-radius:8px; cursor:pointer; font-size:15px;">
@@ -2081,12 +2082,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             </button>
         </div>
 
-        <form id="formPeriodoContratoModal" style="padding:20px 22px; background:#f8fafc;">
+        <form id="formPeriodoContratoModal" style="padding:18px 22px; background:#f8fafc; overflow-y:auto; flex:1;">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? $csrfToken), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_os" id="pc_id_os" value="">
 
             <div id="pc_alerta_aprobada" style="display:none; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; border-radius:8px; padding:10px 12px; font-size:12px; font-weight:600; margin-bottom:14px;">
-                <i class="fa-solid fa-shield-check me-1"></i> Esta Orden de Servicio ya está aceptada (<span id="pc_estado_actual_lbl"></span>). Definir o ajustar su período mensual conservará su aprobación intacta.
+                <i class="fa-solid fa-shield-check me-1"></i> Esta Orden de Servicio ya está aceptada (<span id="pc_estado_actual_lbl"></span>). Ajustar su período y productos conservará su aprobación intacta y los productos pasarán al flujo normal (RT-FM-13, Recepción, Laboratorio).
             </div>
 
             <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:14px 16px; margin-bottom:14px;">
@@ -2099,7 +2100,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 </div>
             </div>
 
-            <div id="pc_campos_multimes" style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:16px;">
+            <div id="pc_campos_multimes" style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:14px;">
                 <div style="font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; margin-bottom:8px;">
                     Plazo Rápido (Meses)
                 </div>
@@ -2140,16 +2141,92 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     Seleccione la duración en meses para calcular la fecha de cierre.
                 </div>
             </div>
+
+            <!-- GESTIÓN DE PRODUCTOS / ENSAYOS DE LA O/S (COMO EN COTIZACIÓN) -->
+            <div id="pc_seccion_productos" style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #f1f5f9; padding-bottom:8px; margin-bottom:12px;">
+                    <div style="font-size:13px; font-weight:700; color:#1F3864;">
+                        <i class="fa-solid fa-flask-vial me-1"></i> Productos / Ensayos de la Orden de Servicio
+                    </div>
+                    <span id="pc_productos_contador" style="font-size:11.5px; font-weight:700; color:#475569; background:#f1f5f9; padding:3px 9px; border-radius:12px;">0 productos</span>
+                </div>
+
+                <div style="overflow-x:auto; max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px;">
+                    <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                        <thead style="position:sticky; top:0; background:#f1f5f9; z-index:1;">
+                            <tr style="color:#334155; font-size:11px; text-transform:uppercase;">
+                                <th style="padding:7px 8px; text-align:center; width:34px; border-bottom:1px solid #cbd5e1;">#</th>
+                                <th style="padding:7px 8px; text-align:left; border-bottom:1px solid #cbd5e1;">Producto / Ensayo</th>
+                                <th style="padding:7px 8px; text-align:center; width:82px; border-bottom:1px solid #cbd5e1;">Unidad</th>
+                                <th style="padding:7px 8px; text-align:center; width:88px; border-bottom:1px solid #cbd5e1;">Cant.</th>
+                                <th style="padding:7px 8px; text-align:center; width:102px; border-bottom:1px solid #cbd5e1;">Precio Unit.</th>
+                                <th style="padding:7px 8px; text-align:center; width:86px; border-bottom:1px solid #cbd5e1;">Quitar</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pc_tbody_existentes">
+                            <tr><td colspan="6" style="padding:12px; text-align:center; color:#94a3b8;">Cargando productos...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Agregar nuevo producto del catálogo -->
+                <div style="background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:12px;">
+                    <div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:8px;">
+                        <i class="fa-solid fa-plus-circle text-primary me-1"></i> Agregar Nuevo Producto del Catálogo
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 2fr 82px 104px auto; gap:8px; align-items:end;">
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Buscar</label>
+                            <input type="text" id="pc_filtro_cat" oninput="filtrarCatalogoPeriodoOS(this.value)" placeholder="Nombre o norma..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; box-sizing:border-box;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Producto del Catálogo</label>
+                            <select id="pc_select_cat" onchange="actualizarPrecioSugeridoPeriodoOS()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#fff; box-sizing:border-box;">
+                                <option value="">-- Seleccionar producto --</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Cant.</label>
+                            <input type="number" id="pc_nueva_cant" min="0.01" step="any" value="1" style="width:100%; padding:6px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; text-align:center; font-weight:700; box-sizing:border-box;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Precio Unit.</label>
+                            <input type="number" id="pc_nuevo_precio" min="0" step="0.01" value="0" style="width:100%; padding:6px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; text-align:right; box-sizing:border-box;">
+                        </div>
+                        <div>
+                            <button type="button" onclick="agregarProductoTemporalPeriodoOS()" style="padding:6px 12px; background:#1F3864; color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; height:32px;">
+                                <i class="fa-solid fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="pc_nuevos_wrap" style="display:none; margin-top:10px;">
+                        <div style="font-size:11.5px; font-weight:700; color:#047857; margin-bottom:5px;">Productos nuevos que se agregarán al guardar (habilitados de inmediato para RT-FM-13):</div>
+                        <table style="width:100%; border-collapse:collapse; font-size:12px; border:1px solid #bbf7d0; background:#fff; border-radius:6px;">
+                            <thead>
+                                <tr style="background:#f0fdf4; color:#065f46; font-size:11px; text-transform:uppercase;">
+                                    <th style="padding:5px 8px; text-align:left;">Producto / Ensayo</th>
+                                    <th style="padding:5px 8px; text-align:center; width:82px;">Unidad</th>
+                                    <th style="padding:5px 8px; text-align:center; width:75px;">Cant.</th>
+                                    <th style="padding:5px 8px; text-align:right; width:95px;">Precio</th>
+                                    <th style="padding:5px 8px; text-align:center; width:44px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="pc_tbody_nuevos"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </form>
 
-        <div style="padding:14px 22px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div style="padding:14px 22px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; flex-shrink:0;">
             <div id="pc_feedback" style="font-size:12.5px; font-weight:600; color:#475569;"></div>
             <div style="display:flex; gap:8px;">
                 <button type="button" onclick="cerrarModalPeriodoContrato()" class="btn-cycsa btn-cycsa-secondary" style="min-height:38px;">
                     Cancelar
                 </button>
                 <button type="button" id="pc_btn_guardar" onclick="guardarPeriodoContratoModal()" class="btn-cycsa btn-cycsa-primary" style="min-height:38px; background:#3730a3; border-color:#3730a3; font-weight:700;">
-                    <i class="fa-solid fa-floppy-disk me-1"></i> Guardar Período
+                    <i class="fa-solid fa-floppy-disk me-1"></i> Guardar Período y Productos
                 </button>
             </div>
         </div>
@@ -2762,22 +2839,28 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const tbody = document.getElementById('hs-tbody-muestras');
         if (!tbody) return;
 
-        // En hojas nuevas (sin emitir aún), recodificar filas no bloqueadas al prefijo elegido
+        // En hojas nuevas (sin emitir aún), recodificar filas no bloqueadas al prefijo elegido (manteniendo vinculadas las réplicas -CR)
         if (idHojaActual === 0) {
             let seq = baseInicial;
             const esCompactacion = !!window.esCompactacionHojaActual;
-            tbody.querySelectorAll('tr:not(#fila-sin-muestras)').forEach(tr => {
+            const mapaRecod = {};
+            const filasTabla = Array.from(tbody.querySelectorAll('tr:not(#fila-sin-muestras)'));
+            filasTabla.forEach(tr => {
+                if (tr.dataset?.esReplica === '1') return;
                 const inpBloq = tr.querySelector('input[name="m_bloqueado[]"]');
                 if (inpBloq && parseInt(inpBloq.value || '0', 10) === 1) return;
 
                 const inpNom = tr.querySelector('input[name="m_nombre[]"]');
-                const badge = tr.querySelector('td:first-child .badge');
+                const badge = tr.querySelector('td:nth-child(2) .badge');
                 const inpDesc = tr.querySelector('input[name="m_desc[]"]');
                 const inpInfo = tr.querySelector('input[name="m_info[]"]');
 
                 if (inpNom) {
+                    const oldCod = (inpNom.value || '').trim().toUpperCase();
                     const consecutiveStr = String(seq).padStart(4, '0');
-                    inpNom.value = `${prefix}-${consecutiveStr}-${anioActual2Digitos}`;
+                    const newCod = `${prefix}-${consecutiveStr}-${anioActual2Digitos}`;
+                    inpNom.value = newCod;
+                    if (oldCod) mapaRecod[oldCod] = newCod;
                     seq++;
                 }
                 if (badge) {
@@ -2792,7 +2875,22 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     inpInfo.value = (prefix === 'MS') ? 'Recepción Lab Central' : (esCompactacion ? 'Ensayo in situ' : 'Muestreo en Obra');
                 }
             });
+            filasTabla.forEach(tr => {
+                if (tr.dataset?.esReplica !== '1') return;
+                const inpBloq = tr.querySelector('input[name="m_bloqueado[]"]');
+                if (inpBloq && parseInt(inpBloq.value || '0', 10) === 1) return;
+                const origOld = String(tr.dataset.muestraOrigen || (tr.querySelector('input[name="m_nombre[]"]')?.value || '').replace(/-CR$/i, '')).trim().toUpperCase();
+                if (origOld && mapaRecod[origOld]) {
+                    const nuevoOrig = mapaRecod[origOld];
+                    tr.dataset.muestraOrigen = nuevoOrig;
+                    const inpNom = tr.querySelector('input[name="m_nombre[]"]');
+                    if (inpNom) inpNom.value = nuevoOrig + '-CR';
+                    const inpOrig = tr.querySelector('input[name="m_muestra_origen[]"]');
+                    if (inpOrig) inpOrig.value = nuevoOrig;
+                }
+            });
             siguienteConsecutivoMuestra = seq;
+            if (typeof sincronizarResumenDistribuidorRTFM13 === 'function') sincronizarResumenDistribuidorRTFM13();
         }
     }
 
@@ -3315,7 +3413,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         if (!tbody) return;
         tbody.innerHTML = `
             <tr id="fila-sin-muestras">
-                <td colspan="6" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
+                <td colspan="7" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
                     <div style="font-size:32px; color:#94a3b8; margin-bottom:8px;"><i class="fa-solid fa-vial-circle-check"></i></div>
                     <div style="font-size:14px; font-weight:700; color:#1e293b;">No hay especímenes registrados en esta hoja</div>
                     <div style="font-size:12px; color:#64748b; margin-top:4px;">Haga clic en el botón azul <strong>"+ Agregar Muestra"</strong> para ingresar los especímenes recibidos o recolectados en campo.</div>
@@ -3384,16 +3482,29 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             optsProdHtml += `<option value="${pId}" data-prod-id="${parseInt(p.id_producto || 0, 10)}"${selAttr}>${escapeHtml(pLbl)}</option>`;
         });
 
+        const esReplica = /-CR$/i.test(String(nom || '').trim());
+        const muestraOrigen = esReplica ? String(nom || '').trim().replace(/-CR$/i, '') : '';
+
         const tr = document.createElement('tr');
+        tr.dataset.esReplica = esReplica ? '1' : '0';
+        tr.dataset.muestraOrigen = muestraOrigen;
+        if (esReplica) {
+            tr.style.background = '#f0fdfa';
+        }
         tr.innerHTML = `
             <td style="text-align:center; vertical-align:middle;">
                 <input type="checkbox" class="chk-sel-muestra-rtfm13" ${bloqueado ? 'disabled' : ''} onchange="if(typeof actualizarBarraSeleccionLoteRTFM13==='function') actualizarBarraSeleccionLoteRTFM13();" style="cursor:pointer; width:15px; height:15px;">
             </td>
             <td style="vertical-align:middle;">
                 <div style="display:flex; align-items:center; gap:6px;">
-                    <span class="badge ${prefijo === 'MS' ? 'bg-secondary' : 'bg-primary'}" style="font-size:10.5px; font-weight:700; padding:4px 6px; border-radius:4px;">${escapeHtml(prefijo)}</span>
-                    <input type="text" name="m_nombre[]" value="${nom}" readonly required class="rtfm13-input rtfm13-input-mono" style="padding:6px 10px; font-size:12px; height:36px; color:var(--rtfm13-azul); background:#f8fafc; cursor:not-allowed;" title="Código consecutivo oficial asignado por el sistema">
+                    ${esReplica
+                        ? '<span class="badge" style="background:#0f766e; color:#ffffff; font-size:10px; font-weight:800; padding:4px 6px; border-radius:4px;" title="Réplica interna de Control de Calidad (-CR)">CR</span>'
+                        : `<span class="badge ${prefijo === 'MS' ? 'bg-secondary' : 'bg-primary'}" style="font-size:10.5px; font-weight:700; padding:4px 6px; border-radius:4px;">${escapeHtml(prefijo)}</span>`
+                    }
+                    <input type="text" name="m_nombre[]" value="${nom}" readonly required class="rtfm13-input rtfm13-input-mono" style="padding:6px 10px; font-size:12px; height:36px; color:${esReplica ? '#0f766e' : 'var(--rtfm13-azul)'}; background:${esReplica ? '#ccfbf1' : '#f8fafc'}; cursor:not-allowed;" title="${esReplica ? 'Réplica interna de Control de Calidad (-CR) de ' + escapeHtml(muestraOrigen) : 'Código consecutivo oficial asignado por el sistema'}">
                 </div>
+                <input type="hidden" name="m_es_replica[]" value="${esReplica ? 1 : 0}">
+                <input type="hidden" name="m_muestra_origen[]" value="${escapeHtml(muestraOrigen)}">
                 <input type="hidden" name="m_ensayo_id[]" value="${ensayoFinal}" class="input-ensayo-muestra">
                 <input type="hidden" name="m_plantilla_id[]" value="${plantillaId || ''}" class="input-plantilla-muestra">
                 <input type="hidden" name="m_seleccion_manual[]" value="${seleccionManual}">
@@ -3408,15 +3519,21 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 <input type="text" name="m_info[]" value="${escapeHtml(info)}" class="rtfm13-input" style="height:36px; font-size:12.5px;" placeholder="Edad / Estado (ej: 7 días, húmeda)">
             </td>
             <td style="vertical-align:middle;">
-                <select name="m_detalle_cotizacion[]" class="rtfm13-input select-destino-muestra" style="height:36px; font-size:12px; padding:4px 8px;" ${bloqueado ? 'disabled' : ''} onchange="(function(sel){ const opt = sel.options[sel.selectedIndex]; const prodId = opt ? parseInt(opt.getAttribute('data-prod-id') || '0', 10) : 0; const inpEns = sel.closest('tr')?.querySelector('.input-ensayo-muestra'); if (inpEns && prodId > 0) inpEns.value = String(prodId); if (typeof sincronizarResumenDistribuidorRTFM13 === 'function') sincronizarResumenDistribuidorRTFM13(); })(this)">
+                <select name="m_detalle_cotizacion[]" class="rtfm13-input select-destino-muestra" style="height:36px; font-size:12px; padding:4px 8px;" ${bloqueado ? 'disabled' : ''} onchange="(function(sel){ const opt = sel.options[sel.selectedIndex]; const prodId = opt ? parseInt(opt.getAttribute('data-prod-id') || '0', 10) : 0; const trCur = sel.closest('tr'); const inpEns = trCur?.querySelector('.input-ensayo-muestra'); if (inpEns && prodId > 0) inpEns.value = String(prodId); if (typeof sincronizarProductoReplicaConOrigenRTFM13 === 'function') sincronizarProductoReplicaConOrigenRTFM13(trCur); if (typeof sincronizarResumenDistribuidorRTFM13 === 'function') sincronizarResumenDistribuidorRTFM13(); })(this)">
                     ${optsProdHtml}
                 </select>
             </td>
             <td style="text-align:center; vertical-align:middle;">
+                ${esReplica
+                    ? '<span style="display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:10px; background:#ccfbf1; color:#115e59; font-size:10.5px; font-weight:800;" title="Réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-vials"></i> RÉPLICA</span>'
+                    : `<input type="checkbox" class="chk-replica-rtfm13" ${bloqueado ? 'disabled' : ''} onchange="toggleReplicaFilaRTFM13(this)" title="Marcar para generar réplica interna (-CR) de esta muestra" style="width:17px; height:17px; accent-color:#0f766e; cursor:${bloqueado ? 'not-allowed' : 'pointer'};">`
+                }
+            </td>
+            <td style="text-align:center; vertical-align:middle; white-space:nowrap;">
                 ${bloqueado ? 
                     '<span class="badge bg-light text-muted border" style="font-size:10px; font-weight:700; padding:4px 8px;"><i class="fa-solid fa-lock me-1"></i>Bloqueado</span>' 
                     : 
-                    '<button type="button" class="btn btn-sm btn-outline-danger" style="padding:4px 8px; font-size:12px; border-radius:6px;" onclick="eliminarFilaMuestraModal(this)" title="Eliminar muestra"><i class="fa-solid fa-trash"></i></button>'
+                    `<button type="button" class="btn btn-sm btn-outline-danger" style="padding:4px 8px; font-size:12px; border-radius:6px;" onclick="eliminarFilaMuestraModal(this)" title="${esReplica ? 'Eliminar réplica (-CR)' : 'Eliminar muestra'}"><i class="fa-solid fa-trash"></i></button>`
                 }
             </td>
         `;
@@ -3433,7 +3550,19 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 
     function eliminarFilaMuestraModal(btn) {
         const tr = btn.closest('tr');
-        if (tr) tr.remove();
+        if (tr) {
+            const esRep = tr.dataset?.esReplica === '1';
+            const codElim = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').trim().toUpperCase();
+            if (!esRep && codElim) {
+                document.querySelectorAll('#hs-tbody-muestras tr').forEach(r => {
+                    const rOrig = String(r.dataset?.muestraOrigen || '').trim().toUpperCase();
+                    if (r.dataset?.esReplica === '1' && rOrig === codElim) {
+                        r.remove();
+                    }
+                });
+            }
+            tr.remove();
+        }
         siguienteConsecutivoMuestra = recalcularConsecutivoMuestra();
         actualizarContadorEspecimenes();
         const tbody = document.getElementById('hs-tbody-muestras');
@@ -4278,9 +4407,25 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         // Determinar columnas y muestras del producto activo
         const tabObj = tabs.find(t => t.id === window.recProductoTabActivo) || null;
         const prodActivo = tabObj ? tabObj.producto : null;
-        const camposTab = prodActivo
-            ? (Array.isArray(prodActivo.campos_recepcion) ? prodActivo.campos_recepcion : [])
-            : (window.recProductoTabActivo === 0 ? [] : (window.recFallbackCamposRecepcion || []));
+        const camposTabBase = prodActivo
+            ? (Array.isArray(prodActivo.campos_recepcion) ? prodActivo.campos_recepcion.slice() : [])
+            : (window.recProductoTabActivo === 0 ? [] : (window.recFallbackCamposRecepcion || []).slice());
+        // Si el formato incluye Fecha de Fabricación, Edad (Días) y Fecha de Ensayo, colocar Edad (Días)
+        // inmediatamente después de Fecha de Fabricación y dejar Fecha de Ensayo al final (auto-calculada).
+        const clavesFab = ['fechadefabricacion', 'fechafabricacion', 'fechademoldeo', 'fechamoldeo', 'fechadecolado', 'fechacolado'];
+        const clavesEns = ['fechadeensayo', 'fechaensayo', 'fechaderuptura', 'fecharuptura', 'fechadefinalizacion', 'fechafinalizacion'];
+        const clavesEdad = ['edaddias', 'edad'];
+        const idxFabOrd = camposTabBase.findIndex(cc => clavesFab.includes(normalizarClaveJsRec(cc.nombre)));
+        const idxEnsOrd = camposTabBase.findIndex(cc => clavesEns.includes(normalizarClaveJsRec(cc.nombre)));
+        const idxEdadOrd = camposTabBase.findIndex(cc => clavesEdad.includes(normalizarClaveJsRec(cc.nombre)));
+        let camposTab = camposTabBase;
+        if (idxFabOrd >= 0 && idxEnsOrd >= 0 && idxEdadOrd >= 0 && idxEnsOrd < idxEdadOrd) {
+            camposTab = camposTabBase.slice();
+            const campoEns = camposTab[idxEnsOrd];
+            const campoEdad = camposTab[idxEdadOrd];
+            camposTab[idxEnsOrd] = campoEdad;
+            camposTab[idxEdadOrd] = campoEns;
+        }
         const camposTecTab = prodActivo
             ? (Array.isArray(prodActivo.campos_tecnico) ? prodActivo.campos_tecnico : [])
             : (window.recProductoTabActivo === 0 ? [] : (window.recFallbackCamposTecnico || []));
@@ -4327,7 +4472,8 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const tieneRevenIn = camposTab.some(cc => ['revenin', 'revenimientoin'].includes(normalizarClaveJsRec(cc.nombre)));
         const tieneFechaFab = camposTab.some(cc => ['fechadefabricacion', 'fechafabricacion', 'fechademoldeo', 'fechamoldeo', 'fechadecolado', 'fechacolado'].includes(normalizarClaveJsRec(cc.nombre)));
         const tieneFechaEns = camposTab.some(cc => ['fechadeensayo', 'fechaensayo', 'fechaderuptura', 'fecharuptura', 'fechadefinalizacion', 'fechafinalizacion'].includes(normalizarClaveJsRec(cc.nombre)));
-        const tieneAmbasFechas = tieneFechaFab && tieneFechaEns;
+        const tieneEdadRec = camposTab.some(cc => ['edaddias', 'edad'].includes(normalizarClaveJsRec(cc.nombre)));
+        const tieneFabYEdad = tieneFechaFab && tieneEdadRec && tieneFechaEns;
         const tienePvsMax = camposTab.some(cc => normalizarClaveJsRec(cc.nombre).startsWith('pvsmax'));
         const tienePvsSitio = camposTab.some(cc => normalizarClaveJsRec(cc.nombre).startsWith('pvssitio'));
         const tieneAmbosPvs = tienePvsMax && tienePvsSitio;
@@ -4366,22 +4512,25 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 const val = dRec[c.nombre] !== undefined ? dRec[c.nombre] : '';
                 const stepAttr = c.step ? `step="${escapeHtml(c.step)}"` : '';
                 const clave = normalizarClaveJsRec(c.nombre);
+                const esEdadCampo = ['edaddias', 'edad'].includes(clave);
                 const esAutoCalcReven = tieneRevenIn && ['revencm', 'revenimientocm'].includes(clave);
-                const esAutoCalcEdad = tieneAmbasFechas && ['edaddias', 'edad'].includes(clave);
+                const esAutoCalcFechaEns = tieneFabYEdad && ['fechadeensayo', 'fechaensayo', 'fechaderuptura', 'fecharuptura', 'fechadefinalizacion', 'fechafinalizacion'].includes(clave);
                 const esAutoCalcComp = tieneAmbosPvs && clave.startsWith('compactacion');
-                const esAutoCalcRec = esAutoCalcReven || esAutoCalcEdad || esAutoCalcComp;
+                const esAutoCalcRec = esAutoCalcReven || esAutoCalcFechaEns || esAutoCalcComp;
                 const titleAuto = esAutoCalcReven
                     ? 'Calculado automáticamente desde Reven. (in)'
                     : (esAutoCalcComp
                         ? 'Calculado automáticamente: (P.V.S.Sitio / P.V.S Max) × 100'
-                        : 'Calculado automáticamente entre Fecha de Fabricación y Fecha de Ensayo');
+                        : 'Calculado automáticamente: Fecha de Fabricación + Edad (Días)');
+                const tipoInput = esEdadCampo ? 'text' : (c.tipo || 'text');
+                const extraAttrEdad = esEdadCampo ? 'inputmode="numeric" autocomplete="off" placeholder="Ej. 7, 14, 28"' : '';
                 const roAttr = recSoloLecturaActual
                     ? 'readonly disabled'
                     : (esAutoCalcRec ? `readonly tabindex="-1" title="${titleAuto}"` : '');
                 const bgInput = (recSoloLecturaActual || esAutoCalcRec) ? '#f1f5f9' : '#fff';
                 const cursorCss = esAutoCalcRec ? 'cursor:not-allowed; color:#334155; font-weight:600;' : '';
                 html += `<td style="padding:8px 8px; border-bottom:1px solid #f1f5f9;">
-                    <input type="${escapeHtml(c.tipo || 'text')}" ${stepAttr} ${roAttr}
+                    <input type="${escapeHtml(tipoInput)}" ${esEdadCampo ? '' : stepAttr} ${extraAttrEdad} ${roAttr}
                            class="rtfm13-input rec-campo-input"
                            style="height:38px; font-size:13.5px; padding:6px 10px; width:100%; min-width:110px; background:${bgInput}; ${cursorCss}"
                            data-campo="${escapeHtml(c.nombre)}"
@@ -4393,10 +4542,22 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             tr.innerHTML = html;
             tbody.appendChild(tr);
 
-            // Recalcular valores automáticos iniciales (Reven. cm, Edad Días y Compactación %) si ya hay datos precargados
-            const inpFabInit = tr.querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"]');
+            // Recalcular valores automáticos iniciales (Reven. cm, Fecha de Ensayo desde Fabricación + Edad, y Compactación %)
+            const inpFabInit = tr.querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"], .rec-campo-input[data-clave="fechadecolado"], .rec-campo-input[data-clave="fechacolado"]');
+            const inpEdadInit = tr.querySelector('.rec-campo-input[data-clave="edaddias"], .rec-campo-input[data-clave="edad"]');
+            const inpEnsInit = tr.querySelector('.rec-campo-input[data-clave="fechadeensayo"], .rec-campo-input[data-clave="fechaensayo"], .rec-campo-input[data-clave="fechaderuptura"], .rec-campo-input[data-clave="fecharuptura"], .rec-campo-input[data-clave="fechadefinalizacion"], .rec-campo-input[data-clave="fechafinalizacion"]');
             if (inpFabInit && inpFabInit.value) {
-                recalcularFilaDatosRecepcion(tr, inpFabInit);
+                if (inpEdadInit && String(inpEdadInit.value || '').trim() !== '') {
+                    recalcularFilaDatosRecepcion(tr, inpEdadInit);
+                } else if (inpEnsInit && inpEnsInit.value && inpEdadInit) {
+                    // Compatibilidad con registros históricos que solo guardaron Fecha de Fabricación + Fecha de Ensayo
+                    const mF = String(inpFabInit.value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    const mE = String(inpEnsInit.value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (mF && mE) {
+                        const dInit = Math.round((Date.UTC(+mE[1], +mE[2] - 1, +mE[3]) - Date.UTC(+mF[1], +mF[2] - 1, +mF[3])) / 86400000);
+                        if (dInit >= 0) inpEdadInit.value = String(dInit);
+                    }
+                }
             }
             const inpPvsInit = Array.from(tr.querySelectorAll('.rec-campo-input')).find(i => (i.dataset.clave || '').startsWith('pvssitio'));
             if (inpPvsInit && inpPvsInit.value) {
@@ -4525,7 +4686,19 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const inpEns = buscarPorClaves(['fechadeensayo', 'fechaensayo', 'fechaderuptura', 'fecharuptura', 'fechadefinalizacion', 'fechafinalizacion']);
         const inpEdad = buscarPorClaves(['edaddias', 'edad']);
         if (inpFab && inpEns && inpEdad) {
-            if (claveOri === inpFab.dataset.clave || claveOri === inpEns.dataset.clave) {
+            const edadRaw = String(inpEdad.value || '').trim();
+            const edadNum = /^-?\d+$/.test(edadRaw) ? parseInt(edadRaw, 10) : NaN;
+            if (claveOri === inpFab.dataset.clave || claveOri === inpEdad.dataset.clave) {
+                const ms1 = parseFechaUtcMs(inpFab.value);
+                if (ms1 !== null && !isNaN(edadNum) && edadNum >= 0) {
+                    const dCalc = new Date(ms1 + edadNum * 86400000);
+                    if (!isNaN(dCalc.getTime())) {
+                        inpEns.value = dCalc.toISOString().substring(0, 10);
+                    }
+                } else if (inpEns.readOnly) {
+                    inpEns.value = '';
+                }
+            } else if (claveOri === inpEns.dataset.clave && !inpEns.readOnly) {
                 const ms1 = parseFechaUtcMs(inpFab.value);
                 const ms2 = parseFechaUtcMs(inpEns.value);
                 if (ms1 !== null && ms2 !== null) {
@@ -4533,14 +4706,6 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     inpEdad.value = dias >= 0 ? String(dias) : '';
                 } else {
                     inpEdad.value = '';
-                }
-            } else if (claveOri === inpEdad.dataset.clave && !inpEdad.readOnly && inpFab.value && inpEdad.value !== '' && !isNaN(parseInt(inpEdad.value, 10))) {
-                const ms1 = parseFechaUtcMs(inpFab.value);
-                if (ms1 !== null) {
-                    const dCalc = new Date(ms1 + parseInt(inpEdad.value, 10) * 86400000);
-                    if (!isNaN(dCalc.getTime())) {
-                        inpEns.value = dCalc.toISOString().substring(0, 10);
-                    }
                 }
             }
         }
@@ -4573,8 +4738,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     inp.value = valoresFila1[inp.dataset.campo];
                 }
             });
-            const inpFabCopy = filas[i].querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"]');
-            if (inpFabCopy) recalcularFilaDatosRecepcion(filas[i], inpFabCopy);
+            const inpEdadCopy = filas[i].querySelector('.rec-campo-input[data-clave="edaddias"], .rec-campo-input[data-clave="edad"]');
+            const inpFabCopy = filas[i].querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"], .rec-campo-input[data-clave="fechadecolado"], .rec-campo-input[data-clave="fechacolado"]');
+            if (inpEdadCopy) recalcularFilaDatosRecepcion(filas[i], inpEdadCopy);
+            else if (inpFabCopy) recalcularFilaDatosRecepcion(filas[i], inpFabCopy);
             const inpPvsCopy = Array.from(filas[i].querySelectorAll('.rec-campo-input')).find(el => (el.dataset.clave || '').startsWith('pvssitio'));
             if (inpPvsCopy) recalcularFilaDatosRecepcion(filas[i], inpPvsCopy);
         }
@@ -4970,14 +5137,29 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     // =========================================================================
     let pcOsActual = 0;
 
+    let pcCatalogoProductos = [];
+    let pcDetallesOS = [];
+    let pcProductosNuevos = [];
+    let pcIdsQuitar = {};
+    let pcEsServicioMensual = false;
+
     function abrirModalPeriodoContrato(idOS) {
         pcOsActual = parseInt(idOS, 10) || 0;
         if (!pcOsActual) return;
+
+        pcCatalogoProductos = [];
+        pcDetallesOS = [];
+        pcProductosNuevos = [];
+        pcIdsQuitar = {};
+        pcEsServicioMensual = false;
 
         const mod = document.getElementById('modalPeriodoContrato');
         if (mod) mod.style.display = 'flex';
         document.getElementById('pc_id_os').value = pcOsActual;
         document.getElementById('pc_feedback').innerHTML = '';
+        const tbodyEx = document.getElementById('pc_tbody_existentes');
+        if (tbodyEx) tbodyEx.innerHTML = '<tr><td colspan="6" style="padding:12px; text-align:center; color:#94a3b8;">Cargando productos...</td></tr>';
+        renderProductosNuevosPeriodoOS();
 
         fetch(`/Cycsa/publico/ordenes-servicio/periodo-contrato-datos?id_os=${encodeURIComponent(pcOsActual)}`)
             .then(r => r.json())
@@ -4987,6 +5169,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     return;
                 }
                 const os = res.os || {};
+                pcEsServicioMensual = !!os.es_servicio_mensual;
+                pcDetallesOS = Array.isArray(res.detalles_os) ? res.detalles_os : [];
+                pcCatalogoProductos = Array.isArray(res.catalogo_productos) ? res.catalogo_productos : [];
+
                 document.getElementById('pc_subtitulo').innerText = `${os.codigo_os || ('O/S #' + pcOsActual)} · ${os.cliente_nombre || ''}`;
 
                 const alertaAp = document.getElementById('pc_alerta_aprobada');
@@ -5013,12 +5199,157 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     recalcularResumenPeriodoModal();
                 }
 
+                renderProductosExistentesPeriodoOS(!!os.solo_lectura);
+                const filtroCat = document.getElementById('pc_filtro_cat');
+                if (filtroCat) filtroCat.value = '';
+                filtrarCatalogoPeriodoOS('');
+
+                const secProds = document.getElementById('pc_seccion_productos');
+                if (secProds) {
+                    secProds.style.pointerEvents = os.solo_lectura ? 'none' : 'auto';
+                    secProds.style.opacity = os.solo_lectura ? '0.65' : '1';
+                }
+
                 const btnGuardar = document.getElementById('pc_btn_guardar');
                 if (btnGuardar) btnGuardar.style.display = os.solo_lectura ? 'none' : 'inline-flex';
             })
             .catch(() => {
                 document.getElementById('pc_feedback').innerHTML = '<span style="color:#dc2626;">Error de comunicación cargando período.</span>';
             });
+    }
+
+    function renderProductosExistentesPeriodoOS(soloLectura = false) {
+        const tbody = document.getElementById('pc_tbody_existentes');
+        const cntEl = document.getElementById('pc_productos_contador');
+        if (!tbody) return;
+        const activos = pcDetallesOS.filter(d => !pcIdsQuitar[d.id]).length + pcProductosNuevos.length;
+        if (cntEl) cntEl.innerText = `${activos} producto(s) activo(s)`;
+
+        if (pcDetallesOS.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="padding:12px; text-align:center; color:#94a3b8;">No hay productos registrados en esta O/S. Agregue desde el catálogo inferior.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = pcDetallesOS.map((d, idx) => {
+            const marcadoQuitar = !!pcIdsQuitar[d.id];
+            const rowBg = marcadoQuitar ? '#fef2f2' : '#ffffff';
+            const txtStyle = marcadoQuitar ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;' : '';
+            const badgeHist = d.tiene_historial
+                ? '<span style="display:inline-block; margin-top:2px; font-size:10px; color:#b45309; background:#fef3c7; border:1px solid #fde68a; border-radius:4px; padding:1px 5px;" title="Tiene muestras/resultados previos: al quitarlo se deshabilitará para nuevas RT-FM-13 sin borrar historial">Con muestras previas</span>'
+                : '';
+            return `
+                <tr data-id-detalle="${d.id}" style="background:${rowBg};">
+                    <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
+                    <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9;">
+                        <input type="text" class="pc-ex-desc" value="${escapeHtml(d.descripcion_ensayo || '')}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:100%; padding:4px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; box-sizing:border-box; ${txtStyle}">
+                        ${badgeHist}
+                    </td>
+                    <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9; color:#64748b;">${escapeHtml(d.unidad_medida || 'Unidad')}</td>
+                    <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
+                        <input type="number" class="pc-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">
+                    </td>
+                    <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
+                        <input type="number" class="pc-ex-precio" min="0" step="0.01" value="${parseFloat(d.precio_unitario || 0).toFixed(2)}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:88px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:right;">
+                    </td>
+                    <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
+                        ${soloLectura ? '—' : `<button type="button" onclick="toggleQuitarProductoPeriodoOS(${d.id})" style="padding:3px 8px; border-radius:5px; border:1px solid ${marcadoQuitar ? '#94a3b8' : '#fca5a5'}; background:${marcadoQuitar ? '#f1f5f9' : '#fee2e2'}; color:${marcadoQuitar ? '#334155' : '#991b1b'}; font-size:11px; font-weight:700; cursor:pointer;">${marcadoQuitar ? 'Deshacer' : 'Quitar'}</button>`}
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function toggleQuitarProductoPeriodoOS(idDet) {
+        if (pcIdsQuitar[idDet]) {
+            delete pcIdsQuitar[idDet];
+        } else {
+            pcIdsQuitar[idDet] = true;
+        }
+        renderProductosExistentesPeriodoOS(false);
+    }
+
+    function filtrarCatalogoPeriodoOS(q) {
+        const sel = document.getElementById('pc_select_cat');
+        if (!sel) return;
+        const term = String(q || '').toLowerCase().trim();
+        sel.innerHTML = '<option value="">-- Seleccionar producto del catálogo --</option>';
+        pcCatalogoProductos.forEach(p => {
+            const nom = (p.nombre_comercial || p.ensayo_servicio || '').trim();
+            const cod = (p.codigo_servicio || '').trim();
+            const norma = (p.norma_astm || '').trim();
+            const texto = (nom + (cod ? ' [' + cod + ']' : '') + (norma ? ' · ' + norma : '')).trim();
+            if (term === '' || texto.toLowerCase().includes(term)) {
+                const opt = document.createElement('option');
+                opt.value = p.id;
+                opt.textContent = texto + (p.unidad_medida ? (' (' + p.unidad_medida + ')') : '');
+                sel.appendChild(opt);
+            }
+        });
+    }
+
+    function actualizarPrecioSugeridoPeriodoOS() {
+        const sel = document.getElementById('pc_select_cat');
+        const pEl = document.getElementById('pc_nuevo_precio');
+        const idProd = parseInt(sel?.value || '0', 10);
+        if (!pEl || idProd <= 0) return;
+        const prod = pcCatalogoProductos.find(p => parseInt(p.id, 10) === idProd);
+        if (!prod) return;
+        pEl.value = pcEsServicioMensual ? '0.00' : parseFloat(prod.precio || 0).toFixed(2);
+    }
+
+    function agregarProductoTemporalPeriodoOS() {
+        const sel = document.getElementById('pc_select_cat');
+        const cantEl = document.getElementById('pc_nueva_cant');
+        const precioEl = document.getElementById('pc_nuevo_precio');
+        const idProd = parseInt(sel?.value || '0', 10);
+        if (idProd <= 0) {
+            alert('Seleccione un producto del catálogo para agregar.');
+            return;
+        }
+        const prod = pcCatalogoProductos.find(p => parseInt(p.id, 10) === idProd);
+        if (!prod) return;
+        const cant = Math.max(0.01, parseFloat(cantEl?.value || '1') || 1);
+        const precio = Math.max(0, parseFloat(precioEl?.value || '0') || 0);
+        pcProductosNuevos.push({
+            id_producto: idProd,
+            descripcion_ensayo: (prod.nombre_comercial || prod.ensayo_servicio || 'Ensayo').trim(),
+            unidad_medida: prod.unidad_medida || 'Unidad',
+            cantidad: cant,
+            precio_unitario: precio
+        });
+        if (sel) sel.value = '';
+        if (cantEl) cantEl.value = '1';
+        if (precioEl) precioEl.value = '0';
+        renderProductosNuevosPeriodoOS();
+        renderProductosExistentesPeriodoOS(false);
+    }
+
+    function quitarProductoTemporalPeriodoOS(idx) {
+        pcProductosNuevos.splice(idx, 1);
+        renderProductosNuevosPeriodoOS();
+        renderProductosExistentesPeriodoOS(false);
+    }
+
+    function renderProductosNuevosPeriodoOS() {
+        const wrap = document.getElementById('pc_nuevos_wrap');
+        const tbody = document.getElementById('pc_tbody_nuevos');
+        if (!wrap || !tbody) return;
+        if (pcProductosNuevos.length === 0) {
+            wrap.style.display = 'none';
+            tbody.innerHTML = '';
+            return;
+        }
+        wrap.style.display = 'block';
+        tbody.innerHTML = pcProductosNuevos.map((p, idx) => `
+            <tr>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; font-weight:600; color:#0f172a;">${escapeHtml(p.descripcion_ensayo)}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; color:#475569;">${escapeHtml(p.unidad_medida)}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${p.cantidad}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:right; font-family:monospace;">${parseFloat(p.precio_unitario || 0).toFixed(2)}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center;">
+                    <button type="button" onclick="quitarProductoTemporalPeriodoOS(${idx})" style="background:#fee2e2; color:#991b1b; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:700;">&times;</button>
+                </td>
+            </tr>
+        `).join('');
     }
 
     function cerrarModalPeriodoContrato() {
@@ -5124,6 +5455,34 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const csrfVal = form.querySelector('input[name="csrf_token"]')?.value || '<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? $csrfToken), ENT_QUOTES, 'UTF-8') ?>';
         if (csrfVal && !fd.get('csrf_token')) {
             fd.set('csrf_token', csrfVal);
+        }
+
+        // Recolectar cambios de productos (modificados, agregados y quitados)
+        const productosModificar = [];
+        document.querySelectorAll('#pc_tbody_existentes tr[data-id-detalle]').forEach(tr => {
+            const idDet = parseInt(tr.getAttribute('data-id-detalle') || '0', 10);
+            if (!idDet || pcIdsQuitar[idDet]) return;
+            const desc = tr.querySelector('.pc-ex-desc')?.value?.trim() || '';
+            const cant = parseFloat(tr.querySelector('.pc-ex-cant')?.value || '1');
+            const precio = parseFloat(tr.querySelector('.pc-ex-precio')?.value || '0');
+            if (!isNaN(cant) && cant > 0) {
+                productosModificar.push({
+                    id_detalle: idDet,
+                    descripcion_ensayo: desc,
+                    cantidad: cant,
+                    precio_unitario: isNaN(precio) ? 0 : Math.max(0, precio)
+                });
+            }
+        });
+        const idsQuitarArr = Object.keys(pcIdsQuitar).map(k => parseInt(k, 10)).filter(n => n > 0);
+        if (productosModificar.length > 0) {
+            fd.set('productos_modificar', JSON.stringify(productosModificar));
+        }
+        if (pcProductosNuevos.length > 0) {
+            fd.set('productos_agregar', JSON.stringify(pcProductosNuevos));
+        }
+        if (idsQuitarArr.length > 0) {
+            fd.set('productos_quitar', JSON.stringify(idsQuitarArr));
         }
         fetch('/Cycsa/publico/ordenes-servicio/guardar-periodo-contrato', {
             method: 'POST',

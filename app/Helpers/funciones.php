@@ -2284,6 +2284,69 @@ function buscarValorEnFilaPHP(array $fila, string $col, ?string $calcCol = null)
     return '';
 }
 
+/**
+ * Devuelve la URL pública del logotipo oficial precargado de acreditación (PJLA Testing Accreditation # 134013).
+ */
+function obtenerLogoAcreditacionOficialUrl(): string {
+    $rutaPjla = dirname(__DIR__, 2) . '/publico/img/sello_acreditacion_pjla_134013.png';
+    if (is_file($rutaPjla)) {
+        return '/Cycsa/publico/img/sello_acreditacion_pjla_134013.png';
+    }
+    return '/Cycsa/publico/img/sello_acreditacion_default.jpeg';
+}
+
+/**
+ * Listado oficial de archivos de formatos de ensayo acreditados ante PJLA (# 134013) en CYCSA.
+ *
+ * @return string[]
+ */
+function obtenerArchivosFormatosAcreditadosOficiales(): array {
+    return [
+        'compactacion_densimetro_nuclear.md',
+        'formato_de_granulometria_de_suelo.md',
+        'formato_de_resistencia_de_a_la_flexion.md',
+        'formato_de_resistencia_de_bloques.md',
+        'formato_de_reveniemiento_y_temperatura.md',
+        'formato_ge_absorcion_agregado_fino.md',
+        'formato_ge_absorcion_agregado_grueso.md',
+        'granulomnetria_de_agregados.md',
+        'proctor_estandar.md',
+        'proctor_modificado.md',
+        'resistencia_de_adoquines.md',
+        'resistencia_de_concreto.md',
+    ];
+}
+
+/**
+ * Determina si un ensayo / formato es acreditado por defecto (PJLA # 134013)
+ * revisando la configuración de plantilla (`es_acreditado`), el estatus del producto
+ * (`productos.estatus = 'Acreditado'`) y el listado oficial de matrices acreditadas.
+ */
+function esEnsayoAcreditadoPorDefecto(array $detalle, array $schemaInfo = []): bool {
+    if (array_key_exists('es_acreditado', $schemaInfo) && $schemaInfo['es_acreditado'] !== null && $schemaInfo['es_acreditado'] !== '') {
+        $v = $schemaInfo['es_acreditado'];
+        if (is_bool($v)) return $v;
+        if (is_numeric($v)) return ((int)$v) === 1;
+        $s = mb_strtolower(trim((string)$v), 'UTF-8');
+        return in_array($s, ['1', 'true', 'si', 'sí', 'acreditado', 'yes'], true);
+    }
+
+    $estatusProd = mb_strtolower(trim((string)($detalle['producto_estatus'] ?? ($detalle['prod_estatus'] ?? ($detalle['estatus_producto'] ?? ($detalle['estatus'] ?? ''))))), 'UTF-8');
+    if ($estatusProd === 'acreditado') {
+        return true;
+    }
+
+    $archivoMd = basename(trim((string)($detalle['archivo_markdown'] ?? ($schemaInfo['archivo_markdown'] ?? ''))));
+    if ($archivoMd !== '') {
+        $norm = strtolower(strtr($archivoMd, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
+        if (in_array($norm, obtenerArchivosFormatosAcreditadosOficiales(), true)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $metadatosGuardados = []): array {
     // Si metadatosGuardados tiene cliente_nombre, respetarlo; de lo contrario priorizar la figura jurídica de informe (ISO/IEC 17025)
     $clienteNom = !empty($metadatosGuardados['cliente_nombre']) 
@@ -2453,7 +2516,26 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
             ? $detalle['norma_astm']
             : (!empty($metadatosGuardados['norma_tecnica']) ? $metadatosGuardados['norma_tecnica'] : $metodoMuestreo));
 
-    $logoAcreditacion = !empty($metadatosGuardados['logo_acreditacion']) ? $metadatosGuardados['logo_acreditacion'] : (!empty($detalle['logo_acreditacion']) ? $detalle['logo_acreditacion'] : '');
+    $logoAcreditacionOficial = obtenerLogoAcreditacionOficialUrl();
+    $esAcreditadoPorDefecto = esEnsayoAcreditadoPorDefecto($detalle, $schemaInfo);
+    $acreditacionDesactivadaExplicitamente = (
+        (array_key_exists('acreditacion_activa', $metadatosGuardados) && ($metadatosGuardados['acreditacion_activa'] === false || $metadatosGuardados['acreditacion_activa'] === 0 || $metadatosGuardados['acreditacion_activa'] === '0'))
+        || (array_key_exists('logo_acreditacion', $metadatosGuardados) && trim((string)$metadatosGuardados['logo_acreditacion']) === '')
+    );
+
+    if (!empty($metadatosGuardados['logo_acreditacion'])) {
+        $logoAcreditacion = trim((string)$metadatosGuardados['logo_acreditacion']);
+    } elseif ($acreditacionDesactivadaExplicitamente) {
+        $logoAcreditacion = '';
+    } elseif (!empty($metadatosGuardados['acreditacion_activa'])) {
+        $logoAcreditacion = $logoAcreditacionOficial;
+    } elseif (!empty($detalle['logo_acreditacion'])) {
+        $logoAcreditacion = trim((string)$detalle['logo_acreditacion']);
+    } elseif ($esAcreditadoPorDefecto) {
+        $logoAcreditacion = $logoAcreditacionOficial;
+    } else {
+        $logoAcreditacion = '';
+    }
     $notaAditivos = trim((string)($metadatosGuardados['nota_aditivos'] ?? ($detalle['nota_aditivos'] ?? '')));
     $observacionesPendientes = trim((string)($metadatosGuardados['observaciones_pendientes'] ?? ($detalle['observaciones_pendientes'] ?? '')));
     $disclaimerPersonalizado = array_key_exists('disclaimer_personalizado', $metadatosGuardados)
@@ -2512,6 +2594,9 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
         'norma_tecnica' => $normaTecnica,
         'codigo_formato' => $codigoFormato,
         'logo_acreditacion' => $logoAcreditacion,
+        'logo_acreditacion_oficial' => $logoAcreditacionOficial,
+        'acreditado_por_defecto' => $esAcreditadoPorDefecto,
+        'acreditacion_activa' => ($logoAcreditacion !== ''),
         'muestra_tomada_con_equipo' => $muestraTomadaConEquipo,
         'equipo_marca' => $equipoMarca,
         'equipo_modelo' => $equipoModelo,
@@ -2840,14 +2925,18 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $sustituyeA = $reemision['sustituye_a'] ?? null;
     $motivoReemision = $reemision['motivo'] ?? null;
 
-    $codigoInformeConsecutivo = htmlspecialchars(generarCodigoInformeEnsayo(
-        $datosParaCodigo,
-        $metaOficial['fecha_muestreo'] ?? ($metaOficial['fecha_ingreso'] ?? null),
-        $metaOficial['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
-        $detalle['codigo_os'] ?? null
-    ), ENT_QUOTES, 'UTF-8');
-    if ($versionActual > 1 && !empty($sustituyeA)) {
-        $codigoInformeConsecutivo .= '-' . ($versionActual - 1);
+    if (!empty($opcionesPdf['codigo_informe'])) {
+        $codigoInformeConsecutivo = htmlspecialchars((string)$opcionesPdf['codigo_informe'], ENT_QUOTES, 'UTF-8');
+    } else {
+        $codigoInformeConsecutivo = htmlspecialchars(generarCodigoInformeEnsayo(
+            $datosParaCodigo,
+            $metaOficial['fecha_muestreo'] ?? ($metaOficial['fecha_ingreso'] ?? null),
+            $metaOficial['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
+            $detalle['codigo_os'] ?? null
+        ), ENT_QUOTES, 'UTF-8');
+        if ($versionActual > 1 && !empty($sustituyeA)) {
+            $codigoInformeConsecutivo .= '-' . ($versionActual - 1);
+        }
     }
 
     $bannerSustituyeHtml = '';
@@ -3086,8 +3175,15 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $incluirFirmaAdicional = !empty($detalle['incluir_firma_adicional']) || !empty($metaOficial['incluir_firma_adicional']);
     $firmaAdicionalNombreRaw = trim((string)($detalle['firma_adicional_nombre'] ?? ($metaOficial['firma_adicional_nombre'] ?? '')));
     $firmaAdicionalCargoRaw = trim((string)($detalle['firma_adicional_cargo'] ?? ($metaOficial['firma_adicional_cargo'] ?? '')));
-    $firmaAdicionalNombrePdf = $firmaAdicionalNombreRaw !== '' ? htmlspecialchars($firmaAdicionalNombreRaw, ENT_QUOTES, 'UTF-8') : '&nbsp;';
-    $firmaAdicionalCargoPdf = $firmaAdicionalCargoRaw !== '' ? htmlspecialchars($firmaAdicionalCargoRaw, ENT_QUOTES, 'UTF-8') : 'Firma';
+    $firmaIzqNombreSchemaRaw = trim((string)($schemaInfo['firmante_izq_nombre'] ?? ''));
+    $firmaIzqCargoSchemaRaw = trim((string)($schemaInfo['firmante_izq_cargo'] ?? ''));
+
+    $firmaIzqNombrePdf = ($incluirFirmaAdicional && $firmaAdicionalNombreRaw !== '')
+        ? htmlspecialchars($firmaAdicionalNombreRaw, ENT_QUOTES, 'UTF-8')
+        : ($firmaIzqNombreSchemaRaw !== '' ? htmlspecialchars($firmaIzqNombreSchemaRaw, ENT_QUOTES, 'UTF-8') : '&nbsp;');
+    $firmaIzqCargoPdf = ($incluirFirmaAdicional && $firmaAdicionalCargoRaw !== '')
+        ? htmlspecialchars($firmaAdicionalCargoRaw, ENT_QUOTES, 'UTF-8')
+        : ($firmaIzqCargoSchemaRaw !== '' ? htmlspecialchars($firmaIzqCargoSchemaRaw, ENT_QUOTES, 'UTF-8') : ($incluirFirmaAdicional ? 'Firma' : '&nbsp;'));
     // La barra inferior del membrete oficial inicia en 28.7mm (horizontal) / 27.94mm (vertical);
     // colocamos las firmas limpiamente arriba (38mm / 39mm) respetando amplio espacio de firma.
     $zonaFirmasBottom = ($orientacion === 'vertical') ? '39mm' : '38mm';
@@ -3130,7 +3226,7 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     </table>
 </div>
 FIRMAS;
-    } elseif ($incluirFirmaAdicional) {
+    } else {
         $firmasHtml = <<<FIRMAS
 <div class="zona-firmas-pie">
     <table class="firmas-tbl">
@@ -3139,30 +3235,11 @@ FIRMAS;
                 <div style="display: inline-block; width: 220px; text-align: center;">
                     <div style="height: 30px;"></div>
                     <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$firmaAdicionalNombrePdf}</div>
-                        <div style="color: #444; font-size: 7.5px; text-transform: uppercase;">{$firmaAdicionalCargoPdf}</div>
+                        <div style="font-weight: bold; font-size: 8.5px;">{$firmaIzqNombrePdf}</div>
+                        <div style="color: #444; font-size: 7.5px; text-transform: uppercase;">{$firmaIzqCargoPdf}</div>
                     </div>
                 </div>
             </td>
-            <td style="width: 50%; text-align: right; vertical-align: top; padding: 0;">
-                <div style="display: inline-block; width: 220px; text-align: center;">
-                    <div style="height: 30px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$firmanteNombre}</div>
-                        <div style="color: #444; font-size: 7.5px; text-transform: uppercase;">{$firmanteCargo}</div>
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
-</div>
-FIRMAS;
-    } else {
-        $firmasHtml = <<<FIRMAS
-<div class="zona-firmas-pie">
-    <table class="firmas-tbl">
-        <tr>
-            <td style="width: 50%; padding: 0;">&nbsp;</td>
             <td style="width: 50%; text-align: right; vertical-align: top; padding: 0;">
                 <div style="display: inline-block; width: 220px; text-align: center;">
                     <div style="height: 30px;"></div>
@@ -3952,8 +4029,16 @@ function generarHojaSolicitudPDF(array $hoja, array $os): string {
     $muestras = json_decode($hoja['muestras_json'] ?? '[]', true) ?: [];
     $tablaMuestrasHtml = '';
     foreach ($muestras as $m) {
+        if (!is_array($m)) {
+            continue;
+        }
+        $codMuestraPdf = trim((string)($m['nombre_muestra'] ?? ($m['codigo_muestra'] ?? '')));
+        // Las réplicas internas de Control de Calidad (-CR) son confidenciales y no se muestran en el PDF al cliente
+        if (!empty($m['es_replica']) || str_ends_with(strtoupper($codMuestraPdf), '-CR')) {
+            continue;
+        }
         $tablaMuestrasHtml .= '<tr>
-            <td style="border:1px solid #4169e1; padding:2px 5px; font-size:7.5pt; color:#000;">' . htmlspecialchars($m['nombre_muestra'] ?? '', ENT_QUOTES, 'UTF-8') . '</td>
+            <td style="border:1px solid #4169e1; padding:2px 5px; font-size:7.5pt; color:#000;">' . htmlspecialchars($codMuestraPdf, ENT_QUOTES, 'UTF-8') . '</td>
             <td style="border:1px solid #4169e1; padding:2px 5px; font-size:7.5pt; color:#000;">' . htmlspecialchars($m['descripcion'] ?? '', ENT_QUOTES, 'UTF-8') . '</td>
             <td style="border:1px solid #4169e1; padding:2px 5px; font-size:7.5pt; color:#000;">' . htmlspecialchars($m['info_importante'] ?? '', ENT_QUOTES, 'UTF-8') . '</td>
         </tr>';
@@ -4410,6 +4495,10 @@ function resolverArchivoMarkdownEnsayo(array $detalle): string {
 
     // 4. ASTM D698 / D1557 / Proctor Estándar o Modificado (CYCSA-RT-FM-22 C, PE-18 / PE-19)
     if (str_contains($texto, 'd698') || str_contains($texto, 'd 698') || str_contains($texto, 'd1557') || str_contains($texto, 'd 1557') || str_contains($texto, 'proctor')) {
+        $mdActualProctor = trim((string)($detalle['archivo_markdown'] ?? ''));
+        if ($mdActualProctor === 'proctor_modificado.md') {
+            return 'proctor_modificado.md';
+        }
         return 'proctor_estandar.md';
     }
 
@@ -5866,8 +5955,10 @@ function sincronizarEspecimenYPlanFila(PDO $db, int $muestraId, string $codigoLa
         }
     }
 
-    // 4. Si en Captura Técnica / Matriz ya se registraron Carga y Área/Resistencia, sincronizar la rotura a Laboratorio
-    // automáticamente para que aparezca como "Ensayado" y no pida volver a capturar los mismos datos al romper.
+    // 4. Si en Captura Técnica / Matriz ya se registraron Carga y Área/Resistencia:
+    //    - Garantizar dimensiones y plan_edad_id (en estado 'pendiente') para que en Laboratorio aparezca listo el botón "Romper".
+    //    - NO marcar automáticamente como 'ensayado' ni crear rotura sin que el operador pulse "Romper" en Laboratorio.
+    //    - Si el espécimen YA fue roto explícitamente en Laboratorio ($rotExistId > 0), sincronizar sus valores actualizados.
     $cargaMat = isset($datosMat['carga']) && is_numeric($datosMat['carga']) ? (float)$datosMat['carga'] : 0.0;
     $d1Mat = isset($datosMat['diametro_1']) && is_numeric($datosMat['diametro_1']) ? (float)$datosMat['diametro_1'] : 0.0;
     $d2Mat = isset($datosMat['diametro_2']) && is_numeric($datosMat['diametro_2']) ? (float)$datosMat['diametro_2'] : 0.0;
@@ -5904,7 +5995,7 @@ function sincronizarEspecimenYPlanFila(PDO $db, int $muestraId, string $codigoLa
                 $kgcm2Mat = round($psiMat / $divKg, 2);
             }
 
-            // Garantizar que exista plan_edad_id para enlazar la rotura
+            // Garantizar que exista plan_edad_id (pendiente) para habilitar el botón Romper en Laboratorio
             if (empty($planEdadId) || $planEdadId <= 0) {
                 $stmtAsigEx = $db->prepare("SELECT plan_edad_id FROM plan_rotura_asignaciones WHERE especimen_id = :espid LIMIT 1");
                 $stmtAsigEx->execute(['espid' => $espId]);
@@ -5924,62 +6015,64 @@ function sincronizarEspecimenYPlanFila(PDO $db, int $muestraId, string $codigoLa
                        ->execute(['mid' => $muestraId, 'usr' => (int)($_SESSION['usuario_id'] ?? 1)]);
                     $planIdSync = (int)$db->lastInsertId();
                 }
-                $db->prepare("INSERT INTO plan_rotura_edades (plan_rotura_id, edad_dias, cantidad, fecha_programada, tolerancia_horas, estado) VALUES (:pid, :ed, 1, :fp, :tol, 'completado')")
+                $db->prepare("INSERT INTO plan_rotura_edades (plan_rotura_id, edad_dias, cantidad, fecha_programada, tolerancia_horas, estado) VALUES (:pid, :ed, 1, :fp, :tol, 'pendiente')")
                    ->execute(['pid' => $planIdSync, 'ed' => $edadSync, 'fp' => $fProgSync, 'tol' => $tolSync]);
                 $planEdadId = (int)$db->lastInsertId();
                 $db->prepare("INSERT INTO plan_rotura_asignaciones (plan_edad_id, especimen_id) VALUES (:peid, :espid)")
                    ->execute(['peid' => $planEdadId, 'espid' => $espId]);
             }
 
-            $fechaRealRaw = trim((string)($datosMat['fecha_ensayo_hora'] ?? ($datosMat['fecha_ensayo'] ?? '')));
-            if ($fechaRealRaw !== '') {
-                $fechaRealRaw = str_replace('T', ' ', $fechaRealRaw);
-                $tsReal = strtotime($fechaRealRaw);
-                $fechaRealSql = $tsReal !== false
-                    ? (str_contains($fechaRealRaw, ':') ? date('Y-m-d H:i:s', $tsReal) : date('Y-m-d', $tsReal) . ' 08:00:00')
-                    : date('Y-m-d H:i:s');
-            } else {
-                $fechaRealSql = date('Y-m-d H:i:s');
+            // Actualizar dimensiones conocidas sin cambiar estado a 'ensayado'
+            if (!empty($dimensiones)) {
+                $db->prepare("UPDATE especimenes SET dimensiones = :dim WHERE id = :id")
+                   ->execute(['dim' => $dimensiones, 'id' => $espId]);
             }
 
-            $edadCalcSync = ($edadDias !== null && $edadDias > 0) ? (int)$edadDias : null;
-            if ($edadCalcSync === null && !empty($fechaMoldeo)) {
-                $tM = strtotime(substr((string)$fechaMoldeo, 0, 10));
-                $tE = strtotime(substr($fechaRealSql, 0, 10));
-                if ($tM !== false && $tE !== false && $tE >= $tM) {
-                    $edadCalcSync = (int)round(($tE - $tM) / 86400);
-                }
-            }
-
-            $pvMat = isset($datosMat['peso_volumetrico']) && is_numeric($datosMat['peso_volumetrico']) && (float)$datosMat['peso_volumetrico'] > 0
-                ? (float)$datosMat['peso_volumetrico']
-                : null;
-            if ($pvMat === null && $masaMat > 0 && $areaMat > 0 && ($l1Mat > 0 || $l2Mat > 0) && class_exists(\Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::class)) {
-                $lPromM = ($l1Mat > 0 && $l2Mat > 0) ? (($l1Mat + $l2Mat) / 2.0) : ($l1Mat > 0 ? $l1Mat : $l2Mat);
-                $pvMat = \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::calcularPesoVolumetricoKgM3($masaMat, $areaMat, $lPromM, null, $db);
-            }
-
-            $tipoFallaSync = !empty($datosMat['tipo_falla']) ? substr(trim((string)$datosMat['tipo_falla']), 0, 50) : 'Tipo 1 (Cono bien formado)';
-            $crudosArr = array_filter([
-                'diametro_1' => $d1Mat > 0 ? (string)$d1Mat : null,
-                'diametro_2' => $d2Mat > 0 ? (string)$d2Mat : null,
-                'largo_1' => $l1Mat > 0 ? (string)$l1Mat : null,
-                'largo_2' => $l2Mat > 0 ? (string)$l2Mat : null,
-                'masa_kg' => $masaMat > 0 ? (string)$masaMat : null,
-                'origen' => 'matriz_captura_tecnica',
-            ], static fn($v) => $v !== null);
-            $crudosJson = json_encode($crudosArr, JSON_UNESCAPED_UNICODE);
-
-            $tecnicoIdSync = (int)($_SESSION['usuario_id'] ?? 1);
-            if ($tecnicoIdSync <= 0) {
-                $tecnicoIdSync = (int)$db->query("SELECT id FROM usuarios ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 1;
-            }
-
+            // Solo actualizar la tabla `roturas` si el espécimen YA fue roto explícitamente en Laboratorio
             $stmtChkRot = $db->prepare("SELECT id FROM roturas WHERE especimen_id = :espid LIMIT 1");
             $stmtChkRot->execute(['espid' => $espId]);
             $rotExistId = (int)$stmtChkRot->fetchColumn();
 
             if ($rotExistId > 0) {
+                $fechaRealRaw = trim((string)($datosMat['fecha_ensayo_hora'] ?? ($datosMat['fecha_ensayo'] ?? '')));
+                if ($fechaRealRaw !== '') {
+                    $fechaRealRaw = str_replace('T', ' ', $fechaRealRaw);
+                    $tsReal = strtotime($fechaRealRaw);
+                    $fechaRealSql = $tsReal !== false
+                        ? (str_contains($fechaRealRaw, ':') ? date('Y-m-d H:i:s', $tsReal) : date('Y-m-d', $tsReal) . ' 08:00:00')
+                        : date('Y-m-d H:i:s');
+                } else {
+                    $fechaRealSql = date('Y-m-d H:i:s');
+                }
+
+                $edadCalcSync = ($edadDias !== null && $edadDias > 0) ? (int)$edadDias : null;
+                if ($edadCalcSync === null && !empty($fechaMoldeo)) {
+                    $tM = strtotime(substr((string)$fechaMoldeo, 0, 10));
+                    $tE = strtotime(substr($fechaRealSql, 0, 10));
+                    if ($tM !== false && $tE !== false && $tE >= $tM) {
+                        $edadCalcSync = (int)round(($tE - $tM) / 86400);
+                    }
+                }
+
+                $pvMat = isset($datosMat['peso_volumetrico']) && is_numeric($datosMat['peso_volumetrico']) && (float)$datosMat['peso_volumetrico'] > 0
+                    ? (float)$datosMat['peso_volumetrico']
+                    : null;
+                if ($pvMat === null && $masaMat > 0 && $areaMat > 0 && ($l1Mat > 0 || $l2Mat > 0) && class_exists(\Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::class)) {
+                    $lPromM = ($l1Mat > 0 && $l2Mat > 0) ? (($l1Mat + $l2Mat) / 2.0) : ($l1Mat > 0 ? $l1Mat : $l2Mat);
+                    $pvMat = \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::calcularPesoVolumetricoKgM3($masaMat, $areaMat, $lPromM, null, $db);
+                }
+
+                $tipoFallaSync = !empty($datosMat['tipo_falla']) ? substr(trim((string)$datosMat['tipo_falla']), 0, 50) : 'Tipo 1 (Cono bien formado)';
+                $crudosArr = array_filter([
+                    'diametro_1' => $d1Mat > 0 ? (string)$d1Mat : null,
+                    'diametro_2' => $d2Mat > 0 ? (string)$d2Mat : null,
+                    'largo_1' => $l1Mat > 0 ? (string)$l1Mat : null,
+                    'largo_2' => $l2Mat > 0 ? (string)$l2Mat : null,
+                    'masa_kg' => $masaMat > 0 ? (string)$masaMat : null,
+                    'origen' => 'matriz_captura_tecnica',
+                ], static fn($v) => $v !== null);
+                $crudosJson = json_encode($crudosArr, JSON_UNESCAPED_UNICODE);
+
                 $db->prepare("
                     UPDATE roturas
                     SET plan_edad_id = :peid, fecha_real = :fr, edad_calculada = :ec, carga = :c, area = :a,
@@ -5992,24 +6085,9 @@ function sincronizarEspecimenYPlanFila(PDO $db, int $muestraId, string $codigoLa
                     'psi' => $psiMat, 'kg' => $kgcm2Mat, 'tf' => $tipoFallaSync,
                     'dc' => $crudosJson, 'id' => $rotExistId,
                 ]);
-            } else {
-                $db->prepare("
-                    INSERT INTO roturas (especimen_id, plan_edad_id, fecha_real, edad_calculada, carga, area, peso_volumetrico, esfuerzo_psi, esfuerzo_kgcm2, tipo_falla, tecnico_id, fuera_tolerancia, datos_crudos)
-                    VALUES (:espid, :peid, :fr, :ec, :c, :a, :pv, :psi, :kg, :tf, :tid, 0, :dc)
-                ")->execute([
-                    'espid' => $espId, 'peid' => $planEdadId, 'fr' => $fechaRealSql, 'ec' => $edadCalcSync,
-                    'c' => $cargaMat, 'a' => $areaMat, 'pv' => $pvMat,
-                    'psi' => $psiMat, 'kg' => $kgcm2Mat, 'tf' => $tipoFallaSync,
-                    'tid' => $tecnicoIdSync, 'dc' => $crudosJson,
-                ]);
             }
-
-            $db->prepare("UPDATE especimenes SET estado = 'ensayado', dimensiones = :dim WHERE id = :id")
-               ->execute(['dim' => $dimensiones, 'id' => $espId]);
-            $db->prepare("UPDATE plan_rotura_edades SET estado = 'completado' WHERE id = :id")
-               ->execute(['id' => $planEdadId]);
         } catch (\Throwable $e) {
-            error_log('sincronizarEspecimenYPlanFila (auto-rotura desde matriz): ' . $e->getMessage());
+            error_log('sincronizarEspecimenYPlanFila (preparar datos matriz): ' . $e->getMessage());
         }
     }
 }
@@ -6935,7 +7013,8 @@ if (!function_exists('normalizarYCompletarDatosRecepcionMuestra')) {
             }
         }
 
-        // Relación Fecha Fabricación / Fecha Ensayo / Edad (Días) cuando el llamador provee explícitamente alguno de los dos
+        // Relación Fecha Fabricación + Edad (Días) -> Fecha de Ensayo (prioridad de Recepción)
+        // y compatibilidad inversa Fecha Fabricación + Fecha de Ensayo -> Edad (Días) cuando Edad viene vacía
         if ($colFab !== null && $colEns !== null && $colEdad !== null) {
             $fFab = $limpio[$colFab] ?? '';
             $fEns = $limpio[$colEns] ?? '';
@@ -6943,13 +7022,15 @@ if (!function_exists('normalizarYCompletarDatosRecepcionMuestra')) {
             $tsFab = $fFab !== '' ? strtotime($fFab) : false;
             $tsEns = $fEns !== '' ? strtotime($fEns) : false;
 
-            if ($tsFab !== false && $tsEns !== false) {
+            if ($tsFab !== false && $edad !== '' && is_numeric($edad) && (int)$edad >= 0) {
+                $diasEnteros = (int)$edad;
+                $limpio[$colEdad] = (string)$diasEnteros;
+                $limpio[$colEns] = date('Y-m-d', strtotime($fFab . ' + ' . $diasEnteros . ' days'));
+            } elseif ($tsFab !== false && $tsEns !== false) {
                 $dias = (int)round(($tsEns - $tsFab) / 86400);
                 if ($dias >= 0) {
                     $limpio[$colEdad] = (string)$dias;
                 }
-            } elseif ($tsFab !== false && $fEns === '' && $edad !== '' && is_numeric($edad) && (int)$edad >= 0) {
-                $limpio[$colEns] = date('Y-m-d', strtotime($fFab . ' + ' . (int)$edad . ' days'));
             }
         }
 
@@ -7199,6 +7280,10 @@ if (!function_exists('sincronizarDatosRecepcionEnMatriz')) {
                 }
                 $colCod = in_array('Código laboratorio', $columnasFormato, true) ? 'Código laboratorio' : (in_array('Codigo Lab', $columnasFormato, true) ? 'Codigo Lab' : 'Código laboratorio');
                 $nuevaFila[$colCod] = $codOrig;
+                if (str_ends_with($codKey, '-CR')) {
+                    $nuevaFila['_es_replica'] = true;
+                    $nuevaFila['_muestra_origen'] = trim((string)preg_replace('/-CR$/i', '', $codOrig));
+                }
                 $nomMuestraNuevo = trim((string)($recMuestra['Nombre muestra'] ?? ($mAsig['descripcion_ubicacion'] ?? '')));
                 if ($nomMuestraNuevo !== '') {
                     $nuevaFila['Nombre muestra'] = $nomMuestraNuevo;
@@ -7415,6 +7500,60 @@ if (!function_exists('calcularVigenciaContratoOS')) {
         ];
     }
 }
+
+if (!function_exists('esLineaComercialServicioMensual')) {
+    /**
+     * Determina si un registro de `cotizacion_detalles` corresponde a la línea comercial genérica
+     * de cobro de Servicio Mensual (sin producto técnico del catálogo), usada únicamente para
+     * cotización (RG-FM-31) y facturación, y que NO debe contarse ni listarse como producto/ensayo
+     * operativo en O/S, RT-FM-13, RT-FM-60, Datos de Recepción, Operaciones o Laboratorio.
+     */
+    function esLineaComercialServicioMensual(array $item): bool {
+        $idProducto = (int)($item['id_producto'] ?? ($item['producto_id'] ?? 0));
+        if ($idProducto > 0) {
+            return false;
+        }
+        if (!empty($item['es_incluido_anexo_mensual']) && (int)$item['es_incluido_anexo_mensual'] === 1) {
+            return false;
+        }
+        $obs = trim((string)($item['observaciones'] ?? ''));
+        if ($obs === 'Incluido en Servicio Mensual') {
+            return false;
+        }
+        $desc = mb_strtolower(trim((string)($item['descripcion_ensayo'] ?? ($item['nombre_ensayo'] ?? ($item['nombre'] ?? '')))), 'UTF-8');
+        if ($desc === '') {
+            return false;
+        }
+        return str_contains($desc, 'servicio mensual de laboratorio')
+            || (bool)preg_match('/servicio\s+mensual\s+.*(in\s+situ|laboratorio|alcance)/u', $desc);
+    }
+}
+
+if (!function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
+    /**
+     * Filtra un listado de detalles/ensayos de cotización para uso OPERATIVO (O/S, RT-FM-13, RT-FM-60,
+     * Datos de Recepción, Operaciones, Captura Técnica y Laboratorio), excluyendo la línea comercial
+     * genérica de cobro de Servicio Mensual cuando existen productos/ensayos operativos reales
+     * (o siempre si $siempreExcluirComercial es true).
+     *
+     * @param array<int, array<string, mixed>> $detalles
+     * @return array<int, array<string, mixed>>
+     */
+    function filtrarEnsayosOperativosSinLineaMensual(array $detalles, bool $siempreExcluirComercial = false): array {
+        if (empty($detalles)) {
+            return [];
+        }
+        $operativos = array_values(array_filter(
+            $detalles,
+            static fn($d): bool => is_array($d) && !esLineaComercialServicioMensual($d)
+        ));
+        if (!empty($operativos)) {
+            return $operativos;
+        }
+        return $siempreExcluirComercial ? [] : array_values($detalles);
+    }
+}
+
 
 
 

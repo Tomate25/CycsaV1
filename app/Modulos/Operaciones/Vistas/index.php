@@ -454,7 +454,7 @@ if (!function_exists('cycsaResolverPillEnsayo')) {
             </nav>
 
             <div>
-                <input type="text" id="lims-search" placeholder="<?= $esTecnicoCiego ? 'Filtrar por código de orden o ensayo...' : 'Filtrar orden, cliente o proyecto...' ?>" class="form-control cy-op-search" aria-label="Filtrar órdenes">
+                <input type="text" id="lims-search" placeholder="<?= $esTecnicoCiego ? 'Buscar por RT-FM-60 (Reg. XX), muestra o ensayo...' : 'Filtrar orden, cliente o proyecto...' ?>" class="form-control cy-op-search" aria-label="Filtrar órdenes">
             </div>
         </div>
 
@@ -629,7 +629,14 @@ if (!function_exists('cycsaResolverPillEnsayo')) {
                             data-panel-meta="<?= htmlspecialchars($panelMetaLine, ENT_QUOTES, 'UTF-8') ?>"
                             class="fila-os-lims">
                             <td>
-                                <div class="fw-semibold lims-os-code"><?= htmlspecialchars((string)$o['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php
+                                    $idHojaCiego = !empty($o['hojas_os'][0]['id']) ? (int)$o['hojas_os'][0]['id'] : 0;
+                                    $regHojaCiego = !empty($o['hojas_os'][0]['numero_registro']) ? trim((string)$o['hojas_os'][0]['numero_registro']) : '';
+                                    $etiquetaFm60Op = $regHojaCiego !== ''
+                                        ? ('RT-FM-60 · Reg. ' . $regHojaCiego)
+                                        : ($idHojaCiego > 0 ? ('RT-FM-60 · #' . $idHojaCiego) : 'RT-FM-60');
+                                ?>
+                                <div class="fw-semibold lims-os-code"><?= htmlspecialchars($esTecnicoCiego ? $etiquetaFm60Op : (string)$o['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
                                 <div class="cy-meta">
                                     <?php if ($esTecnicoCiego): ?>
                                         Modo Técnico · ISO/IEC 17025

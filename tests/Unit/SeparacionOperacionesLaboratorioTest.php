@@ -3,128 +3,86 @@
 namespace Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Cycsa\Modulos\Operaciones\Controladores\OperacionesControlador;
+use Cycsa\Nucleo\Peticion;
+use Cycsa\Nucleo\Respuesta;
 
 /**
- * Prueba de separación estricta de módulos:
- * Operaciones LIMS (/operaciones) y Laboratorio ISO 17025 (/laboratorio).
- *
- * Garantiza que:
- * 1. Acceder a /operaciones NO redirige forzosamente a /laboratorio para ningún rol (incluyendo rol 6).
- * 2. Acceder a /operaciones/ver NO redirige a /laboratorio.
- * 3. Acceder a /operaciones/detalle-lote NO redirige a /laboratorio.
- * 4. Intentar capturar matriz sin custodia de laboratorio mantiene al usuario dentro de Operaciones.
- * 5. La interfaz JS de Operaciones (index.php) no expulsa al usuario hacia /laboratorio al pulsar acciones.
+ * Prueba de restricción de acceso al módulo Operaciones:
+ * Ningún usuario (incluyendo Admin / Supervisor) puede entrar a /operaciones ni /operaciones/ver;
+ * todo el acceso se canaliza exclusivamente hacia el módulo de Laboratorio (/laboratorio)
+ * o Captura Técnica (/captura-tecnica) en el caso de técnicos ciegos ISO 17025.
  */
 class SeparacionOperacionesLaboratorioTest extends TestCase {
 
     private string $controladorPath;
-    private string $indexViewPath;
-    private string $accionesEnsayoPath;
+    private string $panelPath;
+    private string $layoutPath;
 
     protected function setUp(): void {
         parent::setUp();
         $this->controladorPath = dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Controladores/OperacionesControlador.php';
-        $this->indexViewPath = dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/index.php';
-        $this->accionesEnsayoPath = dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/parciales/acciones_ensayo.php';
+        $this->panelPath = dirname(__DIR__, 2) . '/app/Modulos/Usuarios/Controladores/PanelControlador.php';
+        $this->layoutPath = dirname(__DIR__, 2) . '/app/Views/layout.php';
     }
 
-    public function testOperacionesControladorNoContieneRedireccionesForzosasPorRol6(): void {
-        $codigo = file_get_contents($this->controladorPath);
+    public function testModuloOperacionesNoApareceEnPanelNiSidebar(): void {
+        $panel = (string)file_get_contents($this->panelPath);
+        $layout = (string)file_get_contents($this->layoutPath);
 
-        // No debe existir el secuestro de ruta if ($rol == 6) { redirigir('/laboratorio'); }
-        $this->assertDoesNotMatchString(
-            '/if\s*\(\(\$_SESSION\[[\'"]usuario_rol[\'"]\]\s*\?\?\s*0\)\s*==\s*6\)\s*\{\s*\$respuesta->redirigir\([\'"]\/Cycsa\/publico\/laboratorio/',
-            $codigo,
-            'OperacionesControlador NO debe redirigir forzosamente a /laboratorio a usuarios con rol 6'
-        );
+        $this->assertStringNotContainsString("'/Cycsa/publico/operaciones'", $panel, 'El Cajón de Aplicaciones no debe exponer el módulo Operaciones.');
+        $this->assertStringNotContainsString('href="/Cycsa/publico/operaciones"', $layout, 'La barra lateral no debe exponer el enlace al módulo Operaciones.');
+        $this->assertStringContainsString("'/Cycsa/publico/laboratorio'", $panel, 'El Cajón de Aplicaciones debe mantener acceso a Laboratorio.');
+        $this->assertStringContainsString('href="/Cycsa/publico/laboratorio"', $layout, 'La barra lateral debe mantener acceso a Laboratorio.');
     }
 
-    public function testOperacionesIndexPermiteAccesoDirectoASuPropioModulo(): void {
-        $codigo = file_get_contents($this->controladorPath);
+    public function testOperacionesIndexYVerBloqueanATodosLosUsuariosYRedirigenALaboratorio(): void {
+        $ctrl = new OperacionesControlador();
 
-        // Extraer método index
-        preg_match('/public function index\(.*?\): void \{(.*?)(?=public function|\Z)/s', $codigo, $matches);
-        $this->assertNotEmpty($matches, 'El método index debe existir en OperacionesControlador');
+        // 1. Superadmin / Admin (rol 1) intentando entrar a /operaciones -> redirigido a /laboratorio
+        $_SESSION['usuario_id'] = 1;
+        $_SESSION['usuario_rol'] = 1;
+        $_SESSION['usuario_permisos'] = [
+            'operaciones' => ['ver' => true, 'crear_editar' => true],
+            'laboratorio' => ['ver' => true, 'crear_editar' => true],
+        ];
 
-        $metodoIndex = $matches[1];
-        $this->assertStringNotContainsString(
-            "redirigir('/Cycsa/publico/laboratorio')",
-            $metodoIndex,
-            'index() en OperacionesControlador debe renderizar operaciones/vistas/index y NO redirigir a /laboratorio'
-        );
-    }
+        $respIdx = new class extends Respuesta {
+            public ?string $destino = null;
+            public function redirigir(string $url): void { $this->destino = $url; }
+        };
+        $ctrl->index(new Peticion(), $respIdx);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respIdx->destino);
 
-    public function testOperacionesVerPermiteVisualizarOrdenSinRedirigirALaboratorio(): void {
-        $codigo = file_get_contents($this->controladorPath);
+        // 2. Superadmin / Admin intentando entrar a /operaciones/ver -> redirigido a /laboratorio
+        $respVer = new class extends Respuesta {
+            public ?string $destino = null;
+            public function redirigir(string $url): void { $this->destino = $url; }
+        };
+        $ctrl->ver(new Peticion(), $respVer);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respVer->destino);
 
-        preg_match('/public function ver\(.*?\): void \{(.*?)(?=public function|\Z)/s', $codigo, $matches);
-        $this->assertNotEmpty($matches, 'El método ver debe existir en OperacionesControlador');
+        // 3. Usuario sin permiso de laboratorio intentando entrar a /operaciones -> redirigido a /panel
+        $_SESSION['usuario_rol'] = 4;
+        $_SESSION['usuario_permisos'] = [
+            'operaciones' => ['ver' => true],
+            'laboratorio' => ['ver' => false],
+        ];
+        $respSinLab = new class extends Respuesta {
+            public ?string $destino = null;
+            public function redirigir(string $url): void { $this->destino = $url; }
+        };
+        $ctrl->index(new Peticion(), $respSinLab);
+        $this->assertSame('/Cycsa/publico/panel', $respSinLab->destino);
 
-        $metodoVer = $matches[1];
-        $this->assertStringNotContainsString(
-            "redirigir('/Cycsa/publico/laboratorio')",
-            $metodoVer,
-            'ver() en OperacionesControlador debe mostrar la O/S en Operaciones y NO expulsar al usuario a /laboratorio'
-        );
-    }
-
-    public function testCapturaMatrizSinCustodiaRedirigeAOperacionesVer(): void {
-        $codigo = file_get_contents($this->controladorPath);
-
-        preg_match('/public function capturaMatrizProducto\(.*?\): void \{(.*?)(?=public function|\Z)/s', $codigo, $matches);
-        $this->assertNotEmpty($matches, 'El método capturaMatrizProducto debe existir');
-
-        $metodoCaptura = $matches[1];
-        $this->assertStringNotContainsString(
-            "redirigir('/Cycsa/publico/laboratorio?tab=kanban')",
-            $metodoCaptura,
-            'capturaMatrizProducto NO debe enviar al usuario a /laboratorio?tab=kanban'
-        );
-        $this->assertStringContainsString(
-            "redirigir('/Cycsa/publico/operaciones/ver?id_os='",
-            $metodoCaptura,
-            'capturaMatrizProducto debe mantener al usuario en Operaciones'
-        );
-    }
-
-    public function testJsIntentarRellenarMatrizPermaneceEnOperaciones(): void {
-        $vista = file_get_contents($this->indexViewPath);
-
-        preg_match('/function intentarRellenarMatrizProducto\(.*?\)\s*\{(.*?)\}/s', $vista, $matches);
-        $this->assertNotEmpty($matches, 'La función JS intentarRellenarMatrizProducto debe existir');
-
-        $cuerpoJs = $matches[1];
-        $this->assertStringNotContainsString(
-            "window.location.href = '/Cycsa/publico/laboratorio?tab=kanban'",
-            $cuerpoJs,
-            'intentarRellenarMatrizProducto NO debe forzar navegación hacia /laboratorio'
-        );
-    }
-
-    public function testEnlacesAModuloLaboratorioTienenTargetBlank(): void {
-        $vista = file_get_contents($this->indexViewPath);
-        $acciones = file_get_contents($this->accionesEnsayoPath);
-
-        // Si existen enlaces directos de asistencia al laboratorio, deben abrirse en pestaña separada
-        // para no sacar al usuario de su flujo actual en Operaciones
-        if (strpos($vista, 'href="/Cycsa/publico/laboratorio?tab=kanban"') !== false) {
-            $this->assertStringContainsString(
-                'href="/Cycsa/publico/laboratorio?tab=kanban" target="_blank"',
-                $vista,
-                'El enlace al módulo de Laboratorio en Operaciones debe abrirse con target="_blank"'
-            );
-        }
-
-        if (strpos($acciones, 'href="/Cycsa/publico/laboratorio?tab=kanban"') !== false) {
-            $this->assertMatchesRegularExpression(
-                '/href="\/Cycsa\/publico\/laboratorio\?tab=kanban"[\s\r\n]+target="_blank"/',
-                $acciones,
-                'El enlace de aprobación en Laboratorio desde Operaciones debe abrirse con target="_blank"'
-            );
-        }
-    }
-
-    private function assertDoesNotMatchString(string $pattern, string $string, string $message = ''): void {
-        $this->assertFalse((bool)preg_match($pattern, $string), $message);
+        // 4. Técnico ciego ISO 17025 (rol 6) -> redirigido a /captura-tecnica
+        $_SESSION['usuario_rol'] = 6;
+        $_SESSION['usuario_permisos'] = ['operaciones' => ['ver' => true]];
+        $respTec = new class extends Respuesta {
+            public ?string $destino = null;
+            public function redirigir(string $url): void { $this->destino = $url; }
+        };
+        $ctrl->index(new Peticion(), $respTec);
+        $this->assertSame('/Cycsa/publico/captura-tecnica', $respTec->destino);
     }
 }

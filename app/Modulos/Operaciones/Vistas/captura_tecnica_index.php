@@ -84,19 +84,19 @@ $resolverPillEnsayoCT = static function (string $estado): array {
 
     <!-- Barra de búsqueda -->
     <div class="cy-op-subbar">
-        <div class="cy-meta">Seleccione una orden para ver sus ensayos y llenar los datos técnicos.</div>
+        <div class="cy-meta">Ubique su Hoja <strong>RT-FM-60</strong> de Laboratorio (o código de muestra MC/MS) para capturar los resultados técnicos.</div>
         <div>
-            <input type="text" id="ct-search" value="<?= htmlspecialchars((string)$busqueda, ENT_QUOTES, 'UTF-8') ?>" placeholder="Filtrar por código de orden o ensayo..." class="form-control cy-op-search" aria-label="Filtrar órdenes técnicas">
+            <input type="text" id="ct-search" value="<?= htmlspecialchars((string)$busqueda, ENT_QUOTES, 'UTF-8') ?>" placeholder="Buscar por RT-FM-60 (Reg. XX), código de muestra o ensayo..." class="form-control cy-op-search" aria-label="Filtrar hojas RT-FM-60">
         </div>
     </div>
 
-    <!-- Tabla plana de órdenes técnicas (100% ciega) -->
+    <!-- Tabla plana de hojas RT-FM-60 (100% ciega ISO/IEC 17025, sin código de Orden de Servicio) -->
     <div class="card lims-table-container">
         <div class="table-responsive">
             <table class="table" id="tabla-captura-tecnica-os">
                 <thead>
                     <tr>
-                        <th>Orden</th>
+                        <th>Hoja RT-FM-60 / Muestras</th>
                         <th>Ensayos asignados</th>
                         <th>Estado</th>
                         <th>Avance</th>
@@ -105,7 +105,17 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                 </thead>
                 <tbody>
                     <?php foreach ($ordenes as $o):
-                        $idOS = (int)$o['id'];
+                        $idFilaCT = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($o['id'] ?? '0'));
+                        $idHojaRow = (int)($o['id_hoja'] ?? ($o['id_hoja_accion_principal'] ?? 0));
+                        $regHojaRow = trim((string)($o['hoja_numero_registro'] ?? ''));
+                        $codigoFm60 = trim((string)($o['codigo_rt_fm_60'] ?? ''));
+                        if ($codigoFm60 === '') {
+                            $codigoFm60 = $regHojaRow !== ''
+                                ? ('RT-FM-60 · Reg. ' . $regHojaRow)
+                                : ($idHojaRow > 0 ? ('RT-FM-60 · #' . $idHojaRow) : ('RT-FM-60 · #' . $idFilaCT));
+                        }
+                        $codigosMuestrasRow = is_array($o['codigos_muestras'] ?? null) ? $o['codigos_muestras'] : [];
+                        $rangoMuestrasRow = trim((string)($o['rango_muestras'] ?? ''));
                         $total = (int)$o['total_ensayos'];
                         $llenadas = (int)$o['llenadas'];
                         $pct = $total > 0 ? (int)round(($llenadas / $total) * 100) : 0;
@@ -115,12 +125,33 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                             $resumenEns .= ' (+' . ($total - 2) . ')';
                         }
                         $idAcc = (int)($o['id_accion_principal'] ?? 0);
-                        $idHojaAcc = (int)($o['id_hoja_accion_principal'] ?? 0);
+                        $idHojaAcc = (int)($o['id_hoja_accion_principal'] ?? $idHojaRow);
                         $qsHojaAcc = $idHojaAcc > 0 ? ('&id_hoja=' . $idHojaAcc) : '';
+                        $textoBusquedaFila = trim($codigoFm60 . ' ' . $regHojaRow . ' ' . implode(' ', $codigosMuestrasRow) . ' ' . $resumenEns);
                     ?>
-                    <tr id="ct-row-<?= $idOS ?>" class="fila-ct-os" data-detail-id="ct-detail-<?= $idOS ?>">
+                    <tr id="ct-row-<?= htmlspecialchars($idFilaCT, ENT_QUOTES, 'UTF-8') ?>"
+                        class="fila-ct-os"
+                        data-detail-id="ct-detail-<?= htmlspecialchars($idFilaCT, ENT_QUOTES, 'UTF-8') ?>"
+                        data-search-text="<?= htmlspecialchars(mb_strtolower($textoBusquedaFila, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>">
                         <td>
-                            <div class="fw-semibold lims-os-code"><?= htmlspecialchars((string)$o['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
+                            <div class="fw-semibold lims-os-code" style="font-family: monospace; color: #103487;">
+                                <?= htmlspecialchars($codigoFm60, ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                            <?php if ($rangoMuestrasRow !== ''): ?>
+                                <div class="cy-meta" style="font-family: monospace; font-size: 11.5px;">
+                                    <?= htmlspecialchars($rangoMuestrasRow, ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            <?php endif; ?>
+                            <?php if ($idHojaRow > 0): ?>
+                                <div class="mt-1">
+                                    <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= $idHojaRow ?>"
+                                       target="_blank"
+                                       onclick="event.stopPropagation();"
+                                       style="font-size: 11.5px; font-weight: 700; color: #0369a1; text-decoration: none;">
+                                        <i class="fa-solid fa-file-lines"></i> Ver Hoja RT-FM-60
+                                    </a>
+                                </div>
+                            <?php endif; ?>
                         </td>
                         <td>
                             <div class="fw-medium"><?= htmlspecialchars($resumenEns, ENT_QUOTES, 'UTF-8') ?></div>
@@ -148,7 +179,7 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                                 <?php else: ?>
                                     <button type="button"
                                             class="btn btn-outline-secondary btn-sm"
-                                            onclick="event.stopPropagation(); abrirDrawerCapturaTecnica(<?= $idOS ?>);">
+                                            onclick="event.stopPropagation(); abrirDrawerCapturaTecnica('<?= htmlspecialchars($idFilaCT, ENT_QUOTES, 'UTF-8') ?>');">
                                         Ver ensayos (<?= $llenadas ?>/<?= $total ?>)
                                     </button>
                                 <?php endif; ?>
@@ -157,19 +188,31 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                     </tr>
 
                     <!-- Contenido oculto del panel lateral drawer -->
-                    <tr id="ct-detail-<?= $idOS ?>" style="display: none !important;">
+                    <tr id="ct-detail-<?= htmlspecialchars($idFilaCT, ENT_QUOTES, 'UTF-8') ?>" style="display: none !important;">
                         <td colspan="5" style="padding: 0; border: 0;">
                             <div class="detalle-ct-card">
                                 <div class="cy-next mb-3">
                                     <div>
                                         <div class="fw-semibold"><?= (int)$o['devueltas'] > 0 ? 'Corrección solicitada por Supervisión' : 'Captura técnica pendiente' ?></div>
-                                        <div class="cy-meta"><?= $llenadas ?> de <?= $total ?> ensayos capturados · <?= (int)$o['aprobadas'] ?> aprobados.</div>
+                                        <div class="cy-meta">
+                                            <?= $llenadas ?> de <?= $total ?> ensayos capturados · <?= (int)$o['aprobadas'] ?> aprobados.
+                                            <?php if (!empty($codigosMuestrasRow)): ?>
+                                                <div style="font-family: monospace; font-size: 11.5px; margin-top: 3px;">Muestras: <?= htmlspecialchars(implode(', ', $codigosMuestrasRow), ENT_QUOTES, 'UTF-8') ?></div>
+                                            <?php endif; ?>
+                                        </div>
                                     </div>
-                                    <?php if ($idAcc > 0): ?>
-                                        <a href="/Cycsa/publico/captura-tecnica/llenar?id_detalle=<?= $idAcc ?><?= $qsHojaAcc ?>" class="btn btn-primary">
-                                            <?= (int)$o['devueltas'] > 0 ? 'Corregir datos' : 'Llenar datos' ?>
-                                        </a>
-                                    <?php endif; ?>
+                                    <div class="d-flex gap-2 align-items-center flex-wrap">
+                                        <?php if ($idHojaRow > 0): ?>
+                                            <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= $idHojaRow ?>" target="_blank" class="btn btn-outline-secondary btn-sm">
+                                                Ver RT-FM-60
+                                            </a>
+                                        <?php endif; ?>
+                                        <?php if ($idAcc > 0): ?>
+                                            <a href="/Cycsa/publico/captura-tecnica/llenar?id_detalle=<?= $idAcc ?><?= $qsHojaAcc ?>" class="btn btn-primary">
+                                                <?= (int)$o['devueltas'] > 0 ? 'Corregir datos' : 'Llenar datos' ?>
+                                            </a>
+                                        <?php endif; ?>
+                                    </div>
                                 </div>
 
                                 <?php foreach ($o['items'] as $it):
@@ -184,7 +227,7 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                                         <div class="cy-assay-name">
                                             <?= htmlspecialchars((string)$it['descripcion_ensayo'], ENT_QUOTES, 'UTF-8') ?>
                                             <?php if ($regHojaIt !== ''): ?>
-                                                <span class="cy-meta"> · RT-FM-13 <?= htmlspecialchars($regHojaIt, ENT_QUOTES, 'UTF-8') ?></span>
+                                                <span class="cy-meta"> · RT-FM-60 Reg. <?= htmlspecialchars($regHojaIt, ENT_QUOTES, 'UTF-8') ?></span>
                                             <?php endif; ?>
                                         </div>
                                         <div class="cy-assay-norm">
@@ -228,7 +271,7 @@ $resolverPillEnsayoCT = static function (string $estado): array {
     <div class="offcanvas-header">
         <div class="w-100">
             <div class="d-flex justify-content-between align-items-start gap-3">
-                <h2 class="cy-order-code" id="ct-drawer-title">Orden</h2>
+                <h2 class="cy-order-code" id="ct-drawer-title">Hoja RT-FM-60</h2>
                 <button type="button" class="btn-close" onclick="cerrarDrawerCapturaTecnica()" aria-label="Cerrar"></button>
             </div>
             <div class="cy-panel-meta-line">Captura Técnica</div>
@@ -328,7 +371,7 @@ $resolverPillEnsayoCT = static function (string $estado): array {
             searchInput.addEventListener('input', () => {
                 const q = searchInput.value.trim().toLowerCase();
                 document.querySelectorAll('#tabla-captura-tecnica-os tbody tr.fila-ct-os').forEach(tr => {
-                    const txt = tr.textContent.toLowerCase();
+                    const txt = ((tr.getAttribute('data-search-text') || '') + ' ' + tr.textContent).toLowerCase();
                     tr.style.display = (!q || txt.includes(q)) ? '' : 'none';
                 });
             });

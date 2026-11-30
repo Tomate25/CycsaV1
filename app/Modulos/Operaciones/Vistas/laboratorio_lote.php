@@ -30,6 +30,7 @@ $totalMuestrasLote = count($muestrasLote ?? []);
 $totalReplicasCr = 0;
 $mapaMatrizJs = [];
 $probetasPendientesLote = [];
+$probetasListasAutoRomper = [];
 
 foreach (($muestrasLote ?? []) as $itemLote) {
     $mRow = $itemLote['muestra'] ?? [];
@@ -42,55 +43,78 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     $dmRow['fecha_moldeo'] = $dmRow['fecha_fabricacion'] ?? ($mRow['fecha_moldeo'] ?? '');
 
     $esp0Check = $itemLote['especimenes'][0] ?? [];
-    $tieneRoturaMatRow = (!empty($dmRow['carga']) && (float)$dmRow['carga'] > 0 && ((!empty($dmRow['resistencia_psi']) && (float)$dmRow['resistencia_psi'] > 0) || (!empty($dmRow['area']) && (float)$dmRow['area'] > 0)));
-    $estaEnsayado = (($esp0Check['estado'] ?? '') === 'ensayado') || $tieneRoturaMatRow;
+    $estaEnsayado = (($esp0Check['estado'] ?? '') === 'ensayado');
+    $tieneRoturaMatRow = (!empty($dmRow['carga']) && (float)$dmRow['carga'] > 0 && ((!empty($dmRow['resistencia_psi']) && (float)$dmRow['resistencia_psi'] > 0) || (!empty($dmRow['area']) && (float)$dmRow['area'] > 0) || (!empty($dmRow['diametro_1']) && (float)$dmRow['diametro_1'] > 0 && !empty($dmRow['diametro_2']) && (float)$dmRow['diametro_2'] > 0)));
     $d1Check = (!empty($dmRow['diametro_1']) && (float)$dmRow['diametro_1'] > 0) ? (float)$dmRow['diametro_1'] : 0.0;
     $d2Check = (!empty($dmRow['diametro_2']) && (float)$dmRow['diametro_2'] > 0) ? (float)$dmRow['diametro_2'] : 0.0;
     $areaRawStr = isset($dmRow['area']) && $dmRow['area'] !== null && $dmRow['area'] !== ''
         ? rtrim(rtrim(number_format((float)$dmRow['area'], 4, '.', ''), '0'), '.')
         : '';
 
-    // Bug En Vivo #1: si D1 y D2 están vacíos y la probeta no ha sido ensayada, forzar $areaPrevia = '' (limpiando 14.137 / 28.274 / 12.566)
-    if (!$estaEnsayado && ($d1Check <= 0.0 || $d2Check <= 0.0)) {
-        $dmRow['area'] = '';
-        $areaDef = '';
-    } elseif ($d1Check > 0.0 && $d2Check > 0.0) {
+    // Bug En Vivo #1: si D1 y D2 están vacíos y no hay rotura/datos reales en matriz, forzar $areaPrevia = '' (limpiando 14.137 / 28.274 / 12.566)
+    if ($d1Check > 0.0 && $d2Check > 0.0) {
         $areaCalcD = round(ConfigCalculoLabServicio::calcularAreaCilindroIn2($d1Check, $d2Check), 3);
         $dmRow['area'] = $areaCalcD;
         $areaDef = $areaCalcD;
     } elseif ($estaEnsayado && !empty($esp0Check['area']) && (float)$esp0Check['area'] > 0) {
         $areaDef = (float)$esp0Check['area'];
         $dmRow['area'] = $areaDef;
-    } elseif ($estaEnsayado && !empty($dmRow['area']) && !in_array($areaRawStr, $areasNominalesFicticias, true)) {
+    } elseif (($estaEnsayado || $tieneRoturaMatRow) && !empty($dmRow['area']) && !in_array($areaRawStr, $areasNominalesFicticias, true)) {
         $areaDef = (float)$dmRow['area'];
+        $dmRow['area'] = $areaDef;
+    } elseif ($tieneRoturaMatRow && !empty($dmRow['resistencia_psi']) && (float)$dmRow['resistencia_psi'] > 0) {
+        $areaDef = round((float)$dmRow['carga'] / (float)$dmRow['resistencia_psi'], 3);
+        $dmRow['area'] = $areaDef;
     } else {
         $dmRow['area'] = '';
         $areaDef = '';
     }
 
+    $tieneDatosListosMatRow = !$estaEnsayado && $tieneRoturaMatRow && ($areaDef !== '' && (float)$areaDef > 0);
     $mapaMatrizJs[$mId] = $dmRow;
 
     foreach (($itemLote['especimenes'] ?? []) as $espItem) {
-        if (($espItem['estado'] ?? '') !== 'ensayado' && !$tieneRoturaMatRow && !empty($espItem['plan_edad_id'])) {
+        if (($espItem['estado'] ?? '') !== 'ensayado' && !empty($espItem['plan_edad_id'])) {
             $edadItem = (int)($espItem['edad_dias'] ?? ($dmRow['edad_dias'] ?? 0));
             $tolItem = $resolverToleranciaAstmReal($edadItem, $espItem['tolerancia_horas'] ?? null);
-            $probetasPendientesLote[] = [
+            $fProgItem = (string)($espItem['fecha_programada'] ?? ($dmRow['fecha_rotura_programada'] ?? ''));
+            $fHoraMatItem = trim((string)($dmRow['fecha_ensayo_hora'] ?? ''));
+            $fDiaMatItem = trim((string)($dmRow['fecha_ensayo'] ?? ''));
+            if ($fHoraMatItem !== '' && str_contains($fHoraMatItem, 'T')) {
+                $fRealPrecItem = substr($fHoraMatItem, 0, 16);
+            } elseif ($fHoraMatItem !== '' && preg_match('/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/', $fHoraMatItem)) {
+                $fRealPrecItem = str_replace(' ', 'T', substr($fHoraMatItem, 0, 16));
+            } elseif ($fDiaMatItem !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $fDiaMatItem)) {
+                $fRealPrecItem = substr($fDiaMatItem, 0, 10) . 'T08:00';
+            } elseif ($fProgItem !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $fProgItem)) {
+                $fRealPrecItem = substr($fProgItem, 0, 10) . 'T08:00';
+            } else {
+                $fRealPrecItem = date('Y-m-d\TH:i');
+            }
+            $itemPendiente = [
                 'muestra_id' => $mId,
                 'especimen_id' => (int)$espItem['id'],
                 'codigo_lab' => (string)$espItem['codigo_lab'],
                 'plan_edad_id' => (int)$espItem['plan_edad_id'],
                 'edad_dias' => $edadItem,
                 'fecha_moldeo' => (string)($dmRow['fecha_fabricacion'] ?? ($mRow['fecha_moldeo'] ?? '')),
-                'fecha_programada' => (string)($espItem['fecha_programada'] ?? ($dmRow['fecha_rotura_programada'] ?? '')),
+                'fecha_programada' => $fProgItem,
+                'fecha_real_precargada' => $fRealPrecItem,
                 'tolerancia_horas' => $tolItem,
-                'area' => ($d1Check > 0.0 && $d2Check > 0.0) ? $areaDef : '',
+                'area' => $areaDef,
                 'diametro_1' => $d1Check > 0.0 ? $d1Check : '',
                 'diametro_2' => $d2Check > 0.0 ? $d2Check : '',
                 'largo_1' => (!empty($dmRow['largo_1']) && (float)$dmRow['largo_1'] > 0) ? (float)$dmRow['largo_1'] : '',
                 'largo_2' => (!empty($dmRow['largo_2']) && (float)$dmRow['largo_2'] > 0) ? (float)$dmRow['largo_2'] : '',
                 'masa_kg' => (!empty($dmRow['masa_kg']) && (float)$dmRow['masa_kg'] > 0) ? (float)$dmRow['masa_kg'] : '',
-                'carga_precargada' => ''
+                'carga_precargada' => $tieneDatosListosMatRow ? (float)$dmRow['carga'] : '',
+                'tipo_falla_precargada' => !empty($dmRow['tipo_falla']) ? (string)$dmRow['tipo_falla'] : 'Tipo 1 (Cono bien formado)',
+                'listo_matriz' => $tieneDatosListosMatRow,
             ];
+            $probetasPendientesLote[] = $itemPendiente;
+            if ($tieneDatosListosMatRow) {
+                $probetasListasAutoRomper[] = $itemPendiente;
+            }
         }
     }
 }
@@ -116,9 +140,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     $espList = $itemLote['especimenes'] ?? [];
     $esp0 = !empty($espList[0]) ? $espList[0] : null;
     $totalProbetas++;
-    $dmKpi = $itemLote['datos_matriz'] ?? [];
-    $tieneRotMatKpi = (!empty($dmKpi['carga']) && (float)$dmKpi['carga'] > 0 && ((!empty($dmKpi['resistencia_psi']) && (float)$dmKpi['resistencia_psi'] > 0) || (!empty($dmKpi['area']) && (float)$dmKpi['area'] > 0)));
-    if ((!empty($esp0['estado']) && $esp0['estado'] === 'ensayado') || $tieneRotMatKpi) {
+    if (!empty($esp0['estado']) && $esp0['estado'] === 'ensayado') {
         $totalEnsayadas++;
     }
     if (empty($itemLote['puede_consolidar'])) {
@@ -177,7 +199,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     <div>
         <h2 style="margin: 0; color: #0f172a; font-family: 'Outfit', sans-serif; font-size: 22px; font-weight: 800;">
             <i class="fa-solid fa-layer-group" style="color: var(--cycsa-azul); margin-right: 6px;"></i>
-            Hoja de Trabajo por Lote &bull; RT-FM-13 Reg: <?= htmlspecialchars((string)$numRegHoja, ENT_QUOTES, 'UTF-8') ?>
+            Hoja de Trabajo por Lote &bull; RT-FM-60 Reg: <?= htmlspecialchars((string)$numRegHoja, ENT_QUOTES, 'UTF-8') ?>
         </h2>
         <p style="color: #64748b; margin-top: 4px; font-size: 13.5px;">
             Ensayo: <strong style="color: #1e293b;"><?= htmlspecialchars((string)$ensayoTitulo, ENT_QUOTES, 'UTF-8') ?></strong>
@@ -189,6 +211,29 @@ foreach (($muestrasLote ?? []) as $itemLote) {
         </p>
     </div>
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <?php if (!empty($probetasListasAutoRomper)): ?>
+            <form method="POST" action="/Cycsa/publico/laboratorio/registrar-roturas-lote" style="display: inline-flex; margin: 0;">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+                <?php foreach ($probetasListasAutoRomper as $aIdx => $aEsp): ?>
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][especimen_id]" value="<?= (int)$aEsp['especimen_id'] ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][plan_edad_id]" value="<?= (int)$aEsp['plan_edad_id'] ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][edad_dias]" value="<?= (int)$aEsp['edad_dias'] ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][diametro_1]" value="<?= htmlspecialchars((string)$aEsp['diametro_1'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][diametro_2]" value="<?= htmlspecialchars((string)$aEsp['diametro_2'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][largo_1]" value="<?= htmlspecialchars((string)$aEsp['largo_1'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][largo_2]" value="<?= htmlspecialchars((string)$aEsp['largo_2'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][masa_kg]" value="<?= htmlspecialchars((string)$aEsp['masa_kg'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][fecha_real]" value="<?= htmlspecialchars((string)$aEsp['fecha_real_precargada'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][carga]" value="<?= htmlspecialchars((string)$aEsp['carga_precargada'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][area]" value="<?= htmlspecialchars((string)$aEsp['area'], ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="roturas[<?= $aIdx ?>][tipo_falla]" value="<?= htmlspecialchars((string)$aEsp['tipo_falla_precargada'], ENT_QUOTES, 'UTF-8') ?>">
+                <?php endforeach; ?>
+                <button type="submit" class="btn-accion btn-success-lab" style="font-size: 13px; padding: 7px 14px;" title="Ejecutar el rompimiento automático usando los datos ya capturados en la matriz">
+                    <i class="fa-solid fa-bolt"></i> Romper Listas con Datos (<?= count($probetasListasAutoRomper) ?>)
+                </button>
+            </form>
+        <?php endif; ?>
         <?php if (!empty($probetasPendientesLote)): ?>
             <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalRoturaLoteBatch()" style="font-size: 13px; padding: 7px 14px;">
                 <i class="fa-solid fa-hammer"></i> Ensayar Lote en Conjunto (<?= count($probetasPendientesLote) ?> Probetas Juntas)
@@ -220,18 +265,65 @@ foreach (($muestrasLote ?? []) as $itemLote) {
 
 <!-- TABLA ÚNICA DE MUESTRAS DEL LOTE (ORDEN EXACTO DE LA MATRIZ TÉCNICA) -->
 <div class="lab-box" style="padding: 16px; overflow-x: auto;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
         <h4 style="margin: 0; font-family: 'Outfit', sans-serif; font-size: 15px; font-weight: 800; color: var(--cycsa-azul);">
             <i class="fa-solid fa-list-ol"></i> Probetas y Ensayos Programados del Lote
         </h4>
         <span style="font-size: 12px; color: #64748b;">
-            Secuencia definida en Operaciones &bull; 1 probeta por fila
+            Secuencia definida en Operaciones &bull; Marque las muestras con resultado para emitir informe personalizado
         </span>
+    </div>
+
+    <!-- Barra de Selección de Muestras con Resultados para Emitir Informe (Consecutivo / No Consecutivo) -->
+    <div id="barraSeleccionInforme" style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; flex-direction: column; gap: 4px; min-width: 240px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 13px; font-weight: 800; color: #0f172a;">
+                    <i class="fa-solid fa-list-check" style="color: var(--cycsa-azul);"></i>
+                    Selección para Informe:
+                </span>
+                <span id="sel_contador_badge" class="badge-lab badge-programado" style="font-size: 11.5px;">0 seleccionada(s)</span>
+                <span id="sel_modo_badge" class="badge-lab" style="display: none; font-size: 11px;"></span>
+            </div>
+            <div id="sel_preview_codigo_wrap" style="display: none; font-size: 12.5px; color: #334155;">
+                Código oficial a emitir:
+                <strong id="sel_preview_codigo" style="font-family: monospace; color: #103487; font-size: 13.5px; letter-spacing: 0.3px;"></strong>
+                <span id="sel_preview_lista" style="display: block; font-size: 11px; color: #64748b; font-family: monospace; margin-top: 2px;"></span>
+            </div>
+            <div id="sel_ayuda_vacia" style="font-size: 12px; color: #64748b;">
+                Seleccione las muestras que ya tienen resultado (consecutivas o salteadas). Si elige muestras salteadas se aplicará automáticamente el formato <strong>no consecutivo</strong> (separado por comas).
+            </div>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <button type="button" class="btn-accion btn-secondary-lab" onclick="seleccionarTodasEnsayadas()" style="padding: 6px 11px; font-size: 12px;" <?= $totalEnsayadas <= 0 ? 'disabled' : '' ?>>
+                <i class="fa-solid fa-check-double"></i> Todas con resultado
+            </button>
+            <button type="button" class="btn-accion btn-secondary-lab" onclick="limpiarSeleccionInforme()" id="btnLimpiarSeleccionInforme" style="padding: 6px 11px; font-size: 12px;" disabled>
+                <i class="fa-solid fa-eraser"></i> Limpiar
+            </button>
+            <button type="button" class="btn-accion btn-secondary-lab" onclick="abrirPreviewSeleccionInforme()" id="btnPreviewInformeSeleccion" style="padding: 6px 12px; font-size: 12.5px;" disabled title="Previsualizar e imprimir el informe RT-FM-22 solo con las muestras seleccionadas">
+                <i class="fa-solid fa-eye"></i> Vista Previa
+            </button>
+            <form id="formEmitirInformeSeleccion" method="POST" action="/Cycsa/publico/laboratorio/generar-informe-seleccion" style="display: inline-flex; margin: 0;">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+                <?php if (!empty($_GET['id_detalle'])): ?>
+                    <input type="hidden" name="id_detalle" value="<?= (int)$_GET['id_detalle'] ?>">
+                <?php endif; ?>
+                <div id="sel_hidden_inputs"></div>
+                <button type="submit" id="btnEmitirInformeSeleccion" class="btn-accion btn-primary-lab" style="padding: 7px 14px; font-size: 12.5px;" disabled title="Generar y registrar el informe oficial con las muestras seleccionadas">
+                    <i class="fa-solid fa-file-signature"></i> Emitir Informe de Seleccionadas
+                </button>
+            </form>
+        </div>
     </div>
 
     <table class="tabla-lab">
         <thead>
             <tr>
+                <th style="width: 34px; text-align: center;">
+                    <input type="checkbox" id="chkSeleccionarTodasEnsayadas" onchange="toggleSeleccionarTodasEnsayadas(this.checked)" title="Seleccionar todas las muestras con resultados" style="width: 15px; height: 15px; cursor: pointer;" <?= $totalEnsayadas <= 0 ? 'disabled' : '' ?>>
+                </th>
                 <th style="width: 30px;">#</th>
                 <th>Código Muestra / Probeta</th>
                 <th>Tipo / Réplica</th>
@@ -262,21 +354,22 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 $tempMuestra = $dm['temperatura_c'] ?? ($m['temperatura_c'] ?? null);
                 
                 $tamanoCil = $dm['tamano_cilindro'] ?? (!empty($esp['dimensiones']) ? $esp['dimensiones'] : null);
-                $tieneRoturaEnMatriz = (!empty($dm['carga']) && (float)$dm['carga'] > 0 && ((!empty($dm['resistencia_psi']) && (float)$dm['resistencia_psi'] > 0) || (!empty($dm['area']) && (float)$dm['area'] > 0)));
-                $ensayado = (!empty($esp['estado']) && $esp['estado'] === 'ensayado') || $tieneRoturaEnMatriz;
+                $ensayado = (!empty($esp['estado']) && $esp['estado'] === 'ensayado');
+                $tieneRoturaEnMatriz = (!empty($dm['carga']) && (float)$dm['carga'] > 0 && ((!empty($dm['resistencia_psi']) && (float)$dm['resistencia_psi'] > 0) || (!empty($dm['area']) && (float)$dm['area'] > 0) || (!empty($dm['diametro_1']) && (float)$dm['diametro_1'] > 0 && !empty($dm['diametro_2']) && (float)$dm['diametro_2'] > 0)));
                 $d1Fila = (!empty($dm['diametro_1']) && (float)$dm['diametro_1'] > 0) ? (float)$dm['diametro_1'] : 0.0;
                 $d2Fila = (!empty($dm['diametro_2']) && (float)$dm['diametro_2'] > 0) ? (float)$dm['diametro_2'] : 0.0;
-                if (!$ensayado && ($d1Fila <= 0.0 || $d2Fila <= 0.0)) {
-                    $areaVal = null;
-                } elseif ($d1Fila > 0.0 && $d2Fila > 0.0) {
+                if ($d1Fila > 0.0 && $d2Fila > 0.0) {
                     $areaVal = round(ConfigCalculoLabServicio::calcularAreaCilindroIn2($d1Fila, $d2Fila), 3);
                 } elseif ($ensayado && !empty($esp['area']) && (float)$esp['area'] > 0) {
                     $areaVal = (float)$esp['area'];
-                } elseif ($ensayado && !empty($dm['area']) && (float)$dm['area'] > 0) {
+                } elseif (($ensayado || $tieneRoturaEnMatriz) && !empty($dm['area']) && (float)$dm['area'] > 0) {
                     $areaVal = (float)$dm['area'];
+                } elseif ($tieneRoturaEnMatriz && !empty($dm['resistencia_psi']) && (float)$dm['resistencia_psi'] > 0) {
+                    $areaVal = round((float)$dm['carga'] / (float)$dm['resistencia_psi'], 3);
                 } else {
                     $areaVal = null;
                 }
+                $tieneDatosListosMatriz = !$ensayado && $tieneRoturaEnMatriz && ($areaVal !== null && $areaVal > 0);
                 $cargaMostrar = (!empty($esp['carga']) && (float)$esp['carga'] > 0) ? (float)$esp['carga'] : (float)($dm['carga'] ?? 0);
                 $psiMostrar = (!empty($esp['esfuerzo_psi']) && (float)$esp['esfuerzo_psi'] > 0) ? (float)$esp['esfuerzo_psi'] : (float)($dm['resistencia_psi'] ?? 0);
                 $kgcm2Mostrar = (!empty($esp['esfuerzo_kgcm2']) && (float)$esp['esfuerzo_kgcm2'] > 0) ? (float)$esp['esfuerzo_kgcm2'] : (float)($dm['resistencia_kgcm2'] ?? 0);
@@ -314,7 +407,22 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 $infParcialNum = (string)($infParcial['informe_parcial_numero'] ?? '');
                 $infParcialEst = (string)($infParcial['informe_parcial_estado'] ?? '');
             ?>
-            <tr style="<?= $esReplica ? 'background-color: #fffdf5;' : '' ?>">
+            <tr style="<?= $esReplica ? 'background-color: #fffdf5;' : '' ?>" data-muestra-row="<?= $mId ?>">
+                <td style="text-align: center;">
+                    <?php if ($ensayado && !$esReplica): ?>
+                        <input type="checkbox"
+                               class="chk-muestra-informe"
+                               value="<?= $mId ?>"
+                               data-codigo="<?= htmlspecialchars($codLab, ENT_QUOTES, 'UTF-8') ?>"
+                               onchange="actualizarBarraSeleccionInforme()"
+                               title="Seleccionar <?= htmlspecialchars($codLab, ENT_QUOTES, 'UTF-8') ?> para emitir informe"
+                               style="width: 15px; height: 15px; cursor: pointer; accent-color: #103487;">
+                    <?php elseif ($esReplica): ?>
+                        <input type="checkbox" disabled title="Réplica interna de Control de Calidad (-CR): no se incluye en informes públicos" style="width: 15px; height: 15px; opacity: 0.35; cursor: not-allowed;">
+                    <?php else: ?>
+                        <input type="checkbox" disabled title="Pendiente de resultados: registre el ensayo para poder incluirla en un informe" style="width: 15px; height: 15px; opacity: 0.35; cursor: not-allowed;">
+                    <?php endif; ?>
+                </td>
                 <td style="font-weight: 800; color: #64748b; font-size: 11px; white-space: nowrap;">
                     #<?= $idxSec + 1 ?> en Matriz
                 </td>
@@ -360,6 +468,10 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 <td>
                     <?php if ($ensayado): ?>
                         <span class="badge-lab badge-ensayado"><i class="fa-solid fa-check"></i> Ensayado</span>
+                    <?php elseif ($tieneDatosListosMatriz): ?>
+                        <span class="badge-lab" style="background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;" title="Datos de ensayo ya precargados desde la matriz; pulse Romper para registrar el rompimiento.">
+                            <i class="fa-solid fa-hammer"></i> Listo para romper
+                        </span>
                     <?php elseif ($esVencido): ?>
                         <span class="badge-lab badge-vencido"><i class="fa-solid fa-triangle-exclamation"></i> Vencido</span>
                     <?php elseif ($tieneProgramacion): ?>
@@ -380,6 +492,16 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                                 <?php if ($tipoFallaMostrar !== ''): ?>
                                     &bull; <span style="font-size: 10.5px; color: #64748b;" title="<?= htmlspecialchars($tipoFallaMostrar, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(explode('(', $tipoFallaMostrar)[0]) ?></span>
                                 <?php endif; ?>
+                            </div>
+                        </div>
+                    <?php elseif ($tieneDatosListosMatriz): ?>
+                        <div style="line-height: 1.35; opacity: 0.9;">
+                            <span style="font-size: 10.5px; font-weight: 700; color: #0369a1; text-transform: uppercase;">Precargado matriz:</span>
+                            <strong style="color: #334155; font-family: monospace; font-size: 12.5px;">
+                                <?= number_format($psiMostrar, 0) ?> PSI
+                            </strong>
+                            <div style="font-size: 11px; color: #64748b;">
+                                Carga: <strong><?= number_format($cargaMostrar, 0) ?> lb</strong> &bull; <em>Pulse Romper</em>
                             </div>
                         </div>
                     <?php else: ?>
@@ -453,6 +575,22 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                                     <i class="fa-solid fa-eye"></i> Ver Lote
                                 </a>
                             <?php endif; ?>
+                        <?php elseif ($tieneDatosListosMatriz && $planEdadId > 0 && $espId > 0):
+                            $tolEspBtn = $resolverToleranciaAstmReal((int)($edadDias ?: 28), $esp['tolerancia_horas'] ?? null);
+                        ?>
+                            <button type="button"
+                                    class="btn-accion btn-success-lab"
+                                    onclick="romperAutomaticoDesdeMatriz(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= $planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>', this)"
+                                    title="Romper automáticamente usando los datos ya ingresados en la matriz">
+                                <i class="fa-solid fa-hammer"></i> Romper
+                            </button>
+                            <button type="button"
+                                    class="btn-accion btn-secondary-lab"
+                                    style="padding: 6px 8px;"
+                                    onclick="abrirModalRegistrarRoturaLote(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= $planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>')"
+                                    title="Revisar o editar datos precargados antes de romper">
+                                <i class="fa-solid fa-sliders"></i>
+                            </button>
                         <?php elseif ($tieneProgramacion && $planEdadId > 0 && $espId > 0):
                             $tolEspBtn = $resolverToleranciaAstmReal((int)($edadDias ?: 28), $esp['tolerancia_horas'] ?? null);
                         ?>
@@ -480,7 +618,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
             <?php endforeach; ?>
             <?php if (empty($muestrasLote)): ?>
             <tr>
-                <td colspan="13" style="text-align: center; padding: 25px; color: #64748b;">
+                <td colspan="14" style="text-align: center; padding: 25px; color: #64748b;">
                     No se encontraron muestras registradas para este lote.
                 </td>
             </tr>
@@ -542,10 +680,24 @@ foreach (($muestrasLote ?? []) as $itemLote) {
             <tbody>
                 <?php foreach (($informesLote ?? []) as $inf): 
                     $esConsolidado = ($inf['tipo'] === 'consolidado');
+                    $esSeleccionPers = !empty($inf['es_seleccion_personalizada']);
+                    $codigosSelInf = is_array($inf['muestras_seleccionadas_codigos'] ?? null) ? $inf['muestras_seleccionadas_codigos'] : [];
+                    $modoSecInf = (string)($inf['modo_secuencia'] ?? 'unica');
                 ?>
                 <tr>
-                    <td style="font-family: monospace; font-weight: 800; color: #0369a1; font-size: 12.5px;">
-                        <?= htmlspecialchars((string)($inf['codigo_lab'] ?? 'LOTE'), ENT_QUOTES, 'UTF-8') ?>
+                    <td style="font-family: monospace; font-weight: 800; color: #0369a1; font-size: 12.5px; max-width: 240px;">
+                        <?php if ($esSeleccionPers && !empty($codigosSelInf)): ?>
+                            <div style="word-break: break-word; line-height: 1.35;">
+                                <?= htmlspecialchars(implode(', ', $codigosSelInf), ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                            <div style="margin-top: 3px;">
+                                <span style="font-family: sans-serif; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 10px; background: <?= $modoSecInf === 'no_consecutivo' ? '#fef3c7; color: #92400e; border: 1px solid #fde68a;' : '#e0f2fe; color: #0369a1; border: 1px solid #bae6fd;' ?>">
+                                    <?= count($codigosSelInf) ?> muestra(s) &bull; <?= $modoSecInf === 'no_consecutivo' ? 'No consecutivo' : ($modoSecInf === 'consecutivo' ? 'Consecutivo' : 'Única') ?>
+                                </span>
+                            </div>
+                        <?php else: ?>
+                            <?= htmlspecialchars((string)($inf['codigo_lab'] ?? 'LOTE'), ENT_QUOTES, 'UTF-8') ?>
+                        <?php endif; ?>
                     </td>
                     <td style="font-family: monospace; font-weight: 800; color: #0f172a; font-size: 13px;">
                         <?= htmlspecialchars((string)$inf['numero'], ENT_QUOTES, 'UTF-8') ?>
@@ -554,6 +706,10 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                         <?php if ($esConsolidado): ?>
                             <span class="badge-lab" style="background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe;">
                                 <i class="fa-solid fa-award"></i> Consolidado Final
+                            </span>
+                        <?php elseif ($esSeleccionPers): ?>
+                            <span class="badge-lab" style="background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd;">
+                                <i class="fa-solid fa-list-check"></i> Selección (<?= max(1, count($codigosSelInf)) ?>)
                             </span>
                         <?php else: ?>
                             <span class="badge-lab badge-programado">
@@ -849,9 +1005,9 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                             <td><input type="number" step="0.01" min="0.1" name="roturas[<?= $bIdx ?>][largo_1]" class="form-control batch-l1" data-idx="<?= $bIdx ?>" style="width: 68px; height: 32px; padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= $pEsp['largo_1'] !== '' ? $pEsp['largo_1'] : '' ?>" placeholder="cm" oninput="calcularBatchRow(<?= $bIdx ?>)"></td>
                             <td><input type="number" step="0.01" min="0.1" name="roturas[<?= $bIdx ?>][largo_2]" class="form-control batch-l2" data-idx="<?= $bIdx ?>" style="width: 68px; height: 32px; padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= $pEsp['largo_2'] !== '' ? $pEsp['largo_2'] : '' ?>" placeholder="cm" oninput="calcularBatchRow(<?= $bIdx ?>)"></td>
                             <td><input type="number" step="0.001" min="0.01" name="roturas[<?= $bIdx ?>][masa_kg]" class="form-control batch-masa" data-idx="<?= $bIdx ?>" style="width: 72px; height: 32px; padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= $pEsp['masa_kg'] !== '' ? $pEsp['masa_kg'] : '' ?>" placeholder="kg" oninput="calcularBatchRow(<?= $bIdx ?>)"></td>
-                            <td><input type="datetime-local" name="roturas[<?= $bIdx ?>][fecha_real]" class="form-control batch-fecha" data-idx="<?= $bIdx ?>" style="width: 155px; height: 32px; padding: 2px 5px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= date('Y-m-d\TH:i') ?>" onchange="calcularBatchRow(<?= $bIdx ?>)"></td>
+                            <td><input type="datetime-local" name="roturas[<?= $bIdx ?>][fecha_real]" class="form-control batch-fecha" data-idx="<?= $bIdx ?>" style="width: 155px; height: 32px; padding: 2px 5px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= htmlspecialchars((string)($pEsp['fecha_real_precargada'] ?? date('Y-m-d\TH:i')), ENT_QUOTES, 'UTF-8') ?>" onchange="calcularBatchRow(<?= $bIdx ?>)"></td>
                             <td>
-                                <input type="number" step="0.1" min="1" name="roturas[<?= $bIdx ?>][carga]" class="form-control batch-carga" data-idx="<?= $bIdx ?>" style="width: 96px; height: 32px; font-weight: 800; font-family: monospace; padding: 3px 6px; border: 1.5px solid #0369a1; border-radius: 5px;" value="" placeholder="lb" oninput="calcularBatchRow(<?= $bIdx ?>)" required>
+                                <input type="number" step="0.1" min="1" name="roturas[<?= $bIdx ?>][carga]" class="form-control batch-carga" data-idx="<?= $bIdx ?>" style="width: 96px; height: 32px; font-weight: 800; font-family: monospace; padding: 3px 6px; border: 1.5px solid #0369a1; border-radius: 5px;" value="<?= $pEsp['carga_precargada'] !== '' ? htmlspecialchars((string)$pEsp['carga_precargada'], ENT_QUOTES, 'UTF-8') : '' ?>" placeholder="lb" oninput="calcularBatchRow(<?= $bIdx ?>)" required>
                             </td>
                             <td>
                                 <input type="number" step="0.001" min="0.01" name="roturas[<?= $bIdx ?>][area]" class="form-control batch-area" data-idx="<?= $bIdx ?>" style="width: 78px; height: 32px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f1f5f9; font-family: monospace;" value="<?= !empty($pEsp['area']) ? number_format((float)$pEsp['area'], 3, '.', '') : '' ?>" placeholder="D1/D2" readonly required>
@@ -861,13 +1017,14 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                             <td><span id="batch_psi_<?= $bIdx ?>" style="font-family: monospace; font-weight: 700; color: #0369a1;">--</span></td>
                             <td><span id="batch_kgcm2_<?= $bIdx ?>" style="font-family: monospace; font-weight: 700; color: #047857;">--</span></td>
                             <td>
+                                <?php $tfPrec = (string)($pEsp['tipo_falla_precargada'] ?? 'Tipo 1 (Cono bien formado)'); ?>
                                 <select name="roturas[<?= $bIdx ?>][tipo_falla]" class="form-control" style="width: 115px; height: 32px; font-size: 11px; border-radius: 5px;">
-                                    <option value="Tipo 1 (Cono bien formado)">Tipo 1 (Cono)</option>
-                                    <option value="Tipo 2 (Cono y división)">Tipo 2 (Cono/div)</option>
-                                    <option value="Tipo 3 (División columnar)">Tipo 3 (Columnar)</option>
-                                    <option value="Tipo 4 (Fractura diagonal)">Tipo 4 (Diagonal)</option>
-                                    <option value="Tipo 5 (Fractura en esquinas)">Tipo 5 (Esquinas)</option>
-                                    <option value="Tipo 6 (Extremo en punta)">Tipo 6 (Punta)</option>
+                                    <option value="Tipo 1 (Cono bien formado)" <?= $tfPrec === 'Tipo 1 (Cono bien formado)' ? 'selected' : '' ?>>Tipo 1 (Cono)</option>
+                                    <option value="Tipo 2 (Cono y división)" <?= $tfPrec === 'Tipo 2 (Cono y división)' ? 'selected' : '' ?>>Tipo 2 (Cono/div)</option>
+                                    <option value="Tipo 3 (División columnar)" <?= $tfPrec === 'Tipo 3 (División columnar)' ? 'selected' : '' ?>>Tipo 3 (Columnar)</option>
+                                    <option value="Tipo 4 (Fractura diagonal)" <?= $tfPrec === 'Tipo 4 (Fractura diagonal)' ? 'selected' : '' ?>>Tipo 4 (Diagonal)</option>
+                                    <option value="Tipo 5 (Fractura en esquinas)" <?= $tfPrec === 'Tipo 5 (Fractura en esquinas)' ? 'selected' : '' ?>>Tipo 5 (Esquinas)</option>
+                                    <option value="Tipo 6 (Extremo en punta)" <?= $tfPrec === 'Tipo 6 (Extremo en punta)' ? 'selected' : '' ?>>Tipo 6 (Punta)</option>
                                 </select>
                             </td>
                         </tr>
@@ -937,7 +1094,7 @@ function calcularBatchRow(idx) {
     if (areaCalc > 0) {
         inputArea.value = areaCalc.toFixed(3);
         inputArea.readOnly = true;
-    } else {
+    } else if (d1 > 0 || d2 > 0) {
         inputArea.value = '';
         inputArea.readOnly = true;
     }
@@ -973,6 +1130,90 @@ function calcularBatchRow(idx) {
     } else {
         if (psiSpan) psiSpan.innerText = '--';
         if (kgcm2Span) kgcm2Span.innerText = '--';
+    }
+}
+
+async function romperAutomaticoDesdeMatriz(muestraId, espId, codigoLab, planEdadId, edadDias, fechaProg, tolHoras, fechaMoldeo, btnEl) {
+    const dm = MAPA_MATRIZ_LOTE[muestraId] || {};
+    const d1 = parseFloat(dm.diametro_1 || 0);
+    const d2 = parseFloat(dm.diametro_2 || 0);
+    const carga = parseFloat(dm.carga || 0);
+    let area = (d1 > 0 && d2 > 0) ? calcularAreaDesdeDiametros(d1, d2) : parseFloat(dm.area || 0);
+
+    if (!(carga > 0 && area > 0)) {
+        abrirModalRegistrarRoturaLote(muestraId, espId, codigoLab, planEdadId, edadDias, fechaProg, tolHoras, fechaMoldeo);
+        return;
+    }
+
+    let fechaReal = '';
+    const fHoraMat = String(dm.fecha_ensayo_hora || '').trim();
+    const fDiaMat = String(dm.fecha_ensayo || fechaProg || '').trim().slice(0, 10);
+    if (fHoraMat && fHoraMat.includes('T')) {
+        fechaReal = fHoraMat.slice(0, 16);
+    } else if (fHoraMat && /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(fHoraMat)) {
+        fechaReal = fHoraMat.slice(0, 16).replace(' ', 'T');
+    } else if (fDiaMat && /^\d{4}-\d{2}-\d{2}$/.test(fDiaMat)) {
+        fechaReal = fDiaMat + 'T08:00';
+    } else {
+        const now = new Date();
+        fechaReal = now.toISOString().slice(0, 16);
+    }
+
+    const htmlOrig = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Rompiendo...';
+    }
+
+    try {
+        const fd = new FormData();
+        fd.append('csrf_token', <?= json_encode((string)($_SESSION['csrf_token'] ?? '')) ?>);
+        fd.append('formato_respuesta', 'json');
+        fd.append('id_hoja', '<?= (int)$id_hoja ?>');
+        fd.append('muestra_id', String(muestraId));
+        fd.append('especimen_id', String(espId));
+        fd.append('plan_edad_id', String(planEdadId));
+        fd.append('edad_dias', String(edadDias || 28));
+        fd.append('fecha_real', fechaReal);
+        fd.append('carga', String(carga));
+        fd.append('area', area.toFixed(4));
+        fd.append('tipo_falla', dm.tipo_falla || 'Tipo 1 (Cono bien formado)');
+        if (d1 > 0) fd.append('datos_crudos[diametro_1]', String(d1));
+        if (d2 > 0) fd.append('datos_crudos[diametro_2]', String(d2));
+        if (dm.largo_1 > 0) fd.append('datos_crudos[largo_1]', String(dm.largo_1));
+        if (dm.largo_2 > 0) fd.append('datos_crudos[largo_2]', String(dm.largo_2));
+        if (dm.masa_kg > 0) fd.append('datos_crudos[masa_kg]', String(dm.masa_kg));
+
+        const resp = await fetch('/Cycsa/publico/laboratorio/registrar-rotura', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: fd
+        });
+        const data = await resp.json();
+        if (data && data.status === 'success') {
+            window.location.reload();
+            return;
+        }
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = htmlOrig;
+        }
+        // Si requiere justificación por tolerancia ASTM C39 o hay algún dato que revisar, abrir modal ya precargado
+        abrirModalRegistrarRoturaLote(muestraId, espId, codigoLab, planEdadId, edadDias, fechaProg, tolHoras, fechaMoldeo);
+        if (data && data.requiere_justificacion) {
+            const box = document.getElementById('box_justificacion_tolerancia_lote');
+            const just = document.getElementById('rot_justificacion');
+            if (box) box.style.display = 'block';
+            if (just) { just.required = true; just.focus(); }
+        } else if (data && data.message) {
+            alert(data.message);
+        }
+    } catch (err) {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = htmlOrig;
+        }
+        abrirModalRegistrarRoturaLote(muestraId, espId, codigoLab, planEdadId, edadDias, fechaProg, tolHoras, fechaMoldeo);
     }
 }
 
@@ -1015,6 +1256,9 @@ function abrirModalRegistrarRoturaLote(muestraId, espId, codigoLab, planEdadId, 
     const areaInput = document.getElementById('rot_area');
     if (dm.diametro_1 > 0 && dm.diametro_2 > 0) {
         areaInput.value = calcularAreaDesdeDiametros(parseFloat(dm.diametro_1), parseFloat(dm.diametro_2)).toFixed(3);
+        areaInput.readOnly = true;
+    } else if (dm.area && parseFloat(dm.area) > 0 && dm.carga && parseFloat(dm.carga) > 0) {
+        areaInput.value = parseFloat(dm.area).toFixed(3);
         areaInput.readOnly = true;
     } else {
         areaInput.value = '';
@@ -1181,6 +1425,182 @@ function abrirModalReemitirInforme(informeId, numero) {
 function cerrarModalReemitirInforme() {
     const modal = document.getElementById('modalReemitirInforme');
     if (modal) modal.style.display = 'none';
+}
+
+// =========================================================================
+// Selección personalizada de muestras con resultados para emisión de informe
+// Regla oficial CYCSA:
+// - Muestra única: CYCSA-INF-[PREF]-[NUM]-[AÑO]
+// - Consecutivas:  CYCSA-INF-[PREF]-[DESDE]-[HASTA]-[AÑO]
+// - No consecutivas (salteadas): CYCSA-INF-[PREF]-[N1], [N2], [N3]-[AÑO]
+// =========================================================================
+function generarCodigoInformeSeleccionJs(codigos) {
+    const anioRef = String((new Date()).getFullYear()).slice(-2);
+    const grupos = {};
+    (codigos || []).forEach(cod => {
+        const raw = String(cod || '').trim();
+        if (!raw) return;
+        const m = raw.match(/([A-Za-z]{2,3})[-_](\d+)(?:[-_](\d{2,4}))?/);
+        if (m) {
+            const pref = m[1].toUpperCase();
+            const num = parseInt(m[2], 10);
+            const anio = m[3] ? m[3].slice(-2) : anioRef;
+            if (!grupos[pref]) grupos[pref] = {};
+            if (!grupos[pref][anio]) grupos[pref][anio] = [];
+            grupos[pref][anio].push(num);
+        }
+    });
+
+    const bloques = [];
+    let totalGrupos = 0;
+    let todosConsecutivos = true;
+    let totalUnicos = 0;
+
+    Object.keys(grupos).forEach(pref => {
+        Object.keys(grupos[pref]).forEach(anio => {
+            const nums = Array.from(new Set(grupos[pref][anio])).sort((a, b) => a - b);
+            if (nums.length === 0) return;
+            totalGrupos++;
+            totalUnicos += nums.length;
+            if (nums.length === 1) {
+                bloques.push(`CYCSA-INF-${pref}-${String(nums[0]).padStart(4, '0')}-${anio}`);
+                return;
+            }
+            let esConsecutivo = true;
+            for (let i = 0; i < nums.length - 1; i++) {
+                if (nums[i + 1] !== nums[i] + 1) {
+                    esConsecutivo = false;
+                    break;
+                }
+            }
+            if (esConsecutivo) {
+                const desde = String(nums[0]).padStart(4, '0');
+                const hasta = String(nums[nums.length - 1]).padStart(4, '0');
+                bloques.push(`CYCSA-INF-${pref}-${desde}-${hasta}-${anio}`);
+            } else {
+                todosConsecutivos = false;
+                const lista = nums.map(n => String(n).padStart(4, '0')).join(', ');
+                bloques.push(`CYCSA-INF-${pref}-${lista}-${anio}`);
+            }
+        });
+    });
+
+    let modo = 'unica';
+    if (totalUnicos > 1) {
+        modo = (totalGrupos === 1 && todosConsecutivos) ? 'consecutivo' : 'no_consecutivo';
+    }
+
+    return {
+        codigo: bloques.join(' / '),
+        modo: modo
+    };
+}
+
+function obtenerMuestrasSeleccionadasInforme() {
+    const checks = Array.from(document.querySelectorAll('.chk-muestra-informe:checked'));
+    return checks.map(chk => ({
+        id: parseInt(chk.value, 10),
+        codigo: chk.getAttribute('data-codigo') || ''
+    })).filter(it => it.id > 0);
+}
+
+function actualizarBarraSeleccionInforme() {
+    const todosChecks = Array.from(document.querySelectorAll('.chk-muestra-informe'));
+    const seleccionados = obtenerMuestrasSeleccionadasInforme();
+    const cant = seleccionados.length;
+
+    const master = document.getElementById('chkSeleccionarTodasEnsayadas');
+    if (master) {
+        master.checked = (todosChecks.length > 0 && cant === todosChecks.length);
+        master.indeterminate = (cant > 0 && cant < todosChecks.length);
+    }
+
+    const badgeCant = document.getElementById('sel_contador_badge');
+    const badgeModo = document.getElementById('sel_modo_badge');
+    const wrapPreview = document.getElementById('sel_preview_codigo_wrap');
+    const elCodigo = document.getElementById('sel_preview_codigo');
+    const elLista = document.getElementById('sel_preview_lista');
+    const elAyuda = document.getElementById('sel_ayuda_vacia');
+    const hiddenWrap = document.getElementById('sel_hidden_inputs');
+    const btnEmitir = document.getElementById('btnEmitirInformeSeleccion');
+    const btnPreview = document.getElementById('btnPreviewInformeSeleccion');
+    const btnLimpiar = document.getElementById('btnLimpiarSeleccionInforme');
+    const barra = document.getElementById('barraSeleccionInforme');
+
+    if (badgeCant) {
+        badgeCant.textContent = cant + ' seleccionada(s)';
+        badgeCant.className = cant > 0 ? 'badge-lab badge-ensayado' : 'badge-lab badge-programado';
+    }
+    if (hiddenWrap) {
+        hiddenWrap.innerHTML = '';
+        seleccionados.forEach(it => {
+            const inp = document.createElement('input');
+            inp.type = 'hidden';
+            inp.name = 'muestra_ids[]';
+            inp.value = String(it.id);
+            hiddenWrap.appendChild(inp);
+        });
+    }
+
+    if (btnEmitir) btnEmitir.disabled = (cant === 0);
+    if (btnPreview) btnPreview.disabled = (cant === 0);
+    if (btnLimpiar) btnLimpiar.disabled = (cant === 0);
+
+    if (cant === 0) {
+        if (badgeModo) badgeModo.style.display = 'none';
+        if (wrapPreview) wrapPreview.style.display = 'none';
+        if (elAyuda) elAyuda.style.display = 'block';
+        if (barra) barra.style.borderColor = '#cbd5e1';
+        return;
+    }
+
+    const cods = seleccionados.map(s => s.codigo);
+    const infoCod = generarCodigoInformeSeleccionJs(cods);
+
+    if (elAyuda) elAyuda.style.display = 'none';
+    if (wrapPreview) wrapPreview.style.display = 'block';
+    if (elCodigo) elCodigo.textContent = infoCod.codigo;
+    if (elLista) elLista.textContent = 'Muestras incluidas: ' + cods.join(', ');
+
+    if (badgeModo) {
+        badgeModo.style.display = 'inline-flex';
+        if (infoCod.modo === 'no_consecutivo') {
+            badgeModo.className = 'badge-lab badge-revision';
+            badgeModo.innerHTML = '<i class="fa-solid fa-code-branch"></i> No consecutivo (salteadas)';
+            if (barra) barra.style.borderColor = '#f59e0b';
+        } else if (infoCod.modo === 'consecutivo') {
+            badgeModo.className = 'badge-lab badge-ensayado';
+            badgeModo.innerHTML = '<i class="fa-solid fa-arrows-left-right"></i> Consecutivo (rango)';
+            if (barra) barra.style.borderColor = '#16a34a';
+        } else {
+            badgeModo.className = 'badge-lab badge-programado';
+            badgeModo.innerHTML = '<i class="fa-solid fa-cube"></i> Muestra única';
+            if (barra) barra.style.borderColor = '#103487';
+        }
+    }
+}
+
+function toggleSeleccionarTodasEnsayadas(marcar) {
+    document.querySelectorAll('.chk-muestra-informe').forEach(chk => {
+        chk.checked = !!marcar;
+    });
+    actualizarBarraSeleccionInforme();
+}
+
+function seleccionarTodasEnsayadas() {
+    toggleSeleccionarTodasEnsayadas(true);
+}
+
+function limpiarSeleccionInforme() {
+    toggleSeleccionarTodasEnsayadas(false);
+}
+
+function abrirPreviewSeleccionInforme() {
+    const seleccionados = obtenerMuestrasSeleccionadasInforme();
+    if (seleccionados.length === 0) return;
+    const ids = seleccionados.map(s => s.id).join(',');
+    const url = '/Cycsa/publico/laboratorio/ver-informe?id_hoja=<?= (int)$id_hoja ?>&muestra_ids=' + encodeURIComponent(ids);
+    window.open(url, '_blank');
 }
 </script>
 

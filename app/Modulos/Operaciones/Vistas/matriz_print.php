@@ -632,14 +632,25 @@ if (!empty($codigoInformePersonalizado)) {
             </a>
             <?php
             $qsVer = !empty($infoVersionImpresion['version']) ? '&version=' . (int)$infoVersionImpresion['version'] : '';
+            $qsHojaExtra = !empty($detalle['id_hoja']) ? '&id_hoja=' . (int)$detalle['id_hoja'] : '';
+            $qsSelLab = '';
+            if (!empty($informeIdFiltroPrint)) {
+                $qsSelLab .= '&informe_id=' . (int)$informeIdFiltroPrint;
+            }
+            if (!empty($muestraIdsFiltroPrint) && is_array($muestraIdsFiltroPrint)) {
+                $qsSelLab .= '&muestra_ids=' . urlencode(implode(',', array_map('intval', $muestraIdsFiltroPrint)));
+            }
             $qsSinLogoToggle = $sinLogo ? '' : '&sin_logo=1';
             $qsSinAcredToggle = $sinLogoAcreditacion ? '' : '&sin_logo_acreditacion=1';
-            $qsPdfOpciones = ($sinLogo ? '&sin_logo=1' : '') . ($sinLogoAcreditacion ? '&sin_logo_acreditacion=1' : '');
+            $qsPdfOpciones = $qsHojaExtra . $qsSelLab . ($sinLogo ? '&sin_logo=1' : '') . ($sinLogoAcreditacion ? '&sin_logo_acreditacion=1' : '');
+            $baseUrlTogglePrint = !empty($esLaboratorio)
+                ? ('/Cycsa/publico/laboratorio/ver-informe?' . (!empty($informeIdFiltroPrint) ? ('id=' . (int)$informeIdFiltroPrint) : ('id_detalle=' . (int)$detalle['id'] . $qsHojaExtra)) . (!empty($muestraIdsFiltroPrint) && empty($informeIdFiltroPrint) ? ('&muestra_ids=' . urlencode(implode(',', array_map('intval', $muestraIdsFiltroPrint)))) : ''))
+                : ('/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=' . (int)$detalle['id'] . $qsHojaExtra . $qsVer);
             ?>
-            <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?><?= $qsVer ?><?= $qsSinLogoToggle ?><?= $sinLogoAcreditacion ? '&sin_logo_acreditacion=1' : '' ?>" class="btn-accion-top" style="background: <?= $sinLogo ? '#f59e0b' : '#475569' ?>; color: white; font-size: 12px; padding: 7px 12px;">
+            <a href="<?= $baseUrlTogglePrint ?><?= $qsSinLogoToggle ?><?= $sinLogoAcreditacion ? '&sin_logo_acreditacion=1' : '' ?>" class="btn-accion-top" style="background: <?= $sinLogo ? '#f59e0b' : '#475569' ?>; color: white; font-size: 12px; padding: 7px 12px;">
                 <i class="fa-solid fa-eye-slash"></i> <?= $sinLogo ? 'Restaurar logo' : 'Versión sin logo' ?>
             </a>
-            <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?><?= $qsVer ?><?= $sinLogo ? '&sin_logo=1' : '' ?><?= $qsSinAcredToggle ?>" class="btn-accion-top" style="background: <?= $sinLogoAcreditacion ? '#f59e0b' : '#475569' ?>; color: white; font-size: 12px; padding: 7px 12px;">
+            <a href="<?= $baseUrlTogglePrint ?><?= $sinLogo ? '&sin_logo=1' : '' ?><?= $qsSinAcredToggle ?>" class="btn-accion-top" style="background: <?= $sinLogoAcreditacion ? '#f59e0b' : '#475569' ?>; color: white; font-size: 12px; padding: 7px 12px;">
                 <i class="fa-solid fa-award"></i> <?= $sinLogoAcreditacion ? 'Mostrar logo acreditación' : 'Sin logo acreditación' ?>
             </a>
             <a href="/Cycsa/publico/operaciones/descargar-matriz-pdf?id_detalle=<?= $detalle['id'] ?><?= $qsVer ?><?= $qsPdfOpciones ?>" target="_blank" class="btn-accion-top" style="background: #334155; color: white;">
@@ -973,6 +984,15 @@ if (!empty($codigoInformePersonalizado)) {
         $incluirFirmaAdicionalPrint = !empty($detalle['incluir_firma_adicional']) || !empty($metadatos['incluir_firma_adicional']);
         $firmaAdicionalNombrePrint = trim((string)($detalle['firma_adicional_nombre'] ?? ($metadatos['firma_adicional_nombre'] ?? '')));
         $firmaAdicionalCargoPrint = trim((string)($detalle['firma_adicional_cargo'] ?? ($metadatos['firma_adicional_cargo'] ?? '')));
+        $firmaIzqNombreSchema = trim((string)($schemaInfo['firmante_izq_nombre'] ?? ''));
+        $firmaIzqCargoSchema = trim((string)($schemaInfo['firmante_izq_cargo'] ?? ''));
+
+        $firmaIzqNombreMostrar = ($incluirFirmaAdicionalPrint && $firmaAdicionalNombrePrint !== '')
+            ? htmlspecialchars($firmaAdicionalNombrePrint)
+            : ($firmaIzqNombreSchema !== '' ? htmlspecialchars($firmaIzqNombreSchema) : '&nbsp;');
+        $firmaIzqCargoMostrar = ($incluirFirmaAdicionalPrint && $firmaAdicionalCargoPrint !== '')
+            ? htmlspecialchars($firmaAdicionalCargoPrint)
+            : ($firmaIzqCargoSchema !== '' ? htmlspecialchars($firmaIzqCargoSchema) : ($incluirFirmaAdicionalPrint ? 'Firma' : '&nbsp;'));
         ?>
         <!-- ZONA DE FIRMAS AL PIE DE LA HOJA (BIEN COLOCADA SOBRE LA BARRA DEL MEMBRETE CON ESPACIO REAL PARA FIRMA) -->
         <div class="zona-firmas-pie">
@@ -1000,26 +1020,16 @@ if (!empty($codigoInformePersonalizado)) {
                     </div>
                 </div>
             </div>
-            <?php elseif ($incluirFirmaAdicionalPrint): ?>
-            <div class="bloque-firmas" style="display: flex; justify-content: space-between; align-items: flex-end;">
-                <div class="columna-firma" style="width: 230px;">
-                    <div class="espacio-para-firma" style="height: 30px;"></div>
-                    <div class="linea-firma" style="padding-top: 3px;">
-                        <div class="firma-nombre"><?= $firmaAdicionalNombrePrint !== '' ? htmlspecialchars($firmaAdicionalNombrePrint) : '&nbsp;' ?></div>
-                        <div class="firma-cargo"><?= htmlspecialchars($firmaAdicionalCargoPrint !== '' ? $firmaAdicionalCargoPrint : 'Firma') ?></div>
-                    </div>
-                </div>
-                <div class="columna-firma" style="width: 230px;">
-                    <div class="espacio-para-firma" style="height: 30px;"></div>
-                    <div class="linea-firma" style="padding-top: 3px;">
-                        <div class="firma-nombre"><?= htmlspecialchars($firmanteNombre) ?></div>
-                        <div class="firma-cargo"><?= htmlspecialchars($firmanteCargo) ?></div>
-                    </div>
-                </div>
-            </div>
             <?php else: ?>
-            <div class="bloque-firmas" style="display: flex; justify-content: flex-end; align-items: flex-end;">
-                <div class="columna-firma" style="width: 230px;">
+            <div class="bloque-firmas" style="display: flex; justify-content: space-between; align-items: flex-end;">
+                <div class="columna-firma columna-firma-izq" style="width: 230px;">
+                    <div class="espacio-para-firma" style="height: 30px;"></div>
+                    <div class="linea-firma" style="padding-top: 3px;">
+                        <div class="firma-nombre"><?= $firmaIzqNombreMostrar ?></div>
+                        <div class="firma-cargo"><?= $firmaIzqCargoMostrar ?></div>
+                    </div>
+                </div>
+                <div class="columna-firma columna-firma-der" style="width: 230px;">
                     <div class="espacio-para-firma" style="height: 30px;"></div>
                     <div class="linea-firma" style="padding-top: 3px;">
                         <div class="firma-nombre"><?= htmlspecialchars($firmanteNombre) ?></div>

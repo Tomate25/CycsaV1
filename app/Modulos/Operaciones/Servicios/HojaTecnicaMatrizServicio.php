@@ -703,12 +703,15 @@ class HojaTecnicaMatrizServicio {
             'formato_de_resistencia_de_a_la_flexion.md' => $defFlexion,
             'resistencia_de_martillo_suizo.md' => $defMartilloSuizo,
             'proctor_estandar.md' => $defProctor,
+            'proctor_modificado.md' => $defProctor,
             'formato_de_compactacion_por_cono_de_arena.md' => $defConoArena,
             'formato_de_compactacion_por_reemplazo_de_agua_no_acreditado.md' => $defReemplazoAgua,
             'compactacion_densimetro_nuclear.md' => $defDensimetro,
             'formato_de_granulometria_de_suelo.md' => $defGranuloSuelo,
             'granulomnetria_de_agregados.md' => $defGranuloAgregados,
             'ensayos_varios.md' => $defGeAgregados,
+            'formato_ge_absorcion_agregado_fino.md' => $defGeAgregados,
+            'formato_ge_absorcion_agregado_grueso.md' => $defGeAgregados,
             'formato_cbr_h07.md' => $defCbr,
             'formato_ge_suelos_h08.md' => $defGeSuelos,
             'formato_tension_acero_h37.md' => $defAceroTension,
@@ -1632,7 +1635,10 @@ class HojaTecnicaMatrizServicio {
                         if (!isset($filasMatriz[$mIdx])) $filasMatriz[$mIdx] = ['Código laboratorio' => $codLab];
                         if (!empty($row['color'])) $filasMatriz[$mIdx]['Color'] = (string)$row['color'];
                         if (!empty($row['humedad_natural'])) $filasMatriz[$mIdx]['Humedad Natural ((%) (P/P))'] = (string)$row['humedad_natural'];
-                        $filasMatriz[$mIdx]['Absorción ((%)(P/P))'] = number_format($abs, 2, '.', '');
+                        $absStr = number_format($abs, 2, '.', '');
+                        $filasMatriz[$mIdx]['Absorción ((%)(P/P))'] = $absStr;
+                        $filasMatriz[$mIdx]['Absorción de agregados Fino ((%) (P/P))'] = $absStr;
+                        $filasMatriz[$mIdx]['Absorción de agregados grueso ((%) (P/P))'] = $absStr;
                         if ($geBulk !== null) $filasMatriz[$mIdx]['Gravedad Específica.'] = number_format($geBulk, 3, '.', '');
                         if ($geSss !== null) $filasMatriz[$mIdx]['Gravedad Específica (SSS)'] = number_format($geSss, 3, '.', '');
                         if ($geAp !== null) $filasMatriz[$mIdx]['Gravedad Específica Aparente'] = number_format($geAp, 3, '.', '');

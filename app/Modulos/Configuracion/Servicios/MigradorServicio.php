@@ -529,6 +529,48 @@ class MigradorServicio {
             }
 
             // =========================================================================
+            // FASE 32: Migración 046 - Selección de muestras ensayadas en informes_rotura
+            // =========================================================================
+            $ruta046 = dirname(__DIR__, 4) . '/database/migrations/046_informes_rotura_seleccion_muestras.php';
+            if (file_exists($ruta046)) {
+                ob_start();
+                try {
+                    require_once $ruta046;
+                    if (function_exists('ejecutarMigracion046')) {
+                        ejecutarMigracion046($db);
+                    }
+                    $resultados['046_informes_rotura_seleccion_muestras'] = ob_get_clean();
+                } catch (Throwable $e046) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 046: ' . $e046->getMessage());
+                    $resultados['046_informes_rotura_seleccion_muestras'] = '[046 WARN] ' . $e046->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27B: Migración 047 - Formatos acreditados oficiales PJLA (#134013)
+            // =========================================================================
+            $ruta047 = dirname(__DIR__, 4) . '/database/migrations/047_formatos_acreditados_pjla.php';
+            if (file_exists($ruta047)) {
+                ob_start();
+                try {
+                    require_once $ruta047;
+                    if (function_exists('ejecutarMigracion047')) {
+                        ejecutarMigracion047($db);
+                    }
+                    $resultados['047_formatos_acreditados_pjla'] = ob_get_clean();
+                } catch (Throwable $e047) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 047: ' . $e047->getMessage());
+                    $resultados['047_formatos_acreditados_pjla'] = '[047 WARN] ' . $e047->getMessage();
+                }
+            }
+
+            // =========================================================================
             // FASE 28: Migración 037 - Auto-ingreso a Laboratorio de RT-FM-13 pendientes
             // =========================================================================
             if (!defined('PHPUNIT_RUNNING')) {

@@ -874,6 +874,78 @@ class LaboratorioControlador extends ControladorBase {
     }
 
     /**
+     * Genera un informe oficial para las muestras con resultados seleccionadas manualmente en Laboratorio.
+     * Aplica la regla institucional CYCSA:
+     * - Muestra única: CYCSA-INF-MC-0001-26
+     * - Consecutivas: CYCSA-INF-MC-0001-0004-26
+     * - No consecutivas (salteadas): CYCSA-INF-MC-0001, 0003, 0005-26
+     */
+    public function generarInformeSeleccion(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $this->verificarPermiso($respuesta, 'crear_editar');
+
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        $esAjax = $peticion->esAjax();
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $idDetalleParam = (int)($datos['id_detalle'] ?? 0);
+        $redirLote = $idHoja > 0
+            ? ('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHoja . ($idDetalleParam > 0 ? '&id_detalle=' . $idDetalleParam : ''))
+            : '/Cycsa/publico/laboratorio';
+
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Token CSRF inválido.';
+            $respuesta->redirigir($redirLote);
+            return;
+        }
+
+        $usuarioId = $this->obtenerUsuarioIdAutenticado($peticion, $respuesta);
+        if ($usuarioId === null) {
+            return;
+        }
+
+        $rawIds = $datos['muestra_ids'] ?? [];
+        if (is_string($rawIds)) {
+            $rawIds = preg_split('/[\s,;]+/', $rawIds, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+        if (!is_array($rawIds)) {
+            $rawIds = [];
+        }
+        $muestraIds = array_values(array_unique(array_filter(array_map('intval', $rawIds), static fn($v) => $v > 0)));
+
+        $roturasModelo = new RoturasModelo();
+        $resultado = $roturasModelo->generarInformeSeleccionMuestras($idHoja, $muestraIds, $usuarioId);
+
+        if ($esAjax) {
+            $respuesta->enviarJson([
+                'status' => !empty($resultado['exito']) ? 'success' : 'error',
+                'message' => $resultado['mensaje'] ?? '',
+                'informe_id' => $resultado['informe_id'] ?? null,
+                'numero' => $resultado['numero'] ?? '',
+                'modo_secuencia' => $resultado['modo_secuencia'] ?? '',
+                'codigos_muestras' => $resultado['codigos_muestras'] ?? [],
+            ], !empty($resultado['exito']) ? 200 : 422);
+            return;
+        }
+
+        if (!empty($resultado['exito'])) {
+            $_SESSION['exito'] = $resultado['mensaje'];
+        } else {
+            $_SESSION['error'] = $resultado['mensaje'] ?? 'No se pudo generar el informe para las muestras seleccionadas.';
+        }
+
+        $respuesta->redirigir($redirLote);
+    }
+
+    /**
      * Procesa la revisión y aprobación/devolución de informes de ensayo (Rol Supervisor/Calidad/Admin).
      */
     public function procesarRevisionInforme(Peticion $peticion, Respuesta $respuesta): void {
@@ -1440,6 +1512,7 @@ class LaboratorioControlador extends ControladorBase {
         }
 
         $hoja = $modelo->obtenerHojaSolicitudPorOS($idOS, $idHoja > 0 ? $idHoja : null);
+        $idHojaEfectivo = $idHoja > 0 ? $idHoja : (int)($hoja['id'] ?? 0);
         $ensayos = $modelo->filtrarDetallesPermitidos($idOS, $modelo->obtenerDetallesCotizacion((int)$os['id_cotizacion']));
 
         if ($hoja && !empty($hoja['id_detalle_cotizacion'])) {
@@ -1455,11 +1528,110 @@ class LaboratorioControlador extends ControladorBase {
                                        WHERE cd.id = :id");
                 $stmtD->execute(['id' => $idDetHoja]);
                 $detHojaPrint = $stmtD->fetch(PDO::FETCH_ASSOC);
-                if ($detHojaPrint) {
+                $esComercialMensual = $detHojaPrint && function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($detHojaPrint);
+                if ($detHojaPrint && (!$esComercialMensual || empty($ensayos))) {
                     $ensayos = [$detHojaPrint];
                 }
             }
         }
+
+        // Mapas auxiliares para resolver el ensayo técnico REAL asignado a cada muestra (nunca la línea comercial mensual)
+        $mapaDetallesCot = [];
+        $mapaProductos = [];
+        try {
+            $stmtAllDet = $db->prepare("
+                SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones,
+                       COALESCE(p.nombre_comercial, p.ensayo_servicio, '') AS prod_nombre
+                FROM cotizacion_detalles cd
+                LEFT JOIN productos p ON p.id = cd.id_producto
+                WHERE cd.id_cotizacion = :id_cot
+                ORDER BY cd.id ASC
+            ");
+            $stmtAllDet->execute(['id_cot' => (int)($os['id_cotizacion'] ?? 0)]);
+            foreach ($stmtAllDet->fetchAll(PDO::FETCH_ASSOC) ?: [] as $dRow) {
+                $esCom = function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($dRow);
+                if (!$esCom) {
+                    $nomD = trim((string)($dRow['descripcion_ensayo'] ?: ($dRow['prod_nombre'] ?? '')));
+                    if ($nomD !== '') {
+                        $mapaDetallesCot[(int)$dRow['id']] = $nomD;
+                    }
+                }
+                if (!empty($dRow['id_producto']) && !empty($dRow['prod_nombre'])) {
+                    $mapaProductos[(int)$dRow['id_producto']] = trim((string)$dRow['prod_nombre']);
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        $mapaHsdPorCodigo = [];
+        $listaHsdOrdenada = [];
+        if ($idHojaEfectivo > 0) {
+            try {
+                $stmtHsdMap = $db->prepare("
+                    SELECT hsd.orden, hsd.codigo_muestra, hsd.id_detalle_cotizacion, hsd.ensayo_id,
+                           cd.id_producto AS cd_id_producto, cd.descripcion_ensayo AS cd_descripcion, cd.observaciones AS cd_observaciones,
+                           COALESCE(p_cd.nombre_comercial, p_cd.ensayo_servicio, p_hsd.nombre_comercial, p_hsd.ensayo_servicio, '') AS prod_nombre
+                    FROM hojas_solicitud_detalles hsd
+                    LEFT JOIN cotizacion_detalles cd ON cd.id = hsd.id_detalle_cotizacion
+                    LEFT JOIN productos p_cd ON p_cd.id = cd.id_producto
+                    LEFT JOIN productos p_hsd ON p_hsd.id = hsd.ensayo_id
+                    WHERE hsd.id_hoja_solicitud = :id_hoja
+                    ORDER BY hsd.orden ASC, hsd.id ASC
+                ");
+                $stmtHsdMap->execute(['id_hoja' => $idHojaEfectivo]);
+                foreach ($stmtHsdMap->fetchAll(PDO::FETCH_ASSOC) ?: [] as $hRow) {
+                    $nomResuelto = '';
+                    $cdDesc = trim((string)($hRow['cd_descripcion'] ?? ''));
+                    if ($cdDesc !== '' && !(function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual([
+                        'id_producto' => $hRow['cd_id_producto'] ?? null,
+                        'observaciones' => $hRow['cd_observaciones'] ?? '',
+                        'descripcion_ensayo' => $cdDesc,
+                    ]))) {
+                        $nomResuelto = $cdDesc;
+                    } elseif (!empty($hRow['prod_nombre'])) {
+                        $nomResuelto = trim((string)$hRow['prod_nombre']);
+                    }
+                    $hRow['nombre_ensayo_resuelto'] = $nomResuelto;
+                    $listaHsdOrdenada[] = $hRow;
+                    $codKey = strtoupper(trim((string)($hRow['codigo_muestra'] ?? '')));
+                    if ($codKey !== '' && $nomResuelto !== '') {
+                        $mapaHsdPorCodigo[$codKey] = $nomResuelto;
+                    }
+                    if (!empty($hRow['ensayo_id']) && !empty($hRow['prod_nombre'])) {
+                        $mapaProductos[(int)$hRow['ensayo_id']] = trim((string)$hRow['prod_nombre']);
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        $resolverNombreEnsayoMuestra = static function (
+            ?int $idDetMuestra,
+            ?string $codMuestra,
+            ?string $codCampo,
+            ?string $nombreActual,
+            ?int $idProdFallback = null
+        ) use ($mapaDetallesCot, $mapaHsdPorCodigo, $mapaProductos, $ensayos): string {
+            if ($idDetMuestra !== null && $idDetMuestra > 0 && isset($mapaDetallesCot[$idDetMuestra])) {
+                return $mapaDetallesCot[$idDetMuestra];
+            }
+            $kCampo = strtoupper(trim((string)$codCampo));
+            if ($kCampo !== '' && isset($mapaHsdPorCodigo[$kCampo])) {
+                return $mapaHsdPorCodigo[$kCampo];
+            }
+            $kMuestra = strtoupper(trim((string)$codMuestra));
+            if ($kMuestra !== '' && isset($mapaHsdPorCodigo[$kMuestra])) {
+                return $mapaHsdPorCodigo[$kMuestra];
+            }
+            $nomAct = trim((string)$nombreActual);
+            if ($nomAct !== '' && !(function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual(['descripcion_ensayo' => $nomAct]))) {
+                return $nomAct;
+            }
+            if ($idProdFallback !== null && $idProdFallback > 0 && isset($mapaProductos[$idProdFallback])) {
+                return $mapaProductos[$idProdFallback];
+            }
+            return (string)($ensayos[0]['descripcion_ensayo'] ?? 'Ensayo Estándar');
+        };
 
         if ($idHoja > 0) {
             $stmtMin = $db->prepare("SELECT MIN(id) FROM hojas_solicitud WHERE id_os = :id_os");
@@ -1481,7 +1653,7 @@ class LaboratorioControlador extends ControladorBase {
         if ($idHoja > 0) {
             $sqlHojaCond = ($idHoja === $minHojaId) ? "(rm.id_hoja = :id_hoja OR rm.id_hoja IS NULL)" : "rm.id_hoja = :id_hoja";
             $stmtMuestras = $db->prepare("
-                SELECT rm.codigo_muestra, rm.codigo_campo, rm.fecha_recepcion, lm.fecha_moldeo AS fecha_elaboracion,
+                SELECT rm.codigo_muestra, rm.codigo_campo, rm.id_detalle_cotizacion, rm.fecha_recepcion, lm.fecha_moldeo AS fecha_elaboracion,
                        (SELECT descripcion_ensayo FROM cotizacion_detalles cd WHERE cd.id = (SELECT id_detalle_cotizacion FROM ensayo_edades ee WHERE ee.id_lote = lm.id LIMIT 1)) AS nombre_ensayo
                 FROM recepcion_muestras rm
                 LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
@@ -1491,7 +1663,7 @@ class LaboratorioControlador extends ControladorBase {
             $stmtMuestras->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
         } else {
             $stmtMuestras = $db->prepare("
-                SELECT rm.codigo_muestra, rm.codigo_campo, rm.fecha_recepcion, lm.fecha_moldeo AS fecha_elaboracion,
+                SELECT rm.codigo_muestra, rm.codigo_campo, rm.id_detalle_cotizacion, rm.fecha_recepcion, lm.fecha_moldeo AS fecha_elaboracion,
                        (SELECT descripcion_ensayo FROM cotizacion_detalles cd WHERE cd.id = (SELECT id_detalle_cotizacion FROM ensayo_edades ee WHERE ee.id_lote = lm.id LIMIT 1)) AS nombre_ensayo
                 FROM recepcion_muestras rm
                 LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
@@ -1501,21 +1673,53 @@ class LaboratorioControlador extends ControladorBase {
             $stmtMuestras->execute(['id_os' => $idOS]);
         }
         $muestrasLote = $stmtMuestras->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($muestrasLote as &$mRowLote) {
+            $mRowLote['nombre_ensayo'] = $resolverNombreEnsayoMuestra(
+                !empty($mRowLote['id_detalle_cotizacion']) ? (int)$mRowLote['id_detalle_cotizacion'] : null,
+                $mRowLote['codigo_muestra'] ?? null,
+                $mRowLote['codigo_campo'] ?? null,
+                $mRowLote['nombre_ensayo'] ?? null,
+                null
+            );
+        }
+        unset($mRowLote);
 
-        // Si aún no se ha recepcionado formalmente, construimos la lista tentativa desde la Hoja RT-FM-13
-        if (empty($muestrasLote) && $hoja && !empty($hoja['muestras_json'])) {
-            $declaradas = json_decode($hoja['muestras_json'], true) ?: [];
+        // Si aún no se ha recepcionado formalmente, construimos la lista desde la Hoja RT-FM-13 (respetando el ensayo real de cada muestra)
+        if (empty($muestrasLote) && $hoja && (!empty($hoja['muestras_json']) || !empty($listaHsdOrdenada))) {
+            $declaradas = json_decode((string)($hoja['muestras_json'] ?? '[]'), true) ?: [];
+            if (empty($declaradas) && !empty($listaHsdOrdenada)) {
+                foreach ($listaHsdOrdenada as $hOrd) {
+                    $declaradas[] = [
+                        'nombre_muestra' => $hOrd['codigo_muestra'] ?? '',
+                        'id_detalle_cotizacion' => $hOrd['id_detalle_cotizacion'] ?? null,
+                        'ensayo_id' => $hOrd['ensayo_id'] ?? null,
+                    ];
+                }
+            }
             $anioShort = date('y');
             $prefijoMuestra = determinarPrefijoMuestraOS($os);
             $siguienteCorr = $modelo->obtenerSiguienteConsecutivoMuestra((int)date('Y'), $prefijoMuestra);
 
             foreach ($declaradas as $idx => $dec) {
+                $codDeclarado = trim((string)($dec['nombre_muestra'] ?? ($dec['codigo_muestra'] ?? '')));
+                $codFinal = (preg_match('/^(MC|MS)-\d{3,}-\d{2}(-CR)?$/i', $codDeclarado) === 1)
+                    ? strtoupper($codDeclarado)
+                    : sprintf("{$prefijoMuestra}-%04d-%02d", $siguienteCorr + $idx, $anioShort);
+                $hsdFila = $listaHsdOrdenada[$idx] ?? null;
+                $idDetDec = (int)($dec['id_detalle_cotizacion'] ?? ($hsdFila['id_detalle_cotizacion'] ?? 0));
+                $idProdDec = (int)($dec['ensayo_id'] ?? ($hsdFila['ensayo_id'] ?? 0));
                 $muestrasLote[] = [
-                    'codigo_muestra' => sprintf("{$prefijoMuestra}-%04d-%02d", $siguienteCorr + $idx, $anioShort),
-                    'codigo_campo' => $dec['nombre_muestra'] ?? ($prefijoMuestra . '-' . ($idx + 1)),
+                    'codigo_muestra' => $codFinal,
+                    'codigo_campo' => $codDeclarado !== '' ? $codDeclarado : ($prefijoMuestra . '-' . ($idx + 1)),
                     'fecha_recepcion' => date('Y-m-d'),
                     'fecha_elaboracion' => !empty($hoja['fecha_hora_toma_muestra']) ? date('Y-m-d', strtotime($hoja['fecha_hora_toma_muestra'])) : date('Y-m-d'),
-                    'nombre_ensayo' => $ensayos[0]['descripcion_ensayo'] ?? 'Ensayo Estándar'
+                    'nombre_ensayo' => $resolverNombreEnsayoMuestra(
+                        $idDetDec > 0 ? $idDetDec : null,
+                        $codFinal,
+                        $codDeclarado,
+                        $hsdFila['nombre_ensayo_resuelto'] ?? null,
+                        $idProdDec > 0 ? $idProdDec : null
+                    ),
                 ];
             }
         }
@@ -1886,6 +2090,7 @@ class LaboratorioControlador extends ControladorBase {
         }
 
         // 3. En GET: lectura limpia sin escrituras a BD (filtra por producto si viene id_detalle > 0)
+        $paramsLote = ['id_hoja' => $idHoja];
         if ($idDetalleFiltro > 0) {
             $stmtLote = $db->prepare("
                 SELECT vm.* FROM v_lab_muestras vm
@@ -1895,12 +2100,16 @@ class LaboratorioControlador extends ControladorBase {
                        OR (rm.id_detalle_cotizacion IS NULL AND EXISTS (
                            SELECT 1 FROM hojas_solicitud_detalles hsd
                            WHERE hsd.id_hoja_solicitud = vm.id_hoja
-                             AND UPPER(TRIM(hsd.codigo_muestra)) = UPPER(TRIM(rm.codigo_campo))
+                             AND (
+                                 UPPER(TRIM(hsd.codigo_muestra)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(rm.codigo_campo)) COLLATE utf8mb4_unicode_ci
+                                 OR UPPER(TRIM(hsd.codigo_muestra)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(rm.codigo_muestra)) COLLATE utf8mb4_unicode_ci
+                             )
                              AND hsd.id_detalle_cotizacion = :id_det2
                        )))
                 ORDER BY vm.orden_en_lote ASC, vm.muestra_id ASC
             ");
-            $stmtLote->execute(['id_hoja' => $idHoja, 'id_det' => $idDetalleFiltro, 'id_det2' => $idDetalleFiltro]);
+            $paramsLote = ['id_hoja' => $idHoja, 'id_det' => $idDetalleFiltro, 'id_det2' => $idDetalleFiltro];
+            $stmtLote->execute($paramsLote);
             $muestrasBase = $stmtLote->fetchAll(PDO::FETCH_ASSOC);
         } else {
             $stmtLote = $db->prepare("
@@ -1908,17 +2117,17 @@ class LaboratorioControlador extends ControladorBase {
                 WHERE id_hoja = :id_hoja
                 ORDER BY orden_en_lote ASC, muestra_id ASC
             ");
-            $stmtLote->execute(['id_hoja' => $idHoja]);
+            $stmtLote->execute($paramsLote);
             $muestrasBase = $stmtLote->fetchAll(PDO::FETCH_ASSOC);
         }
 
         if (empty($muestrasBase) && !empty($hoja)) {
             $etapaHojaActual = (string)($hoja['etapa_flujo'] ?? 'recepcion_borrador');
             $recCompActual = !empty($hoja['recepcion_completa']) || in_array($etapaHojaActual, ['recepcion_completa', 'en_ejecucion', 'tecnico_completo', 'matriz_en_revision', 'informe'], true);
-            if ($recCompActual) {
+            if ($recCompActual && $idOs > 0) {
                 $opModSync = new OperacionModelo();
-                $opModSync->ingresarMuestrasHojaALaboratorio($idHoja);
-                $stmtLote->execute(['id_hoja' => $idHoja]);
+                $opModSync->ingresarMuestrasHojaALaboratorio($idOs, $idHoja);
+                $stmtLote->execute($paramsLote);
                 $muestrasBase = $stmtLote->fetchAll(PDO::FETCH_ASSOC);
             }
         }
@@ -1970,6 +2179,40 @@ class LaboratorioControlador extends ControladorBase {
         ");
         $stmtInfLote->execute(['id_hoja' => $idHoja]);
         $informesLote = $stmtInfLote->fetchAll(PDO::FETCH_ASSOC);
+
+        // Mapa rápido muestra_id => codigo_muestra para enriquecer informes de selección múltiple
+        $mapaCodigosPorMuestraId = [];
+        foreach ($muestrasBase as $mbRow) {
+            $mapaCodigosPorMuestraId[(int)$mbRow['muestra_id']] = (string)($mbRow['codigo_lab'] ?? '');
+        }
+        foreach ($informesLote as &$infItem) {
+            $selIds = [];
+            if (!empty($infItem['muestras_ids_json'])) {
+                $decSel = json_decode((string)$infItem['muestras_ids_json'], true);
+                if (is_array($decSel)) {
+                    $selIds = array_values(array_unique(array_filter(array_map('intval', $decSel), static fn($v) => $v > 0)));
+                }
+            }
+            $infItem['es_seleccion_personalizada'] = !empty($selIds);
+            $infItem['muestras_seleccionadas_ids'] = $selIds;
+            $codsSel = [];
+            foreach ($selIds as $sid) {
+                if (!empty($mapaCodigosPorMuestraId[$sid])) {
+                    $codsSel[] = $mapaCodigosPorMuestraId[$sid];
+                }
+            }
+            if (!empty($selIds) && count($codsSel) < count($selIds)) {
+                $phSel = implode(',', array_fill(0, count($selIds), '?'));
+                $stmtCodsSel = $db->prepare("SELECT codigo_muestra FROM recepcion_muestras WHERE id IN ({$phSel}) ORDER BY orden_en_lote ASC, id ASC");
+                $stmtCodsSel->execute($selIds);
+                $codsSel = $stmtCodsSel->fetchAll(PDO::FETCH_COLUMN) ?: $codsSel;
+            }
+            $infItem['muestras_seleccionadas_codigos'] = $codsSel;
+            $infItem['modo_secuencia'] = !empty($codsSel)
+                ? RoturasModelo::clasificarSecuenciaCodigosMuestra($codsSel)
+                : 'unica';
+        }
+        unset($infItem);
 
         if (empty($_SESSION['csrf_token'])) {
             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -2130,6 +2373,16 @@ class LaboratorioControlador extends ControladorBase {
         $roturaIdFiltro = (int)($_GET['rotura_id'] ?? 0);
         $sinLogo = !empty($_GET['sin_logo']);
 
+        // Soporte de selección personalizada de muestras por query (?muestra_ids=1,3,5 o ?muestras[]=1)
+        $muestraIdsSeleccion = [];
+        $rawMuestraIdsGet = $_GET['muestra_ids'] ?? ($_GET['muestras'] ?? null);
+        if (is_string($rawMuestraIdsGet) && trim($rawMuestraIdsGet) !== '') {
+            $partesIds = preg_split('/[\s,;]+/', trim($rawMuestraIdsGet), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $muestraIdsSeleccion = array_values(array_unique(array_filter(array_map('intval', $partesIds), static fn($v) => $v > 0)));
+        } elseif (is_array($rawMuestraIdsGet)) {
+            $muestraIdsSeleccion = array_values(array_unique(array_filter(array_map('intval', $rawMuestraIdsGet), static fn($v) => $v > 0)));
+        }
+
         $informeData = null;
         $codigoMuestraInf = '';
         $idOsInf = 0;
@@ -2160,7 +2413,17 @@ class LaboratorioControlador extends ControladorBase {
                 }
                 $codigoMuestraInf = trim((string)($informeData['codigo_muestra'] ?? ''));
                 $idOsInf = (int)($informeData['id_os'] ?? 0);
+                if (empty($muestraIdsSeleccion) && !empty($informeData['muestras_ids_json'])) {
+                    $decSelInf = json_decode((string)$informeData['muestras_ids_json'], true);
+                    if (is_array($decSelInf)) {
+                        $muestraIdsSeleccion = array_values(array_unique(array_filter(array_map('intval', $decSelInf), static fn($v) => $v > 0)));
+                    }
+                }
             }
+        }
+
+        if ($muestraId <= 0 && !empty($muestraIdsSeleccion)) {
+            $muestraId = (int)$muestraIdsSeleccion[0];
         }
 
         if ($muestraId <= 0 && ($especimenIdFiltro > 0 || $roturaIdFiltro > 0)) {
@@ -2325,7 +2588,7 @@ class LaboratorioControlador extends ControladorBase {
                    COALESCE(cli_inf.direccion, cli.direccion) AS cliente_direccion, 
                    COALESCE(cli_inf.email, cli.email) AS cliente_email, 
                    COALESCE(cli_inf.telefono, cli.telefono) AS cliente_telefono,
-                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm,
+                   p.formato_id, p.nombre_comercial, p.ensayo_servicio, p.tipo_muestra AS prod_tipo_muestra, p.procedimiento_muestreo AS prod_procedimiento, p.norma_astm AS prod_norma_astm, p.estatus AS producto_estatus,
                    fe.nombre AS formato_nombre, fe.archivo_markdown, fe.codigo_formato AS codigo_documento, fe.procedimientos AS formato_procedimiento,
                    hs.procedencia_punto_muestreo, hs.nombre_persona_entrega_muestra, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio, hs.naturaleza_muestra, hs.observaciones,
                    rm.fecha_recepcion,
@@ -2376,6 +2639,9 @@ class LaboratorioControlador extends ControladorBase {
             $detalle['id_hoja'] = (int)$hoja['id'];
             $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
             $idHojaResolv = (int)$hoja['id'];
+            if (function_exists('obtenerResultadosJsonMatriz')) {
+                $detalle['resultados_json'] = obtenerResultadosJsonMatriz($db, $idDetalle, $idHojaResolv, isset($detalle['resultados_json']) ? (string)$detalle['resultados_json'] : null);
+            }
         } else {
             $idHojaResolv = $idHoja;
         }
@@ -2485,7 +2751,7 @@ class LaboratorioControlador extends ControladorBase {
             $esDocumentoInterno = !empty($informeData['es_interno'])
                 || (($informeData['tipo'] ?? '') === 'parcial' && ConfigCalculoLabServicio::obtenerBool('informe_parcial_es_interno', false, $db));
         } else {
-            if ($idHojaResolv > 0) {
+            if ($idHojaResolv > 0 && empty($muestraIdsSeleccion)) {
                 $stmtCheckConsol = $db->prepare("
                     SELECT ir.*,
                            COALESCE(NULLIF(ir.revisado_nombre, ''), ur.nombre) AS revisado_por_nombre,
@@ -2509,67 +2775,118 @@ class LaboratorioControlador extends ControladorBase {
                     $aprobadoPorNombre = trim((string)($consolFound['aprobado_por_nombre'] ?? ''));
                     $observacionesPendientes = trim((string)($consolFound['observaciones_pendientes'] ?? ''));
                 }
+            } elseif (!empty($muestraIdsSeleccion)) {
+                $tituloInformePersonalizado = 'INFORME PARCIAL DE ENSAYO';
             }
         }
 
-        // Fase 2.20: Filtrado estricto a espécimen(es) roto(s) para informe parcial o filtro ?especimen_id= / ?rotura_id=
+        // Fase 2.20 + Selección personalizada de muestras en Laboratorio:
+        // Filtrado estricto a las muestras seleccionadas (?muestra_ids= o muestras_ids_json) o espécimen/rotura parcial
         $esParcialOFiltrado = ($informeData && ($informeData['tipo'] ?? '') === 'parcial')
+            || !empty($muestraIdsSeleccion)
             || $especimenIdFiltro > 0
             || $roturaIdFiltro > 0;
 
         if ($esParcialOFiltrado) {
-            $sqlRotFiltro = "
-                SELECT rot.*, esp.id AS esp_id, esp.codigo_lab, esp.muestra_id,
-                       rm.codigo_muestra, rm.codigo_campo,
-                       lm.nombre_lote, lm.fecha_moldeo, lm.diseno_resistencia, lm.revenimiento_in, lm.temperatura_c,
-                       pre.edad_dias AS plan_edad_dias
-                FROM roturas rot
-                JOIN especimenes esp ON rot.especimen_id = esp.id
-                JOIN recepcion_muestras rm ON esp.muestra_id = rm.id
-                LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
-                LEFT JOIN plan_rotura_edades pre ON rot.plan_edad_id = pre.id
-                WHERE 1=1
-            ";
-            $paramsRotFiltro = [];
-            if ($roturaIdFiltro > 0) {
-                $sqlRotFiltro .= " AND rot.id = :rid";
-                $paramsRotFiltro['rid'] = $roturaIdFiltro;
-            } elseif ($especimenIdFiltro > 0) {
-                $sqlRotFiltro .= " AND esp.id = :eid";
-                $paramsRotFiltro['eid'] = $especimenIdFiltro;
-            } elseif ($informeData) {
-                $sqlRotFiltro .= " AND esp.muestra_id = :mid";
-                $paramsRotFiltro['mid'] = (int)$informeData['muestra_id'];
-                if (!empty($informeData['plan_edad_id'])) {
-                    $sqlRotFiltro .= " AND rot.plan_edad_id = :peid";
-                    $paramsRotFiltro['peid'] = (int)$informeData['plan_edad_id'];
+            $roturasFiltradas = [];
+            $mapaRotPorCodigo = [];
+            $codigosPermitidos = [];
+            $ordenCodigosSeleccion = [];
+
+            if (!empty($muestraIdsSeleccion)) {
+                $phSel = implode(',', array_fill(0, count($muestraIdsSeleccion), '?'));
+                $sqlSelMuestras = "
+                    SELECT rm.id AS muestra_id, rm.codigo_muestra, rm.codigo_campo, rm.orden_en_lote,
+                           esp.id AS esp_id, esp.codigo_lab,
+                           rot.id AS rotura_id, rot.fecha_real, rot.edad_calculada, rot.carga, rot.area,
+                           rot.peso_volumetrico, rot.esfuerzo_psi, rot.esfuerzo_kgcm2, rot.porcentaje_fc, rot.tipo_falla,
+                           lm.nombre_lote, lm.fecha_moldeo, lm.diseno_resistencia, lm.revenimiento_in, lm.temperatura_c,
+                           pre.edad_dias AS plan_edad_dias
+                    FROM recepcion_muestras rm
+                    LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
+                    LEFT JOIN roturas rot ON rot.especimen_id = esp.id
+                    LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                    LEFT JOIN plan_rotura_edades pre ON rot.plan_edad_id = pre.id
+                    WHERE rm.id IN ({$phSel})
+                ";
+                $paramsSelMuestras = $muestraIdsSeleccion;
+                if ($idHojaResolv > 0) {
+                    $sqlSelMuestras .= " AND rm.id_hoja = ?";
+                    $paramsSelMuestras[] = $idHojaResolv;
+                }
+                $sqlSelMuestras .= " ORDER BY rm.orden_en_lote ASC, rm.id ASC, rot.id ASC";
+                $stmtSelMuestras = $db->prepare($sqlSelMuestras);
+                $stmtSelMuestras->execute($paramsSelMuestras);
+                $roturasFiltradas = $stmtSelMuestras->fetchAll(PDO::FETCH_ASSOC);
+            } else {
+                $sqlRotFiltro = "
+                    SELECT rot.*, esp.id AS esp_id, esp.codigo_lab, esp.muestra_id,
+                           rm.codigo_muestra, rm.codigo_campo,
+                           lm.nombre_lote, lm.fecha_moldeo, lm.diseno_resistencia, lm.revenimiento_in, lm.temperatura_c,
+                           pre.edad_dias AS plan_edad_dias
+                    FROM roturas rot
+                    JOIN especimenes esp ON rot.especimen_id = esp.id
+                    JOIN recepcion_muestras rm ON esp.muestra_id = rm.id
+                    LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                    LEFT JOIN plan_rotura_edades pre ON rot.plan_edad_id = pre.id
+                    WHERE 1=1
+                ";
+                $paramsRotFiltro = [];
+                if ($roturaIdFiltro > 0) {
+                    $sqlRotFiltro .= " AND rot.id = :rid";
+                    $paramsRotFiltro['rid'] = $roturaIdFiltro;
+                } elseif ($especimenIdFiltro > 0) {
+                    $sqlRotFiltro .= " AND esp.id = :eid";
+                    $paramsRotFiltro['eid'] = $especimenIdFiltro;
+                } elseif ($informeData) {
+                    $sqlRotFiltro .= " AND esp.muestra_id = :mid";
+                    $paramsRotFiltro['mid'] = (int)$informeData['muestra_id'];
+                    if (!empty($informeData['plan_edad_id'])) {
+                        $sqlRotFiltro .= " AND rot.plan_edad_id = :peid";
+                        $paramsRotFiltro['peid'] = (int)$informeData['plan_edad_id'];
+                    }
+                }
+                $sqlRotFiltro .= " ORDER BY rot.id ASC";
+
+                $stmtRotFiltro = $db->prepare($sqlRotFiltro);
+                $stmtRotFiltro->execute($paramsRotFiltro);
+                $roturasFiltradas = $stmtRotFiltro->fetchAll(PDO::FETCH_ASSOC);
+
+                // Fallback seguro: si el informe parcial apunta a una muestra que tiene datos en matriz pero aún sin fila en `roturas`
+                if (empty($roturasFiltradas) && $informeData && !empty($informeData['muestra_id'])) {
+                    $stmtFbParcial = $db->prepare("
+                        SELECT rm.id AS muestra_id, rm.codigo_muestra, rm.codigo_campo, rm.orden_en_lote,
+                               esp.id AS esp_id, esp.codigo_lab,
+                               lm.nombre_lote, lm.fecha_moldeo, lm.diseno_resistencia, lm.revenimiento_in, lm.temperatura_c
+                        FROM recepcion_muestras rm
+                        LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
+                        LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                        WHERE rm.id = :mid
+                        LIMIT 1
+                    ");
+                    $stmtFbParcial->execute(['mid' => (int)$informeData['muestra_id']]);
+                    $roturasFiltradas = $stmtFbParcial->fetchAll(PDO::FETCH_ASSOC);
                 }
             }
-            $sqlRotFiltro .= " ORDER BY rot.id ASC";
-
-            $stmtRotFiltro = $db->prepare($sqlRotFiltro);
-            $stmtRotFiltro->execute($paramsRotFiltro);
-            $roturasFiltradas = $stmtRotFiltro->fetchAll(PDO::FETCH_ASSOC);
 
             if (!empty($roturasFiltradas)) {
-                $mapaRotPorCodigo = [];
-                $codigosPermitidos = [];
+                $posOrden = 0;
                 foreach ($roturasFiltradas as $rf) {
                     $cLab = strtoupper(trim((string)($rf['codigo_lab'] ?? '')));
                     $cMue = strtoupper(trim((string)($rf['codigo_muestra'] ?? '')));
-                    $cBase = preg_replace('/-C\d+$/i', '', $cLab);
-                    if ($cLab !== '') {
-                        $mapaRotPorCodigo[$cLab] = $rf;
-                        $codigosPermitidos[$cLab] = true;
+                    $cBase = $cLab !== '' ? preg_replace('/-C\d+$/i', '', $cLab) : '';
+                    foreach ([$cLab, $cMue, $cBase] as $candCod) {
+                        if ($candCod !== '') {
+                            if (!isset($mapaRotPorCodigo[$candCod]) || (!empty($rf['carga']) && (float)$rf['carga'] > 0)) {
+                                $mapaRotPorCodigo[$candCod] = $rf;
+                            }
+                            $codigosPermitidos[$candCod] = true;
+                            if (!isset($ordenCodigosSeleccion[$candCod])) {
+                                $ordenCodigosSeleccion[$candCod] = $posOrden;
+                            }
+                        }
                     }
-                    if ($cMue !== '') {
-                        $mapaRotPorCodigo[$cMue] = $rf;
-                        $codigosPermitidos[$cMue] = true;
-                    }
-                    if ($cBase !== '') {
-                        $mapaRotPorCodigo[$cBase] = $rf;
-                        $codigosPermitidos[$cBase] = true;
-                    }
+                    $posOrden++;
                 }
 
                 $inyectarDatosRoturaEnFila = static function (array $fila, array $rf): array {
@@ -2578,13 +2895,21 @@ class LaboratorioControlador extends ControladorBase {
                     $revIn = isset($rf['revenimiento_in']) && is_numeric($rf['revenimiento_in']) ? (float)$rf['revenimiento_in'] : null;
                     $revCm = $revIn !== null ? ConfigCalculoLabServicio::calcularRevenimientoCm($revIn) : null;
 
-                    $fila['Área (in²)'] = isset($rf['area']) && (float)$rf['area'] > 0 ? round((float)$rf['area'], 3) : ($fila['Área (in²)'] ?? '');
-                    $fila['Carga (lb)'] = isset($rf['carga']) && (float)$rf['carga'] > 0 ? round((float)$rf['carga'], 1) : ($fila['Carga (lb)'] ?? '');
+                    if (isset($rf['area']) && (float)$rf['area'] > 0) {
+                        $fila['Área (in²)'] = round((float)$rf['area'], 3);
+                    }
+                    if (isset($rf['carga']) && (float)$rf['carga'] > 0) {
+                        $fila['Carga (lb)'] = round((float)$rf['carga'], 1);
+                    }
                     if (isset($rf['peso_volumetrico']) && $rf['peso_volumetrico'] !== null && (float)$rf['peso_volumetrico'] > 0) {
                         $fila['Peso Volumétrico (kg/m³)'] = round((float)$rf['peso_volumetrico'], 0);
                     }
-                    $fila['R. Compresión (lb/in²)'] = isset($rf['esfuerzo_psi']) ? round((float)$rf['esfuerzo_psi'], 0) : ($fila['R. Compresión (lb/in²)'] ?? '');
-                    $fila['R. Compresión (kg/cm²)'] = isset($rf['esfuerzo_kgcm2']) ? round((float)$rf['esfuerzo_kgcm2'], 0) : ($fila['R. Compresión (kg/cm²)'] ?? '');
+                    if (isset($rf['esfuerzo_psi']) && (float)$rf['esfuerzo_psi'] > 0) {
+                        $fila['R. Compresión (lb/in²)'] = round((float)$rf['esfuerzo_psi'], 0);
+                    }
+                    if (isset($rf['esfuerzo_kgcm2']) && (float)$rf['esfuerzo_kgcm2'] > 0) {
+                        $fila['R. Compresión (kg/cm²)'] = round((float)$rf['esfuerzo_kgcm2'], 0);
+                    }
                     if ($fechaEns !== '') {
                         $fila['Fecha de Ensayo'] = $fechaEns;
                         if (array_key_exists('Fecha de Ruptura', $fila)) {
@@ -2615,6 +2940,7 @@ class LaboratorioControlador extends ControladorBase {
 
                 $filasOriginales = isset($decResultados['filas']) && is_array($decResultados['filas']) ? $decResultados['filas'] : [];
                 $filasFiltradas = [];
+                $codigosYaIncluidos = [];
                 foreach ($filasOriginales as $fOrig) {
                     if (!is_array($fOrig)) {
                         continue;
@@ -2625,30 +2951,55 @@ class LaboratorioControlador extends ControladorBase {
                     if ($codF !== '' && (isset($codigosPermitidos[$codF]) || isset($codigosPermitidos[$codFBase]))) {
                         $rfMatch = $mapaRotPorCodigo[$codF] ?? $mapaRotPorCodigo[$codFBase];
                         $filasFiltradas[] = $inyectarDatosRoturaEnFila($fOrig, $rfMatch);
+                        $codigosYaIncluidos[$codF] = true;
+                        $codigosYaIncluidos[$codFBase] = true;
+                        $cMueMatch = strtoupper(trim((string)($rfMatch['codigo_muestra'] ?? '')));
+                        if ($cMueMatch !== '') {
+                            $codigosYaIncluidos[$cMueMatch] = true;
+                        }
                     }
                 }
 
-                // Si no hubo filas en matriz para las roturas filtradas, construirlas directamente desde `roturas`
-                if (empty($filasFiltradas)) {
-                    foreach ($roturasFiltradas as $rf) {
-                        $filaNueva = [
-                            'Código laboratorio' => (string)($rf['codigo_lab'] ?? $rf['codigo_muestra'] ?? ''),
-                            'Nombre muestra' => (string)($rf['nombre_lote'] ?: ($rf['codigo_campo'] ?: $rf['codigo_muestra'])),
-                            'Área (in²)' => '',
-                            'Reven. (in)' => '-',
-                            'Reven. (cm)' => '-',
-                            'Temp. (°C)' => '-',
-                            'Carga (lb)' => '',
-                            'Peso Volumétrico (kg/m³)' => '',
-                            'Diseño de concreto (lb/in²)' => '',
-                            'R. Compresión (lb/in²)' => '',
-                            'R. Compresión (kg/cm²)' => '',
-                            'Fecha de Fabricación' => '',
-                            'Fecha de Ensayo' => '',
-                            'Edad (Días)' => '',
-                        ];
-                        $filasFiltradas[] = $inyectarDatosRoturaEnFila($filaNueva, $rf);
+                // Completar cualquier muestra seleccionada que todavía no tuviera fila en resultados_json directamente desde `roturas`
+                $muestrasAgregadasSinFila = [];
+                foreach ($roturasFiltradas as $rf) {
+                    $cLabRf = strtoupper(trim((string)($rf['codigo_lab'] ?? $rf['codigo_muestra'] ?? '')));
+                    $cMueRf = strtoupper(trim((string)($rf['codigo_muestra'] ?? '')));
+                    $claveUnicaRf = $cMueRf !== '' ? $cMueRf : $cLabRf;
+                    if ($claveUnicaRf === '' || isset($codigosYaIncluidos[$cLabRf]) || isset($codigosYaIncluidos[$cMueRf]) || isset($muestrasAgregadasSinFila[$claveUnicaRf])) {
+                        continue;
                     }
+                    $muestrasAgregadasSinFila[$claveUnicaRf] = true;
+                    $filaNueva = [
+                        'Código laboratorio' => (string)($rf['codigo_lab'] ?: ($rf['codigo_muestra'] ?? '')),
+                        'Nombre muestra' => (string)($rf['nombre_lote'] ?: ($rf['codigo_campo'] ?: $rf['codigo_muestra'])),
+                        'Área (in²)' => '',
+                        'Reven. (in)' => '-',
+                        'Reven. (cm)' => '-',
+                        'Temp. (°C)' => '-',
+                        'Carga (lb)' => '',
+                        'Peso Volumétrico (kg/m³)' => '',
+                        'Diseño de concreto (lb/in²)' => '',
+                        'R. Compresión (lb/in²)' => '',
+                        'R. Compresión (kg/cm²)' => '',
+                        'Fecha de Fabricación' => '',
+                        'Fecha de Ensayo' => '',
+                        'Edad (Días)' => '',
+                    ];
+                    $filasFiltradas[] = $inyectarDatosRoturaEnFila($filaNueva, $rf);
+                }
+
+                // Ordenar las filas filtradas conforme al orden en lote de las muestras seleccionadas
+                if (!empty($ordenCodigosSeleccion) && count($filasFiltradas) > 1) {
+                    usort($filasFiltradas, static function (array $a, array $b) use ($ordenCodigosSeleccion): int {
+                        $cA = obtenerColumnaCodigoMuestra($a);
+                        $cB = obtenerColumnaCodigoMuestra($b);
+                        $vA = strtoupper(trim((string)($cA !== null ? ($a[$cA] ?? '') : ($a['Código laboratorio'] ?? ''))));
+                        $vB = strtoupper(trim((string)($cB !== null ? ($b[$cB] ?? '') : ($b['Código laboratorio'] ?? ''))));
+                        $oA = $ordenCodigosSeleccion[$vA] ?? ($ordenCodigosSeleccion[preg_replace('/-C\d+$/i', '', $vA)] ?? PHP_INT_MAX);
+                        $oB = $ordenCodigosSeleccion[$vB] ?? ($ordenCodigosSeleccion[preg_replace('/-C\d+$/i', '', $vB)] ?? PHP_INT_MAX);
+                        return $oA <=> $oB;
+                    });
                 }
 
                 $decResultados['filas'] = $filasFiltradas;
@@ -2747,6 +3098,8 @@ class LaboratorioControlador extends ControladorBase {
         }
 
         $esLaboratorio = true;
+        $informeIdFiltroPrint = $informeId;
+        $muestraIdsFiltroPrint = $muestraIdsSeleccion;
 
         require dirname(__DIR__) . '/Vistas/matriz_print.php';
     }

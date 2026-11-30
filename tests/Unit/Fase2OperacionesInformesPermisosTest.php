@@ -328,7 +328,8 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/index.php';
         $htmlIndexTec = (string)ob_get_clean();
 
-        $this->assertStringContainsString('OS-2026-0501', $htmlIndexTec);
+        $this->assertStringContainsString('RT-FM-60', $htmlIndexTec);
+        $this->assertStringNotContainsString('OS-2026-0501', $htmlIndexTec);
         $this->assertStringNotContainsString('CONSTRUCTORA SECRETA S.A.', $htmlIndexTec);
         $this->assertStringNotContainsString('TORRE PRIVADA 99', $htmlIndexTec);
         $this->assertStringNotContainsString('secreto@constructora.test', $htmlIndexTec);
@@ -377,12 +378,19 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $ctrl->verDocumentoTerminado(new Peticion(), $respDoc);
         $this->assertSame('/Cycsa/publico/captura-tecnica', $respDoc->urlRedirigida);
 
-        // Renderizar la vista del nuevo módulo Captura Técnica (100% ciega) y la vista del Documento Terminado (todos los datos)
+        // Renderizar la vista del nuevo módulo Captura Técnica (100% ciega: identificada por RT-FM-60, sin OS-2026-...)
         $ordenes = [[
-            'id' => 501,
+            'id' => 'h_91',
+            'id_hoja' => 91,
+            'hoja_numero_registro' => '15',
+            'codigo_rt_fm_60' => 'RT-FM-60 · Reg. 15',
+            'codigos_muestras' => ['MC-0001-26', 'MC-0002-26', 'MC-0003-26'],
+            'rango_muestras' => 'MC-0001-26 al MC-0003-26 (3)',
             'codigo_os' => 'OS-2026-0501',
             'items' => [[
                 'id' => 701,
+                'id_hoja' => 91,
+                'hoja_numero_registro' => '15',
                 'descripcion_ensayo' => 'Resistencia a la compresión de cilindros',
                 'norma_astm' => 'ASTM C39',
                 'cantidad' => 3,
@@ -399,6 +407,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
             'en_revision' => 0,
             'solo_en_revision' => false,
             'id_accion_principal' => 701,
+            'id_hoja_accion_principal' => 91,
         ]];
         $filtroActivo = 'pendientes';
         $conteos = ['pendientes' => 1, 'devueltas' => 0, 'en_revision' => 0, 'todas' => 1];
@@ -408,6 +417,9 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $htmlCT = (string)ob_get_clean();
 
         $this->assertStringContainsString('Captura Técnica', $htmlCT);
+        $this->assertStringContainsString('RT-FM-60 · Reg. 15', $htmlCT);
+        $this->assertStringContainsString('MC-0001-26 al MC-0003-26', $htmlCT);
+        $this->assertStringNotContainsString('OS-2026-0501', $htmlCT, 'En Captura Técnica no debe mostrarse el código OS-2026-... sino RT-FM-60');
         $this->assertStringContainsString('/Cycsa/publico/captura-tecnica/llenar?id_detalle=701', $htmlCT);
         $this->assertStringNotContainsString('Imprimir RT-FM-22', $htmlCT);
         $this->assertStringNotContainsString('Enviar al cliente', $htmlCT);
@@ -536,7 +548,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
             ], JSON_UNESCAPED_UNICODE),
         ];
 
-        // 1a. Sin firma adicional RT-FM-13: solo firma oficial abajo a la derecha (sin bitácora interna)
+        // 1a. Sin firma adicional RT-FM-13: firma en blanco abajo a la izquierda + firma oficial abajo a la derecha (simétricas, sin bitácora interna)
         $sinLogo = true;
         $sinLogoAcreditacion = true;
         $columnas = ['Código laboratorio', 'Nombre muestra', 'Área (in²)', 'Carga (lb)', 'Peso Volumétrico (kg/m³)', 'R. Compresión (lb/in²)', 'R. Compresión (kg/cm²)'];
@@ -546,6 +558,9 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $htmlSinExtra = ob_get_clean();
 
         $this->assertStringContainsString('zona-firmas-pie', $htmlSinExtra);
+        $this->assertStringContainsString('columna-firma-izq', $htmlSinExtra, 'Por defecto debe renderizarse el apartado de firma a la izquierda.');
+        $this->assertStringContainsString('columna-firma-der', $htmlSinExtra, 'Por defecto debe renderizarse el apartado de firma oficial a la derecha.');
+        $this->assertLessThan(strpos($htmlSinExtra, 'columna-firma-der'), strpos($htmlSinExtra, 'columna-firma-izq'));
         $this->assertStringContainsString('Ing. Noel Quintana Lira', $htmlSinExtra);
         $this->assertStringContainsString('Pendiente verificación de equipo calibrado', $htmlSinExtra);
         $this->assertStringContainsString('Aditivo superplastificante 0.8% dosis', $htmlSinExtra);
@@ -682,5 +697,92 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
             'Nota: Ensayos realizados in Situ: Ensayo "CYCSA-PE-09" "CYCSA-PE-27"',
             'Nota 2: Ajuste específico del proyecto.',
         ], $dec['metadatos']['notas_informe']);
+    }
+
+    public function testSelloOficialPjlaAcreditadoPrecargaYToggle(): void {
+        // 1. El archivo oficial precargado PJLA #134013 existe físicamente en publico/img/
+        $urlOficial = obtenerLogoAcreditacionOficialUrl();
+        $this->assertStringContainsString('sello_acreditacion_pjla_134013.png', $urlOficial);
+        $this->assertFileExists(dirname(__DIR__, 2) . '/publico/img/sello_acreditacion_pjla_134013.png');
+
+        // 2. Formato acreditado precarga automáticamente el sello oficial PJLA #134013
+        $detalleAcred = [
+            'id' => 9901,
+            'codigo_os' => 'OS-2026-PJLA',
+            'descripcion_ensayo' => 'Resistencia a Compresión del Concreto',
+            'archivo_markdown' => 'resistencia_de_concreto.md',
+            'producto_estatus' => 'Acreditado',
+            'cliente_nombre' => 'Cliente Acreditado S.A.',
+            'nombre_proyecto' => 'Proyecto PJLA',
+        ];
+        $schemaAcred = obtenerEsquemaPlantillaEnsayo('resistencia_de_concreto.md');
+        $this->assertTrue(esEnsayoAcreditadoPorDefecto($detalleAcred, $schemaAcred));
+
+        $metaAuto = resolverMetadatosEnsayo($detalleAcred, $schemaAcred, []);
+        $this->assertSame($urlOficial, $metaAuto['logo_acreditacion']);
+        $this->assertTrue($metaAuto['acreditado_por_defecto']);
+        $this->assertTrue($metaAuto['acreditacion_activa']);
+
+        // 3. Desactivar acreditación explícitamente oculta el sello incluso en formato acreditado
+        $metaDesactivado = resolverMetadatosEnsayo($detalleAcred, $schemaAcred, [
+            'logo_acreditacion' => '',
+            'acreditacion_activa' => false,
+        ]);
+        $this->assertSame('', $metaDesactivado['logo_acreditacion']);
+        $this->assertFalse($metaDesactivado['acreditacion_activa']);
+
+        // 4. Formato no acreditado NO muestra sello por defecto, pero permite activarlo manualmente
+        $detalleNoAcred = [
+            'id' => 9902,
+            'codigo_os' => 'OS-2026-NOACRED',
+            'descripcion_ensayo' => 'Resistencia de Mortero',
+            'archivo_markdown' => 'resistencia_de_mortero.md',
+            'producto_estatus' => 'No acreditado',
+        ];
+        $schemaNoAcred = ['es_acreditado' => false, 'archivo_markdown' => 'resistencia_de_mortero.md'];
+        $metaNoAcred = resolverMetadatosEnsayo($detalleNoAcred, $schemaNoAcred, []);
+        $this->assertSame('', $metaNoAcred['logo_acreditacion']);
+        $this->assertFalse($metaNoAcred['acreditado_por_defecto']);
+
+        $metaActivadoManual = resolverMetadatosEnsayo($detalleNoAcred, $schemaNoAcred, ['acreditacion_activa' => true]);
+        $this->assertSame($urlOficial, $metaActivadoManual['logo_acreditacion']);
+        $this->assertTrue($metaActivadoManual['acreditacion_activa']);
+
+        // 5. Renderizado de matriz_print.php muestra automáticamente logo-acreditacion-print con sello PJLA #134013
+        $detalle = $detalleAcred;
+        $detalle['resultados_json'] = json_encode(['filas' => [], 'metadatos' => []], JSON_UNESCAPED_UNICODE);
+        $metadatos = $metaAuto;
+        $sinLogo = false;
+        $sinLogoAcreditacion = false;
+        $columnas = ['Código laboratorio', 'Nombre muestra', 'R. Compresión (lb/in²)'];
+        $muestrasSeteadas = [];
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php';
+        $htmlConPjla = ob_get_clean();
+        $this->assertStringContainsString('logo-acreditacion-print', $htmlConPjla);
+        $this->assertStringContainsString('sello_acreditacion_pjla_134013.png', $htmlConPjla);
+
+        // 6. Verificar nuevos formatos dedicados acreditados (CYCSA-PE-02 Agregado Fino/Grueso y Proctor Modificado)
+        foreach (['formato_ge_absorcion_agregado_fino.md', 'formato_ge_absorcion_agregado_grueso.md', 'proctor_modificado.md'] as $archNuevo) {
+            $schNuevo = obtenerEsquemaPlantillaEnsayo($archNuevo);
+            $this->assertNotEmpty($schNuevo['columns'] ?? [], "El esquema {$archNuevo} debe tener columnas definidas.");
+            $this->assertTrue(esEnsayoAcreditadoPorDefecto(['archivo_markdown' => $archNuevo], $schNuevo), "{$archNuevo} debe estar precargado como acreditado.");
+        }
+
+        // 7. Motor de cálculo en vivo funciona para los nuevos formatos dedicados
+        $resFino = \Cycsa\Modulos\Operaciones\Servicios\HojaTecnicaMatrizServicio::recalcularDesdeCapturaTecnica(
+            'formato_ge_absorcion_agregado_fino.md',
+            [[
+                'codigo_lab' => 'MS-0001-26',
+                'fraccion' => 'Agregado Fino',
+                'masa_sss_g' => 500,
+                'masa_seca_g' => 490,
+                'masa_frasco_agua_g' => 650,
+                'masa_sumergida_g' => 960,
+            ]],
+            [['Código laboratorio' => 'MS-0001-26', 'Nombre muestra' => 'Arena 1']]
+        );
+        $this->assertSame('2.04', $resFino['filas_matriz'][0]['Absorción de agregados Fino ((%) (P/P))'] ?? '');
+        $this->assertSame('2.579', $resFino['filas_matriz'][0]['Gravedad Específica.'] ?? '');
     }
 }

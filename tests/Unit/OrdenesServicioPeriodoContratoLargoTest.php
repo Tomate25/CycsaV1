@@ -72,12 +72,15 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
 
         if ($this->idOSPrueba > 0) {
             try {
+                $this->db->prepare("DELETE FROM ordenes_servicio_ampliaciones WHERE id_os = ?")->execute([$this->idOSPrueba]);
+                $this->db->prepare("DELETE FROM orden_servicio_ensayos_permitidos WHERE id_os = ?")->execute([$this->idOSPrueba]);
                 $this->db->prepare("DELETE FROM ordenes_servicio WHERE id = ?")->execute([$this->idOSPrueba]);
             } catch (\Throwable $e) {
             }
         }
         if ($this->idCotizacionPrueba > 0) {
             try {
+                $this->db->prepare("DELETE FROM cotizacion_detalles WHERE id_cotizacion = ?")->execute([$this->idCotizacionPrueba]);
                 $this->db->prepare("DELETE FROM cotizaciones WHERE id = ?")->execute([$this->idCotizacionPrueba]);
             } catch (\Throwable $e) {
             }
@@ -280,5 +283,95 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
         unset($_SERVER['HTTP_X_CSRF_TOKEN']);
 
         $this->assertSame('success', $res['status'] ?? null);
+    }
+
+    public function testAgregarModificarYQuitarProductosAlConfigurarPeriodoDesdeOSFluyeARtFm13(): void {
+        $prods = $this->db->query("SELECT id, nombre_comercial, precio FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 3")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(3, $prods, 'Se requieren al menos 3 productos activos en cycsa_test.');
+
+        // Insertar 2 productos iniciales en la cotización y habilitarlos en whitelist de la O/S
+        $stmtIns = $this->db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[0]['id'], 'Ensayo Inicial A', 2, 100.00, 200.00]);
+        $idDetA = (int)$this->db->lastInsertId();
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[1]['id'], 'Ensayo Inicial B (a quitar)', 1, 150.00, 150.00]);
+        $idDetB = (int)$this->db->lastInsertId();
+
+        $this->osModelo->guardarEnsayosPermitidos($this->idOSPrueba, [$idDetA, $idDetB], 1);
+
+        // 1. Verificar que periodo-contrato-datos expone detalles_os y catalogo_productos
+        $ctrl = new OrdenesServicioControlador();
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['id_os' => $this->idOSPrueba];
+        ob_start();
+        $ctrl->periodoContratoDatosAjax(new Peticion(), new Respuesta());
+        $resGet = json_decode(ob_get_clean(), true);
+        $this->assertSame('success', $resGet['status'] ?? null);
+        $this->assertCount(2, $resGet['detalles_os'] ?? []);
+        $this->assertNotEmpty($resGet['catalogo_productos'] ?? []);
+
+        // 2. Cambiar período a 6 meses + modificar A (cant 5) + quitar B + agregar producto C desde el catálogo
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'es_multimes' => '1',
+            'duracion_meses' => '6',
+            'fecha_inicio' => '2026-11-16',
+            'fecha_fin' => '',
+            'periodicidad' => 'Mensual',
+            'productos_modificar' => json_encode([
+                ['id_detalle' => $idDetA, 'descripcion_ensayo' => 'Ensayo Inicial A Ampliado', 'cantidad' => 5, 'precio_unitario' => 100.00],
+            ]),
+            'productos_quitar' => json_encode([$idDetB]),
+            'productos_agregar' => json_encode([
+                ['id_producto' => (int)$prods[2]['id'], 'descripcion_ensayo' => 'Ensayo Nuevo C', 'cantidad' => 3, 'precio_unitario' => 200.00],
+            ]),
+        ];
+        ob_start();
+        $ctrl->guardarPeriodoContratoAjax(new Peticion(), new Respuesta());
+        $resSave = json_decode(ob_get_clean(), true);
+
+        $this->assertSame('success', $resSave['status'] ?? null, 'Error al guardar período y productos: ' . (string)($resSave['message'] ?? ''));
+        $this->assertSame('Aprobada', $resSave['estado_conservado'] ?? null);
+        $this->assertCount(1, $resSave['resumen_cambios']['modificados'] ?? []);
+        $this->assertCount(1, $resSave['resumen_cambios']['agregados'] ?? []);
+        $this->assertCount(1, $resSave['resumen_cambios']['quitados'] ?? []);
+        $idDetC = (int)($resSave['resumen_cambios']['agregados'][0]['id_detalle'] ?? 0);
+        $this->assertGreaterThan(0, $idDetC);
+
+        // 3. Verificar que los nuevos productos fluyen inmediatamente a RT-FM-13 (hojaSolicitudDatosAjax) y el quitado desaparece
+        $_SESSION['permisos'] = ['recepcion' => ['ver' => 1, 'crear_editar' => 1], 'ordenes_servicio' => ['ver' => 1, 'crear_editar' => 1]];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['id_os' => $this->idOSPrueba, 'nueva' => '1'];
+        $hsCtrl = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
+        ob_start();
+        $hsCtrl->hojaSolicitudDatosAjax(new Peticion(), new Respuesta());
+        $resHs = json_decode(ob_get_clean(), true);
+        $this->assertSame('success', $resHs['status'] ?? null);
+        $detIdsRtfm13 = array_map(static fn($p) => (int)($p['id_detalle_cotizacion'] ?? 0), $resHs['productos_permitidos_os'] ?? []);
+        $this->assertContains($idDetA, $detIdsRtfm13);
+        $this->assertContains($idDetC, $detIdsRtfm13, 'El producto agregado al cambiar período debe quedar habilitado en RT-FM-13.');
+        $this->assertNotContains($idDetB, $detIdsRtfm13, 'El producto quitado no debe aparecer en RT-FM-13.');
+
+        // 4. Verificar que totales de la cotización se recalcularon (5*100 + 3*200 = 1100 subtotal)
+        $subCot = (float)$this->db->query("SELECT subtotal FROM cotizaciones WHERE id = {$this->idCotizacionPrueba}")->fetchColumn();
+        $this->assertEqualsWithDelta(1100.0, $subCot, 0.01);
+
+        // 5. Rechazar intento de quitar TODOS los productos sin dejar ninguno
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'es_multimes' => '1',
+            'duracion_meses' => '6',
+            'fecha_inicio' => '2026-11-16',
+            'periodicidad' => 'Mensual',
+            'productos_quitar' => json_encode([$idDetA, $idDetC]),
+        ];
+        ob_start();
+        $ctrl->guardarPeriodoContratoAjax(new Peticion(), new Respuesta());
+        $resVacio = json_decode(ob_get_clean(), true);
+        $this->assertSame('error', $resVacio['status'] ?? null);
+        $this->assertStringContainsString('al menos un producto', (string)($resVacio['message'] ?? ''));
     }
 }

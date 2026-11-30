@@ -26,6 +26,9 @@ class ConfiguracionModelo extends ModeloBase {
             $fila['orientacion'] = is_array($config) ? ($config['orientacion'] ?? 'horizontal') : 'horizontal';
             $fila['columnas_count'] = is_array($config) && !empty($config['columns']) ? count($config['columns']) : 0;
             $fila['total_productos'] = (int)($fila['total_productos'] ?? 0);
+            $fila['es_acreditado'] = function_exists('esEnsayoAcreditadoPorDefecto')
+                ? esEnsayoAcreditadoPorDefecto(['archivo_markdown' => $fila['archivo_markdown'] ?? ''], is_array($config) ? $config : [])
+                : !empty($config['es_acreditado']);
         }
         unset($fila);
         return $filas;

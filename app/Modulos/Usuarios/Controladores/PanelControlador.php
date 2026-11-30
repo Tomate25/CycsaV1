@@ -69,16 +69,7 @@ class PanelControlador extends ControladorBase {
                 'color' => 'linear-gradient(135deg, #1F3864, #103487)',
             ];
         }
-        // 2.1 Operaciones LIMS (Visualización de documentos completos, revisión y entrega)
-        if (tienePermiso('operaciones', 'ver') && !$esTecCiegoPanel) {
-            $cajon_aplicaciones[] = [
-                'nombre' => 'Operaciones LIMS',
-                'link' => '/Cycsa/publico/operaciones',
-                'icon' => 'fa-solid fa-gears',
-                'desc' => 'Visualización de documentos oficiales RT-FM-22 completos, revisión de supervisión y entrega al cliente.',
-                'color' => 'linear-gradient(135deg, #0284c7, #0369a1)', // Celeste
-            ];
-        }
+        // 2.1 Módulo Operaciones deshabilitado por política operativa: toda la gestión operativa de ensayos se realiza en Laboratorio.
         if (tienePermiso('control_calidad', 'ver')) {
             $cajon_aplicaciones[] = [
                 'nombre' => 'Control de Calidad',
