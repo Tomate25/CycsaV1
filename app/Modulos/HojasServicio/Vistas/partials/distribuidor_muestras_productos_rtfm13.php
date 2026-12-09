@@ -11,7 +11,7 @@
  *  5. Ver en vivo el resumen por producto (conteo + rango de códigos de muestra).
  */
 ?>
-<div id="rtfm13_distribuidor_wrapper" style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
+<div id="rtfm13_distribuidor_wrapper" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:12px 14px; margin-bottom:12px;">
     <!-- Fila 1: Generación rápida de cantidad total + contadores vivos + botón expandir/ocultar -->
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -734,8 +734,11 @@
             }
         }
 
-        // Mantener sincronizados los checkboxes de lote
+        // Mantener sincronizados los checkboxes de lote, contador de pestaña y filtro
         actualizarBarraSeleccionLoteRTFM13();
+        const stepPillEl = document.getElementById('hs_step_muestras_pill');
+        if (stepPillEl) stepPillEl.innerText = String(obtenerFilasMuestrasRTFM13().length);
+        if (typeof filtrarTablaMuestrasRTFM13 === 'function') filtrarTablaMuestrasRTFM13();
     };
 
     window.toggleSeleccionTodasMuestrasRTFM13 = function (masterChk) {

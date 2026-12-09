@@ -555,7 +555,14 @@
                 </a>
             </li>
             <?php endif; ?>
-            <?php /* Módulo Operaciones deshabilitado: el acceso operativo se canaliza exclusivamente al módulo de Laboratorio */ ?>
+            <?php if (tienePermiso('operaciones', 'ver') && !(function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025())): ?>
+            <li>
+                <a href="/Cycsa/publico/operaciones" class="<?= strpos($rutaActual, '/operaciones') !== false ? 'activo' : '' ?>">
+                    <i class="fa-solid fa-gears"></i>
+                    <span class="menu-texto">Operaciones</span>
+                </a>
+            </li>
+            <?php endif; ?>
             <?php if (tienePermiso('laboratorio', 'ver')): ?>
             <li>
                 <a href="/Cycsa/publico/laboratorio" class="<?= strpos($rutaActual, '/laboratorio') !== false ? 'activo' : '' ?>">

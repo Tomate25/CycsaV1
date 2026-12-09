@@ -1,6 +1,12 @@
 <?php
 // Módulo Captura Técnica — Mismo diseño sobrio de Operaciones, 100% ciego ISO/IEC 17025 (solo llenado técnico)
 $ordenes = $ordenes ?? [];
+$lotesProximosCT = $lotesProximosCT ?? [];
+$todosLotesProximosCT = $todosLotesProximosCT ?? [];
+$lotesProximosPorHojaCT = $lotesProximosPorHojaCT ?? [];
+$conteosPeriodosCT = $conteosPeriodosCT ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
+$muestrasPorPeriodoCT = $muestrasPorPeriodoCT ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
+$periodoActivoCT = $periodoActivoCT ?? '7';
 $filtroActivo = $filtroActivo ?? 'pendientes';
 $conteos = $conteos ?? ['pendientes' => 0, 'devueltas' => 0, 'en_revision' => 0, 'todas' => 0];
 $busqueda = $busqueda ?? '';
@@ -84,11 +90,137 @@ $resolverPillEnsayoCT = static function (string $estado): array {
 
     <!-- Barra de búsqueda -->
     <div class="cy-op-subbar">
-        <div class="cy-meta">Ubique su Hoja <strong>RT-FM-60</strong> de Laboratorio (o código de muestra MC/MS) para capturar los resultados técnicos.</div>
+        <div class="cy-meta">Ubique su lote próximo por fecha/edad o su Hoja <strong>RT-FM-60</strong> de Laboratorio (o código de muestra MC/MS) para capturar los resultados técnicos.</div>
         <div>
             <input type="text" id="ct-search" value="<?= htmlspecialchars((string)$busqueda, ENT_QUOTES, 'UTF-8') ?>" placeholder="Buscar por RT-FM-60 (Reg. XX), código de muestra o ensayo..." class="form-control cy-op-search" aria-label="Filtrar hojas RT-FM-60">
         </div>
     </div>
+
+    <?php if (!empty($todosLotesProximosCT)):
+        $periodosTabsCT = [
+            'vencidas' => 'Vencidas / Hoy',
+            '7' => 'Próximos 7 días',
+            '14' => '14 días',
+            '28' => '28 días',
+            '56' => '56 días',
+            'todos' => 'Todos',
+        ];
+    ?>
+    <!-- LOTES PRÓXIMOS A CAPTURAR POR FECHA Y EDAD (100% CIEGO ISO/IEC 17025) -->
+    <div class="card lims-table-container mb-4" id="ct-lotes-proximos-card">
+        <div style="padding: 14px 18px; border-bottom: 1px solid var(--cy-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #f8fafc;">
+            <div>
+                <div style="font-size: 14.5px; font-weight: 700; color: #1F3864;">
+                    <i class="fa-solid fa-layer-group me-1"></i> Lotes Próximos a Capturar (por fecha / edad)
+                </div>
+                <div class="cy-meta">Cada lote abre únicamente las muestras correspondientes a esa fecha y edad (sin mezclar el resto de la hoja).</div>
+            </div>
+            <div class="btn-group cy-seg" role="group" aria-label="Filtro por período próximo">
+                <?php foreach ($periodosTabsCT as $pKeyCT => $pLblCT):
+                    $cntP = (int)($conteosPeriodosCT[$pKeyCT] ?? 0);
+                    $qsP = '?filtro=' . urlencode($filtroActivo) . '&periodo=' . urlencode($pKeyCT) . ($busqueda !== '' ? '&q=' . urlencode($busqueda) : '');
+                ?>
+                    <a href="/Cycsa/publico/captura-tecnica<?= $qsP ?>" class="btn <?= $periodoActivoCT === $pKeyCT ? 'is-active' : '' ?>">
+                        <?= htmlspecialchars($pLblCT, ENT_QUOTES, 'UTF-8') ?> (<?= $cntP ?>)
+                    </a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table mb-0" id="tabla-captura-tecnica-lotes">
+                <thead>
+                    <tr>
+                        <th>Hoja RT-FM-60 / Lote</th>
+                        <th>Fecha Ensayo / Edad</th>
+                        <th>Muestras del Lote</th>
+                        <th>Ensayo / Norma</th>
+                        <th>Estado</th>
+                        <th class="text-end">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($lotesProximosCT as $ltCt):
+                        $regLt = trim((string)($ltCt['numero_registro'] ?? ''));
+                        $codFm60Lt = $regLt !== '' ? ('RT-FM-60 · Reg. ' . $regLt) : ('RT-FM-60 · #' . (int)$ltCt['id_hoja']);
+                        $urgLt = (string)($ltCt['urgencia'] ?? 'programada');
+                        $pillUrgClase = ($urgLt === 'vencida') ? 'cy-pill-danger' : (($urgLt === 'hoy' || $urgLt === 'proxima') ? 'cy-pill-warn' : 'cy-pill-pend');
+                        $pillCapLt = $resolverPillEnsayoCT((string)($ltCt['estado_captura'] ?? 'pendiente'));
+                        $cantLt = (int)($ltCt['cantidad_muestras'] ?? 0);
+                        $totHojaLt = (int)($ltCt['total_muestras_hoja'] ?? $cantLt);
+                        $txtBusqLt = trim($codFm60Lt . ' ' . (string)($ltCt['etiqueta_lote'] ?? '') . ' ' . implode(' ', $ltCt['codigos_muestras'] ?? []) . ' ' . (string)($ltCt['nombre_ensayo'] ?? '') . ' ' . (string)($ltCt['norma_astm'] ?? ''));
+                    ?>
+                    <tr class="fila-ct-lote" data-search-text="<?= htmlspecialchars(mb_strtolower($txtBusqLt, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>">
+                        <td>
+                            <div class="fw-semibold" style="font-family: monospace; color: #103487;">
+                                <?= htmlspecialchars($codFm60Lt, ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                            <div class="cy-meta">
+                                <strong><?= htmlspecialchars((string)($ltCt['etiqueta_lote'] ?? 'Lote'), ENT_QUOTES, 'UTF-8') ?></strong>
+                                <?php if ((int)($ltCt['total_lotes_hoja'] ?? 1) > 1): ?>
+                                    · Lote <?= (int)$ltCt['lote_indice_hoja'] ?> de <?= (int)$ltCt['total_lotes_hoja'] ?>
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="fw-semibold"><?= htmlspecialchars(date('d/m/Y', strtotime((string)$ltCt['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?></div>
+                            <div class="mt-1 d-flex align-items-center gap-1 flex-wrap">
+                                <span class="cy-pill <?= $pillUrgClase ?>" style="font-size: 11px;"><?= htmlspecialchars((string)($ltCt['etiqueta_urgencia'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
+                                <?php if (!empty($ltCt['edad_dias'])): ?>
+                                    <span class="cy-meta" style="font-weight: 700; color: #1F3864;"><?= (int)$ltCt['edad_dias'] ?>d</span>
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                        <td>
+                            <div style="font-family: monospace; font-size: 12px; font-weight: 700; color: #0f172a;">
+                                <?= htmlspecialchars((string)($ltCt['codigo_rango'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                            <div class="cy-meta">
+                                <strong><?= $cantLt ?></strong> <?= $cantLt === 1 ? 'muestra' : 'muestras' ?>
+                                <?php if ($totHojaLt > $cantLt): ?>
+                                    (de <?= $totHojaLt ?> en hoja)
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="fw-medium"><?= htmlspecialchars((string)($ltCt['nombre_ensayo'] ?? 'Ensayo técnico'), ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php if (!empty($ltCt['norma_astm'])): ?>
+                                <div class="cy-meta"><?= htmlspecialchars((string)$ltCt['norma_astm'], ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <span class="cy-pill <?= htmlspecialchars($pillCapLt['clase'], ENT_QUOTES, 'UTF-8') ?>">
+                                <?= htmlspecialchars($pillCapLt['texto'], ENT_QUOTES, 'UTF-8') ?>
+                            </span>
+                        </td>
+                        <td class="text-end" style="white-space: nowrap;">
+                            <div class="d-inline-flex align-items-center justify-content-end gap-2">
+                                <a href="<?= htmlspecialchars((string)$ltCt['url_fm60'], ENT_QUOTES, 'UTF-8') ?>"
+                                   target="_blank"
+                                   class="btn btn-outline-secondary btn-sm"
+                                   title="Imprimir Hoja RT-FM-60 individual de este lote">
+                                    <i class="fa-solid fa-file-lines"></i> RT-FM-60
+                                </a>
+                                <a href="<?= htmlspecialchars((string)$ltCt['url_captura_tecnica'], ENT_QUOTES, 'UTF-8') ?>"
+                                   class="btn btn-primary btn-sm"
+                                   title="Abrir Captura Técnica solo con las <?= $cantLt ?> muestra(s) de este lote">
+                                    Llenar lote (<?= $cantLt ?>)
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                    <?php if (empty($lotesProximosCT)): ?>
+                    <tr>
+                        <td colspan="6" class="text-center py-4">
+                            <span class="cy-meta">No hay lotes programados dentro de este período. Pruebe otro período (14d, 28d, 56d o Todos).</span>
+                        </td>
+                    </tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <?php endif; ?>
 
     <!-- Tabla plana de hojas RT-FM-60 (100% ciega ISO/IEC 17025, sin código de Orden de Servicio) -->
     <div class="card lims-table-container">
@@ -142,14 +274,29 @@ $resolverPillEnsayoCT = static function (string $estado): array {
                                     <?= htmlspecialchars($rangoMuestrasRow, ENT_QUOTES, 'UTF-8') ?>
                                 </div>
                             <?php endif; ?>
-                            <?php if ($idHojaRow > 0): ?>
-                                <div class="mt-1">
-                                    <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= $idHojaRow ?>"
+                            <?php if ($idHojaRow > 0):
+                                $lotesFilaCT = $lotesProximosPorHojaCT[$idHojaRow] ?? [];
+                                $urlFm60FilaCT = !empty($lotesFilaCT[0]['url_fm60'])
+                                    ? (string)$lotesFilaCT[0]['url_fm60']
+                                    : ('/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=' . $idHojaRow);
+                            ?>
+                                <div class="mt-1 d-flex align-items-center gap-2 flex-wrap">
+                                    <a href="<?= htmlspecialchars($urlFm60FilaCT, ENT_QUOTES, 'UTF-8') ?>"
                                        target="_blank"
                                        onclick="event.stopPropagation();"
                                        style="font-size: 11.5px; font-weight: 700; color: #0369a1; text-decoration: none;">
                                         <i class="fa-solid fa-file-lines"></i> Ver Hoja RT-FM-60
                                     </a>
+                                    <?php if (!empty($lotesFilaCT)): ?>
+                                        <?php foreach ($lotesFilaCT as $ltChipCT): ?>
+                                            <a href="<?= htmlspecialchars((string)$ltChipCT['url_captura_tecnica'], ENT_QUOTES, 'UTF-8') ?>"
+                                               onclick="event.stopPropagation();"
+                                               style="font-size: 10.5px; font-weight: 700; font-family: monospace; background: #EEF2F9; color: #1F3864; border: 1px solid #C7D4EA; border-radius: 4px; padding: 1px 6px; text-decoration: none;"
+                                               title="Llenar solo lote <?= htmlspecialchars((string)$ltChipCT['etiqueta_lote'], ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars((string)$ltChipCT['codigo_rango'], ENT_QUOTES, 'UTF-8') ?>)">
+                                                <?= !empty($ltChipCT['edad_dias']) ? ((int)$ltChipCT['edad_dias'] . 'd') : date('d/m', strtotime((string)$ltChipCT['fecha_ensayo'])) ?> (<?= (int)$ltChipCT['cantidad_muestras'] ?>)
+                                            </a>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
                                 </div>
                             <?php endif; ?>
                         </td>
@@ -370,7 +517,7 @@ $resolverPillEnsayoCT = static function (string $estado): array {
         if (searchInput) {
             searchInput.addEventListener('input', () => {
                 const q = searchInput.value.trim().toLowerCase();
-                document.querySelectorAll('#tabla-captura-tecnica-os tbody tr.fila-ct-os').forEach(tr => {
+                document.querySelectorAll('#tabla-captura-tecnica-os tbody tr.fila-ct-os, #tabla-captura-tecnica-lotes tbody tr.fila-ct-lote').forEach(tr => {
                     const txt = ((tr.getAttribute('data-search-text') || '') + ' ' + tr.textContent).toLowerCase();
                     tr.style.display = (!q || txt.includes(q)) ? '' : 'none';
                 });

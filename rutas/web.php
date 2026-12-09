@@ -57,6 +57,7 @@ $app->enrutador->post('/cotizaciones/decision-cliente', [CotizacionesControlador
 
 // 🔒 RUTA SEGURA DEL PANEL DE CONTROL
 $app->enrutador->get('/panel', [PanelControlador::class, 'index'], [AuthMiddleware::class]);
+$app->enrutador->post('/panel/guardar-orden-cajon', [PanelControlador::class, 'guardarOrdenCajon'], [AuthMiddleware::class]);
 $app->enrutador->get('/panel/bitacora', [PanelControlador::class, 'bitacora'], [AuthMiddleware::class]);
 
 // 🔒 RUTAS DE USUARIOS (REQUERIDO: SESIÓN Y ROL ADMINISTRADOR)
@@ -152,6 +153,7 @@ $app->enrutador->get('/cotizaciones/imprimir-reporte-item', [CotizacionesControl
 
 // 🔒 RUTAS DEL MÓDULO DE ÓRDENES DE SERVICIO (CYCSA-RG-FM-39 V1)
 $app->enrutador->get('/ordenes-servicio', [OrdenesServicioControlador::class, 'index'], [AuthMiddleware::class]);
+$app->enrutador->get('/ordenes-servicio/ver', [OrdenesServicioControlador::class, 'ver'], [AuthMiddleware::class]);
 $app->enrutador->get('/ordenes-servicio/crear', [OrdenesServicioControlador::class, 'crear'], [AuthMiddleware::class]);
 $app->enrutador->post('/ordenes-servicio/guardar', [OrdenesServicioControlador::class, 'guardar'], [AuthMiddleware::class]);
 $app->enrutador->get('/ordenes-servicio/editar', [OrdenesServicioControlador::class, 'editar'], [AuthMiddleware::class]);
@@ -252,18 +254,26 @@ $app->enrutador->post('/ventas/procesar-facturacion', [VentasControlador::class,
 $app->enrutador->get('/ventas/imprimir-factura', [VentasControlador::class, 'imprimirFactura'], [AuthMiddleware::class]);
     // 🔒 RUTAS DEL MÓDULO NUEVO HOJAS DE SERVICIO (CYCSA-RT-FM-13)
     $app->enrutador->get('/hojas-servicio', [HojasServicioControlador::class, 'index'], [AuthMiddleware::class]);
+    $app->enrutador->get('/hojas-servicio/formulario', [HojasServicioControlador::class, 'formulario'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/datos', [HojasServicioControlador::class, 'hojaSolicitudDatosAjax'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/datos-ajax', [HojasServicioControlador::class, 'hojaSolicitudDatosAjax'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/guardar', [HojasServicioControlador::class, 'guardarHojaSolicitud'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/ampliar-periodo-productos', [HojasServicioControlador::class, 'ampliarPeriodoYProductos'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/datos-recepcion', [HojasServicioControlador::class, 'datosRecepcionAjax'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/guardar-datos-recepcion', [HojasServicioControlador::class, 'guardarDatosRecepcion'], [AuthMiddleware::class]);
+    $app->enrutador->post('/hojas-servicio/enviar-recepcion-revision', [HojasServicioControlador::class, 'enviarRecepcionARevision'], [AuthMiddleware::class]);
+    $app->enrutador->post('/hojas-servicio/agregar-muestras-producto', [HojasServicioControlador::class, 'agregarMuestrasProducto'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/marcar-recepcion-completa', [HojasServicioControlador::class, 'marcarRecepcionCompleta'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/reabrir-recepcion', [HojasServicioControlador::class, 'reabrirRecepcion'], [AuthMiddleware::class]);
     $app->enrutador->post('/operaciones/enviar-matriz-revision', [OperacionesControlador::class, 'enviarMatrizARevision'], [AuthMiddleware::class]);
+    $app->enrutador->post('/operaciones/aprobar-recepcion', [OperacionesControlador::class, 'aprobarRecepcionHoja'], [AuthMiddleware::class]);
+    $app->enrutador->post('/operaciones/devolver-recepcion', [OperacionesControlador::class, 'devolverRecepcionHoja'], [AuthMiddleware::class]);
+    $app->enrutador->get('/operaciones/detalle-recepcion-ajax', [OperacionesControlador::class, 'detalleRecepcionRevisionAjax'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/enviar-revision', [HojasServicioControlador::class, 'enviarRevision'], [AuthMiddleware::class]);
     $app->enrutador->post('/hojas-servicio/procesar-revision', [HojasServicioControlador::class, 'procesarRevision'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/descargar', [HojasServicioControlador::class, 'descargarSolicitudPDF'], [AuthMiddleware::class]);
+    $app->enrutador->get('/hojas-servicio/ver-anexo-cotizacion', [HojasServicioControlador::class, 'verAnexoCotizacion'], [AuthMiddleware::class]);
+    $app->enrutador->get('/hojas-servicio/ver-cotizacion-pdf', [HojasServicioControlador::class, 'verCotizacionPdf'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/crear', [HojasServicioControlador::class, 'crearRedirect'], [AuthMiddleware::class]);
     $app->enrutador->get('/hojas-servicio/detalle', [HojasServicioControlador::class, 'detalleRedirect'], [AuthMiddleware::class]);
     $app->enrutador->post('/operaciones/guardar-matriz-resultados', [OperacionesControlador::class, 'guardarMatrizProductoPOST'], [AuthMiddleware::class]);
@@ -279,6 +289,8 @@ $app->enrutador->get('/laboratorio/detalle-muestra', [LaboratorioControlador::cl
 $app->enrutador->get('/laboratorio/detalle-lote', [LaboratorioControlador::class, 'detalleLote'], [AuthMiddleware::class]);
 $app->enrutador->get('/laboratorio/ensayos-hoja', [LaboratorioControlador::class, 'detalleLote'], [AuthMiddleware::class]);
 $app->enrutador->post('/laboratorio/reidentificar', [LaboratorioControlador::class, 'reidentificarMuestra'], [AuthMiddleware::class]);
+$app->enrutador->post('/laboratorio/anular-muestra', [LaboratorioControlador::class, 'anularMuestra'], [AuthMiddleware::class]);
+$app->enrutador->post('/operaciones/anular-muestra', [LaboratorioControlador::class, 'anularMuestra'], [AuthMiddleware::class]);
 $app->enrutador->get('/laboratorio/etiqueta-probeta', [LaboratorioControlador::class, 'imprimirEtiqueta'], [AuthMiddleware::class]);
 
 // Programa de Roturas Periódicas y Ejecución

@@ -1,6 +1,7 @@
 <?php
 // Vista principal - Listado Unificado de Órdenes de Servicio & Hojas de Recepción (CYCSA ERP Premium Style)
 $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
+$modoVistaUnicaOS = !empty($modoVistaUnicaOS);
 ?>
 <link rel="stylesheet" href="/Cycsa/publico/css/cycsa-sobrio.css">
 <link rel="stylesheet" href="/Cycsa/publico/css/ordenes-servicio-sobrio.css">
@@ -301,6 +302,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     <?php endif; ?>
 
     <!-- CABECERA SOBRIA + PESTAÑAS SEGMENTADAS (ESTILO CAPTURA TÉCNICA) -->
+    <div<?= $modoVistaUnicaOS ? ' style="display:none;"' : '' ?>>
     <div class="cy-os-header lims-toolbar-top">
         <div class="cy-os-header-left">
             <h1 class="cy-page-title">Órdenes de Servicio</h1>
@@ -353,6 +355,54 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 <a href="/Cycsa/publico/ordenes-servicio/detalle?id=<?= (int)($notifOs['id_os'] ?? 0) ?>" class="btn-cycsa btn-cycsa-primary" style="font-size: 12px; padding: 5px 12px; white-space: nowrap;">
                     Abrir O/S y Confirmar
                 </a>
+            </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php
+    $hojasDevueltasGlobalOS = [];
+    foreach (($ordenes ?? []) as $osCheckDev) {
+        foreach (($osCheckDev['hojas_servicio'] ?? []) as $hCheckDev) {
+            $estDevTmp = strtolower(trim((string)($hCheckDev['estado_revision_recepcion'] ?? '')));
+            if ($estDevTmp === 'devuelta') {
+                $hojasDevueltasGlobalOS[] = [
+                    'id_os' => (int)($osCheckDev['id'] ?? 0),
+                    'codigo_os' => (string)($osCheckDev['codigo_os'] ?? ''),
+                    'cliente_nombre' => (string)($osCheckDev['cliente_nombre'] ?? ''),
+                    'id_hoja' => (int)($hCheckDev['id'] ?? 0),
+                    'numero_registro' => (string)($hCheckDev['numero_registro'] ?? ('#' . (int)($hCheckDev['id'] ?? 0))),
+                    'motivo' => trim((string)($hCheckDev['motivo_devolucion_recepcion'] ?? '')),
+                ];
+            }
+        }
+    }
+    ?>
+    <?php if (!empty($hojasDevueltasGlobalOS)): ?>
+    <div id="alerta-recepcion-devuelta-os" class="mb-3" style="background: #fef2f2; border: 1.5px solid #fca5a5; border-left: 5px solid #dc2626; border-radius: 10px; padding: 12px 16px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+            <strong style="color: #991b1b; font-size: 13.5px;">
+                <i class="fa-solid fa-rotate-left me-1"></i> Recepción devuelta por Operaciones para corrección (<?= count($hojasDevueltasGlobalOS) ?>)
+            </strong>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 7px;">
+            <?php foreach ($hojasDevueltasGlobalOS as $hdAlert): ?>
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #ffffff; border: 1px solid #fecaca; border-radius: 8px; padding: 9px 12px; font-size: 12.5px;">
+                <div>
+                    <span class="cy-pill cy-pill-danger me-1">Devuelta</span>
+                    <strong style="color: #0f172a; font-family: monospace;"><?= htmlspecialchars($hdAlert['codigo_os'], ENT_QUOTES, 'UTF-8') ?></strong>
+                    <span style="color: #475569;">· Hoja Reg: <strong><?= htmlspecialchars($hdAlert['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong> · <?= htmlspecialchars($hdAlert['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></span>
+                    <div style="color: #991b1b; margin-top: 3px;">
+                        <strong>Observación:</strong> <?= htmlspecialchars($hdAlert['motivo'] !== '' ? $hdAlert['motivo'] : 'Corregir datos de recepción y reenviar a revisión.', ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                </div>
+                <button type="button"
+                        class="btn-cycsa btn-cycsa-danger"
+                        style="font-size: 12px; padding: 6px 13px; white-space: nowrap;"
+                        onclick="abrirModalDatosRecepcion(<?= (int)$hdAlert['id_os'] ?>, '<?= htmlspecialchars(addslashes($hdAlert['codigo_os']), ENT_QUOTES, 'UTF-8') ?>', <?= (int)$hdAlert['id_hoja'] ?>)">
+                    <i class="fa-solid fa-pen-to-square"></i> Corregir Recepción
+                </button>
             </div>
             <?php endforeach; ?>
         </div>
@@ -461,6 +511,14 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                         $tieneHoja = !empty($os['id_hoja']);
                         $estadoOS = $os['estado'];
                         $cantHojas = count($os['hojas_servicio'] ?? []);
+                        $hojasDevueltasFila = [];
+                        foreach (($os['hojas_servicio'] ?? []) as $hDevCheck) {
+                            if (strtolower(trim((string)($hDevCheck['estado_revision_recepcion'] ?? ''))) === 'devuelta') {
+                                $hojasDevueltasFila[] = $hDevCheck;
+                            }
+                        }
+                        $tieneRecepcionDevueltaFila = !empty($hojasDevueltasFila);
+                        $primeraHojaDevueltaFila = $hojasDevueltasFila[0] ?? null;
 
                         // Gate duro: La O/S debe estar formalmente aprobada (o en flujo operativo posterior)
                         $esOSAprobada = esOrdenServicioAprobada($os['estado'] ?? null);
@@ -519,9 +577,9 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                     <?php elseif (!$esFinalizadaOArchivo): ?>
                                         <button type="button"
                                                 onclick="abrirModalPeriodoContrato(<?= $os['id'] ?>)"
-                                                style="background: #F9FAFB; color: #6B7280; border: 1px dashed #D1D5DB; font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 6px; margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;"
-                                                title="Definir período mensual / contrato largo">
-                                            <i class="fa-regular fa-calendar-plus"></i> Período
+                                                style="background: #F9FAFB; color: #374151; border: 1px dashed #9CA3AF; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px; margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;"
+                                                title="Configurar período y activar, desactivar o agregar productos de la O/S">
+                                            <i class="fa-solid fa-sliders"></i> Período / Productos
                                         </button>
                                     <?php endif; ?>
                                 </div>
@@ -604,6 +662,20 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                             <span class="badge-premium badge-hoja-aprobada">
                                                 <i class="fa-solid fa-file-circle-check"></i> <?= $cantHojas ?> Hoja(s) Registrada(s)
                                             </span>
+                                            <?php if ($tieneRecepcionDevueltaFila):
+                                                $motDevFila = trim((string)($primeraHojaDevueltaFila['motivo_devolucion_recepcion'] ?? ''));
+                                            ?>
+                                                <div style="margin-top: 5px;">
+                                                    <span class="badge-premium" style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5;" title="<?= htmlspecialchars($motDevFila ?: 'Devuelta por Operaciones para corrección', ENT_QUOTES, 'UTF-8') ?>">
+                                                        <i class="fa-solid fa-rotate-left"></i> Recepción Devuelta (<?= count($hojasDevueltasFila) ?>)
+                                                    </span>
+                                                    <?php if ($motDevFila !== ''): ?>
+                                                        <div style="font-size: 11.5px; color: #991b1b; margin-top: 3px; line-height: 1.3; max-width: 260px;">
+                                                            <?= htmlspecialchars(mb_strimwidth($motDevFila, 0, 90, '...'), ENT_QUOTES, 'UTF-8') ?>
+                                                        </div>
+                                                    <?php endif; ?>
+                                                </div>
+                                            <?php endif; ?>
                                         <?php endif; ?>
                                     </div>
                                 </div>
@@ -648,6 +720,13 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                 Abrir
                                             </button>
                                         <?php else: ?>
+                                            <?php if ($tieneRecepcionDevueltaFila && !empty($primeraHojaDevueltaFila['id'])): ?>
+                                                <button type="button" class="btn-cycsa btn-cycsa-danger"
+                                                        onclick="abrirModalDatosRecepcion(<?= (int)$os['id'] ?>, '<?= htmlspecialchars(addslashes($os['codigo_os']), ENT_QUOTES, 'UTF-8') ?>', <?= (int)$primeraHojaDevueltaFila['id'] ?>)"
+                                                        title="Abrir Datos de Recepción para corregir lo devuelto por Operaciones">
+                                                    <i class="fa-solid fa-rotate-left"></i> Corregir Recepción
+                                                </button>
+                                            <?php endif; ?>
                                             <button type="button" class="btn-cycsa btn-cycsa-secondary" onclick="abrirModalOpcionesOS(<?= (int)$os['id'] ?>)" title="Abrir ventana con detalles, hojas RT-FM-13 y otras opciones">
                                                 Abrir (<?= $cantHojas ?>)
                                             </button>
@@ -676,7 +755,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                     </a>
                                                 </li>
                                                 <li>
-                                                    <button type="button" class="dropdown-item py-2" onclick="abrirModalPeriodoContrato(<?= $os['id'] ?>)">
+                                                    <button type="button" class="dropdown-item py-2" onclick="abrirModalPeriodoContrato(<?= $os['id'] ?>, 'productos')">
+                                                        <i class="fa-solid fa-flask-vial me-2 text-primary"></i> Productos (Desactivar / Activar / Agregar)
+                                                    </button>
+                                                </li>
+                                                <li>
+                                                    <button type="button" class="dropdown-item py-2" onclick="abrirModalPeriodoContrato(<?= $os['id'] ?>, 'periodo')">
                                                         <i class="fa-solid fa-calendar-days me-2 text-primary"></i> Configurar Período / Contrato Largo
                                                     </button>
                                                 </li>
@@ -830,7 +914,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                         <?php endif; ?>
                                                         <?php if (!$esFinalizadaOArchivo): ?>
                                                             <button type="button" onclick="abrirModalPeriodoContrato(<?= $os['id'] ?>)" class="btn-cycsa btn-cycsa-secondary" style="min-height:28px; padding:3px 9px; font-size:11.5px;">
-                                                                <i class="fa-solid fa-calendar-check text-primary"></i> Configurar Período
+                                                                <i class="fa-solid fa-sliders text-primary"></i> Período / Productos
                                                             </button>
                                                         <?php endif; ?>
                                                     </span>
@@ -1050,8 +1134,11 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                             $totMuestrasH = (int)($hItem['total_muestras'] ?? 0);
                                                             $recCompletasH = (int)($hItem['recepcion_muestras_completas'] ?? 0);
                                                             $recAlDiaH = ($totMuestrasH > 0 && $recCompletasH >= $totMuestrasH);
+                                                            $estRevRecH = strtolower(trim((string)($hItem['estado_revision_recepcion'] ?? (!empty($hItem['recepcion_completa']) ? 'aprobada' : 'borrador'))));
+                                                            $esDevueltaRecH = ($estRevRecH === 'devuelta');
+                                                            $motDevRecH = trim((string)($hItem['motivo_devolucion_recepcion'] ?? ''));
                                                             ?>
-                                                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                                                            <div style="background:<?= $esDevueltaRecH ? '#fef2f2' : '#f8fafc' ?>; border:1px solid <?= $esDevueltaRecH ? '#fca5a5' : '#e2e8f0' ?>; border-radius:8px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                                                                 <div>
                                                                     <div style="font-size:13px; font-weight:700; color:var(--cycsa-azul); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                                                                         <i class="fa-solid fa-file-invoice"></i> <?= htmlspecialchars($hItem['codigo_documento'] ?? 'CYCSA-RT-FM-13') ?> 
@@ -1059,6 +1146,19 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                                         <?php if (!empty($hItem['descripcion_ensayo'])): ?>
                                                                             <span class="badge" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; font-size:11px; font-weight:600;">
                                                                                 <i class="fa-solid fa-flask"></i> <?= htmlspecialchars($hItem['descripcion_ensayo']) ?>
+                                                                            </span>
+                                                                        <?php endif; ?>
+                                                                        <?php if ($esDevueltaRecH): ?>
+                                                                            <span class="badge" style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; font-size:10.5px; font-weight:700;">
+                                                                                <i class="fa-solid fa-rotate-left"></i> Devuelta por Operaciones
+                                                                            </span>
+                                                                        <?php elseif ($estRevRecH === 'en_revision'): ?>
+                                                                            <span class="badge" style="background:#e0e7ff; color:#3730a3; border:1px solid #a5b4fc; font-size:10.5px; font-weight:700;">
+                                                                                <i class="fa-solid fa-hourglass-half"></i> En revisión
+                                                                            </span>
+                                                                        <?php elseif ($estRevRecH === 'aprobada'): ?>
+                                                                            <span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #bbf7d0; font-size:10.5px; font-weight:700;">
+                                                                                <i class="fa-solid fa-shield-check"></i> Recepción aprobada
                                                                             </span>
                                                                         <?php endif; ?>
                                                                         <?php if ($reqDatosRecH && $totMuestrasH > 0): ?>
@@ -1076,6 +1176,11 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                                             </span>
                                                                         <?php endif; ?>
                                                                     </div>
+                                                                    <?php if ($esDevueltaRecH): ?>
+                                                                        <div style="font-size:12px; color:#991b1b; background:#ffffff; border:1px solid #fecaca; border-radius:6px; padding:5px 9px; margin-top:5px;">
+                                                                            <strong>Motivo de devolución:</strong> <?= htmlspecialchars($motDevRecH !== '' ? $motDevRecH : 'Revise los datos de recepción y reenvíe a revisión.', ENT_QUOTES, 'UTF-8') ?>
+                                                                        </div>
+                                                                    <?php endif; ?>
                                                                     <div style="font-size:11.5px; color:#64748b; margin-top:3px;">
                                                                         <i class="fa-solid fa-vials"></i> <?= $totMuestrasH ?> espécimen(es) • 
                                                                         <i class="fa-regular fa-clock"></i> <?= !empty($hItem['fecha_hora_toma_muestra']) ? date('d/m/Y H:i', strtotime($hItem['fecha_hora_toma_muestra'])) : (!empty($hItem['fecha_creacion']) ? date('d/m/Y H:i', strtotime($hItem['fecha_creacion'])) : 'N/A') ?>
@@ -1083,10 +1188,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                                 </div>
                                                                 <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                                                                     <?php if ($reqDatosRecH): ?>
-                                                                        <button type="button" class="btn-cycsa <?= $recAlDiaH ? 'btn-cycsa-secondary' : 'btn-cycsa-primary' ?>" style="min-height:32px; padding:4px 10px; font-size:12px;"
+                                                                        <button type="button" class="btn-cycsa <?= $esDevueltaRecH ? 'btn-cycsa-danger' : ($recAlDiaH ? 'btn-cycsa-secondary' : 'btn-cycsa-primary') ?>" style="min-height:32px; padding:4px 10px; font-size:12px;"
                                                                                 onclick="abrirModalDatosRecepcion(<?= $os['id'] ?>, '<?= htmlspecialchars(addslashes($os['codigo_os'])) ?>', <?= $hItem['id'] ?>)"
-                                                                                title="Llenar / revisar casillas de Recepción de esta RT-FM-13">
-                                                                            <i class="fa-solid fa-table-list"></i> Datos Recepción
+                                                                                title="<?= $esDevueltaRecH ? 'Corregir los datos de Recepción devueltos por Operaciones' : 'Llenar / revisar casillas de Recepción de esta RT-FM-13' ?>">
+                                                                            <i class="fa-solid <?= $esDevueltaRecH ? 'fa-rotate-left' : 'fa-table-list' ?>"></i> <?= $esDevueltaRecH ? 'Corregir Recepción' : 'Datos Recepción' ?>
                                                                         </button>
                                                                     <?php endif; ?>
                                                                     <?php if (!$esFinalizadaOArchivo): ?>
@@ -1135,7 +1240,9 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                 <?php endif; ?>
                                             </div>
 
-                                            <!-- TARJETA 4: ENSAYOS E INFORMES PARA CLIENTE (ATENCIÓN AL CLIENTE / RECEPCIÓN) -->
+                                            <!-- TARJETA 4: ENSAYOS E INFORMES PARA CLIENTE (DESACTIVADA EN VISTA DE O/S POR REGLA OPERATIVA) -->
+                                            <?php $mostrarTarjetaInformesEnOS = false; ?>
+                                            <?php if ($mostrarTarjetaInformesEnOS): ?>
                                             <div class="tarjeta-detalle-os">
                                                 <div class="tarjeta-detalle-titulo" style="display:flex; justify-content:space-between; align-items:center;">
                                                     <span><i class="fa-solid fa-file-contract"></i> 4. Ensayos e Informes para Cliente</span>
@@ -1231,6 +1338,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                                     </div>
                                                 <?php endif; ?>
                                             </div>
+                                            <?php endif; ?>
 
                                         </div>
 
@@ -1259,14 +1367,50 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             </tbody>
         </table>
     </div>
+    </div><!-- /oculto en modo vista única O/S -->
 
-    <!-- PLANTILLAS DE PANELES POR O/S (SE CARGAN EN LA VENTANA MODAL AL PULSAR "ABRIR") -->
+    <!-- PLANTILLAS DE PANELES POR O/S (SE CARGAN EN PANTALLA COMPLETA AL ABRIR LA O/S) -->
     <?php foreach ($osPanelTemplates as $tplHtml): ?>
         <?= $tplHtml ?>
     <?php endforeach; ?>
 
-    <!-- VENTANA MODAL SOBRIA DE DETALLES Y OPCIONES DE LA ORDEN DE SERVICIO -->
-    <div id="modalOpcionesOS" class="cy-os-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalOpcionesOSTitulo" onclick="if (event.target === this) cerrarModalOpcionesOS()">
+    <?php if ($modoVistaUnicaOS): ?>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <a href="/Cycsa/publico/ordenes-servicio" class="btn-cycsa btn-cycsa-secondary" style="display:inline-flex; align-items:center; gap:7px; text-decoration:none;">
+            <i class="fa-solid fa-arrow-left"></i> Volver a Órdenes de Servicio
+        </a>
+        <span class="cy-meta" style="font-size:12.5px;">Gestión integral de la Orden de Servicio · Vista a pantalla completa</span>
+    </div>
+    <?php if (!empty($hojasDevueltasGlobalOS)): ?>
+    <div id="alerta-recepcion-devuelta-vista-unica" class="mb-3" style="background:#fef2f2; border:1.5px solid #fca5a5; border-left:5px solid #dc2626; border-radius:10px; padding:12px 16px;">
+        <div style="font-size:13.5px; font-weight:700; color:#991b1b; margin-bottom:8px;">
+            <i class="fa-solid fa-rotate-left me-1"></i> Recepción devuelta por Operaciones para corrección (<?= count($hojasDevueltasGlobalOS) ?>)
+        </div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+            <?php foreach ($hojasDevueltasGlobalOS as $hdAlertUnica): ?>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#ffffff; border:1px solid #fecaca; border-radius:8px; padding:9px 12px; font-size:12.5px;">
+                <div>
+                    <span class="cy-pill cy-pill-danger me-1">Devuelta</span>
+                    <strong>Hoja Reg: <?= htmlspecialchars($hdAlertUnica['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong>
+                    <div style="color:#991b1b; margin-top:3px;">
+                        <strong>Observación:</strong> <?= htmlspecialchars($hdAlertUnica['motivo'] !== '' ? $hdAlertUnica['motivo'] : 'Corregir datos de recepción y reenviar a revisión.', ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                </div>
+                <button type="button"
+                        class="btn-cycsa btn-cycsa-danger"
+                        style="font-size:12px; padding:6px 13px; white-space:nowrap;"
+                        onclick="abrirModalDatosRecepcion(<?= (int)$hdAlertUnica['id_os'] ?>, '<?= htmlspecialchars(addslashes($hdAlertUnica['codigo_os']), ENT_QUOTES, 'UTF-8') ?>', <?= (int)$hdAlertUnica['id_hoja'] ?>)">
+                    <i class="fa-solid fa-pen-to-square"></i> Corregir Recepción
+                </button>
+            </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+    <?php endif; ?>
+
+    <!-- VENTANA / PANTALLA COMPLETA DE DETALLES Y OPCIONES DE LA ORDEN DE SERVICIO -->
+    <div id="modalOpcionesOS" class="cy-os-modal-backdrop<?= $modoVistaUnicaOS ? ' cy-os-page-mode is-open' : '' ?>" role="<?= $modoVistaUnicaOS ? 'region' : 'dialog' ?>" <?= $modoVistaUnicaOS ? '' : 'aria-modal="true" onclick="if (event.target === this) cerrarModalOpcionesOS()"' ?> aria-labelledby="modalOpcionesOSTitulo">
         <div class="cy-os-modal-dialog">
             <div class="cy-os-modal-head">
                 <div>
@@ -1280,15 +1424,26 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 <div class="cy-os-modal-head-right">
                     <a href="#" id="modalOpcionesOSBtnDetalle" class="btn-cycsa btn-cycsa-secondary">Ver FM-39</a>
                     <a href="#" id="modalOpcionesOSBtnPdf" target="_blank" class="btn-cycsa btn-cycsa-secondary">PDF</a>
+                    <button type="button" id="modalOpcionesOSBtnProductos" class="btn-cycsa btn-cycsa-secondary" title="Activar, desactivar o agregar productos y ajustar período de esta O/S">
+                        <i class="fa-solid fa-flask-vial"></i> Productos / Período
+                    </button>
                     <a href="#" id="modalOpcionesOSBtnEditar" class="btn-cycsa btn-cycsa-secondary">Editar O/S</a>
                     <a href="#" id="modalOpcionesOSBtnOps" class="btn-cycsa btn-cycsa-secondary">Operaciones</a>
-                    <button type="button" class="cy-os-modal-close" onclick="cerrarModalOpcionesOS()" aria-label="Cerrar ventana">&times;</button>
+                    <?php if (!$modoVistaUnicaOS): ?>
+                        <button type="button" class="cy-os-modal-close" onclick="cerrarModalOpcionesOS()" aria-label="Cerrar ventana">&times;</button>
+                    <?php endif; ?>
                 </div>
             </div>
             <div class="cy-os-modal-body" id="modalOpcionesOSBody"></div>
             <div class="cy-os-modal-foot">
                 <div class="cy-meta" id="modalOpcionesOSFootInfo"></div>
-                <button type="button" class="btn-cycsa btn-cycsa-secondary" onclick="cerrarModalOpcionesOS()">Cerrar</button>
+                <?php if ($modoVistaUnicaOS): ?>
+                    <a href="/Cycsa/publico/ordenes-servicio" class="btn-cycsa btn-cycsa-secondary" style="text-decoration:none;">
+                        <i class="fa-solid fa-arrow-left me-1"></i> Volver a Órdenes de Servicio
+                    </a>
+                <?php else: ?>
+                    <button type="button" class="btn-cycsa btn-cycsa-secondary" onclick="cerrarModalOpcionesOS()">Cerrar</button>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -1317,12 +1472,57 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 </div>
             </div>
             <div class="rtfm13-header-right">
+                <button type="button" id="hs_btn_toggle_ref_os" onclick="toggleReferenciaOSRTFM13()" class="rtfm13-btn-ref-toggle" title="Mostrar u ocultar el panel lateral de Referencia O/S">
+                    <i class="fa-solid fa-sidebar"></i> <span id="hs_btn_toggle_ref_os_lbl">Ver Referencia O/S</span>
+                </button>
                 <button type="button" onclick="cerrarModalHojaSolicitud()" class="rtfm13-btn-close" title="Cerrar modal (Esc)">&times;</button>
             </div>
         </div>
 
+        <!-- BARRA CONTEXTUAL O/S (RESUMEN RÁPIDO + ACCESOS DIRECTOS ANEXO/PDF) -->
+        <div id="hs_context_strip" class="rtfm13-context-strip" style="display:none;">
+            <div class="rtfm13-context-meta">
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-building text-muted"></i> <strong id="hs_ctx_cliente">--</strong></span>
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-helmet-safety text-muted"></i> <span id="hs_ctx_proyecto">--</span></span>
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-calendar-check text-muted"></i> <span id="hs_ctx_vigencia" style="font-weight:600; color:#1F3864;">--</span></span>
+            </div>
+            <div class="rtfm13-context-actions">
+                <button type="button" id="hs_ctx_btn_anexo" onclick="abrirModalVerAnexoCotizacionHS()" class="rtfm13-mini-btn primary" style="display:none;">
+                    <i class="fa-solid fa-file-contract"></i> Ver Anexo Técnico
+                </button>
+                <a id="hs_ctx_link_pdf" href="#" target="_blank" class="rtfm13-mini-btn" style="display:none;">
+                    <i class="fa-solid fa-file-pdf" style="color:#dc2626;"></i> PDF Cotización
+                </a>
+                <button type="button" onclick="abrirModalAmpliarPeriodoProductosHS()" class="rtfm13-mini-btn">
+                    <i class="fa-solid fa-calendar-plus"></i> Período / Productos
+                </button>
+            </div>
+        </div>
+
+        <!-- BARRA DE NAVEGACIÓN POR 3 PESTAÑAS -->
+        <div id="hs_stepper_bar" class="rtfm13-stepper-bar" style="display:none;">
+            <div class="rtfm13-stepper-nav" role="tablist">
+                <button type="button" class="rtfm13-step-btn active" data-step="1" onclick="cambiarTabRTFM13(1)">
+                    <span class="rtfm13-step-num">1</span>
+                    <span>Datos Generales y Muestra</span>
+                </button>
+                <button type="button" class="rtfm13-step-btn" data-step="2" onclick="cambiarTabRTFM13(2)">
+                    <span class="rtfm13-step-num">2</span>
+                    <span>Muestras y Productos</span>
+                    <span id="hs_step_muestras_pill" class="rtfm13-step-pill">0</span>
+                </button>
+                <button type="button" class="rtfm13-step-btn" data-step="3" onclick="cambiarTabRTFM13(3)">
+                    <span class="rtfm13-step-num">3</span>
+                    <span>Parámetros, Observaciones y Firmas</span>
+                </button>
+            </div>
+            <button type="button" id="hs_btn_vista_completa" onclick="toggleVistaCompletaRTFM13()" class="rtfm13-mini-btn" title="Alternar entre vista por 3 pestañas o todo en una sola página">
+                <i class="fa-solid fa-table-rows"></i> <span>Ver todo</span>
+            </button>
+        </div>
+
         <!-- CUERPO PRINCIPAL CON SCROLL INDEPENDIENTE (VIEWPORT FLUIDO) -->
-        <div class="rtfm13-body-scroll">
+        <div class="rtfm13-body-scroll" id="rtfm13_body_scroll">
         
         <div id="loading-hoja-solicitud" style="text-align:center; padding: 60px 20px; display:none;">
             <i class="fa-solid fa-spinner fa-spin" style="font-size:38px; color:var(--rtfm13-azul);"></i>
@@ -1349,7 +1549,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         <!-- ALERTA DE ALCANCE / VIGENCIA MENSUAL (2.13 / 2.14) -->
         <div id="hs_alerta_alcance_mensual" style="display:none; margin-bottom:14px; padding:12px 16px; border-radius:8px; font-size:13px;"></div>
 
-        <div id="wrapper-split-rt-fm-13" class="rtfm13-split-layout" style="display:none;">
+        <div id="wrapper-split-rt-fm-13" class="rtfm13-split-layout ref-collapsed" style="display:none;">
             
             <!-- PANEL LATERAL IZQUIERDO: REFERENCIA VISUAL DE LA ORDEN DE SERVICIO (SOLO LECTURA) -->
             <div class="rtfm13-sidebar-ref">
@@ -1380,6 +1580,32 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     <button type="button" onclick="abrirModalAmpliarPeriodoProductosHS()" style="margin-top:8px; width:100%; padding:6px 10px; background:#eff6ff; border:1px solid #93c5fd; color:#1F3864; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
                         <i class="fa-solid fa-calendar-plus"></i> Ampliar Período / Productos
                     </button>
+                </div>
+
+                <!-- Cotización PDF y Anexo Técnico (Consulta rápida al llenar RT-FM-13) -->
+                <div id="ref_os_anexo_cot_box" style="display:none; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-top:10px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
+                        <span style="font-size:11px; font-weight:700; color:#1F3864; text-transform:uppercase; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-file-shield"></i> Cotización y Anexo
+                        </span>
+                        <span id="ref_os_anexo_badge" style="font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; background:#e0f2fe; color:#0369a1;">PDF</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        <button type="button" id="ref_os_btn_ver_anexo" onclick="abrirModalVerAnexoCotizacionHS()" style="width:100%; padding:6px 10px; background:#1F3864; border:1px solid #1F3864; color:#ffffff; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; display:none; align-items:center; justify-content:center; gap:6px;">
+                            <i class="fa-solid fa-file-contract"></i> Ver Anexo Técnico
+                        </button>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <a id="ref_os_link_cot_pdf" href="#" target="_blank" style="flex:1; padding:5px 8px; background:#f8fafc; border:1px solid #cbd5e1; color:#1F3864; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-align:center;">
+                                <i class="fa-solid fa-file-pdf" style="color:#dc2626;"></i> PDF Cotización
+                            </a>
+                            <a id="ref_os_link_anexo_tab" href="#" target="_blank" style="flex:1; padding:5px 8px; background:#f8fafc; border:1px solid #cbd5e1; color:#334155; border-radius:6px; font-size:11px; font-weight:600; text-decoration:none; display:none; align-items:center; justify-content:center; gap:5px; text-align:center;">
+                                <i class="fa-solid fa-up-right-from-square"></i> Anexo aparte
+                            </a>
+                        </div>
+                        <a id="ref_os_link_cot_adjunto" href="#" target="_blank" style="width:100%; padding:5px 8px; background:#f8fafc; border:1px dashed #94a3b8; color:#334155; border-radius:6px; font-size:11px; font-weight:600; text-decoration:none; display:none; align-items:center; justify-content:center; gap:5px;">
+                            <i class="fa-solid fa-paperclip"></i> Ver archivo adjunto de cotización
+                        </a>
+                    </div>
                 </div>
 
                 <!-- Logística de Campo si aplica -->
@@ -1423,21 +1649,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 <input type="hidden" name="id_hoja" id="hs_id_hoja" value="0">
                 <input type="hidden" name="id_detalle_cotizacion" id="id_detalle_cotizacion_modal" value="">
 
-                <!-- RESUMEN COMPACTO DE MUESTRAS (SIN FORZAR 1 SOLO PRODUCTO POR HOJA) -->
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 14px; margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px;">
-                    <div style="font-size:12.5px; color:#334155;">
-                        <i class="fa-solid fa-layer-group text-primary me-1"></i>
-                        <strong>Hoja multi-muestra:</strong> Registre todas las muestras aquí y defina a qué producto/ensayo de la O/S va cada muestra por fila o después en <strong>Datos de Recepción</strong>.
-                    </div>
-                    <span id="hs_ensayo_muestras_count_pill" class="rtfm13-ensayo-pill">
-                        <i class="fa-solid fa-vials text-primary"></i> <span id="hs_cnt_especimenes_label">0 especímenes</span>
-                    </span>
-                </div>
+                <!-- ===========================================================
+                     PESTAÑA 1: DATOS GENERALES, CLIENTE Y DATOS DE LA MUESTRA
+                     =========================================================== -->
+                <div class="rtfm13-tab-panel active" data-rtfm13-tab="1">
 
                 <!-- 1. METADATOS Y CONTROL INTERNO -->
                 <div class="rtfm13-section-card">
                     <div class="rtfm13-section-header">
-                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-clipboard-check"></i> A rellenar por el laboratorio (Control Interno)</h4>
+                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-clipboard-check"></i> Control Interno del Laboratorio</h4>
                         <span class="badge bg-light text-muted border font-monospace" style="font-size:11px;">Trazabilidad Interna</span>
                     </div>
                     <div class="rtfm13-grid-3">
@@ -1494,7 +1714,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 <!-- 3. DATOS DE LA MUESTRA -->
                 <div class="rtfm13-section-card">
                     <div class="rtfm13-section-header">
-                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-flask-vial"></i> 1. Datos de la Muestra (1.1 y 1.2)</h4>
+                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-flask-vial"></i> 2. Datos de la Muestra (1.1 y 1.2)</h4>
                     </div>
                     <div class="rtfm13-form-group" style="margin-bottom: 12px;">
                         <label>1.1 Denominación-Descripción e Identificación de la Muestra &mdash; Naturaleza de la muestra:</label>
@@ -1505,6 +1725,27 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                 </label>
                             <?php endforeach; ?>
                         </div>
+                    </div>
+
+                    <!-- TIPO DE INFORME POR PRODUCTO/ENSAYO DESDE RT-FM-13: ACREDITADO (PJLA) VS NO ACREDITADO -->
+                    <div id="hs_bloque_acreditacion_productos" style="margin-bottom: 14px; padding: 11px 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #1F3864; border-radius: 8px;">
+                        <input type="hidden" name="acreditacion_productos_json" id="hs_acreditacion_productos_json" value="">
+                        <input type="hidden" name="es_acreditado" id="hs_es_acreditado_hidden" value="0">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                            <div>
+                                <div style="font-size: 12.5px; font-weight: 700; color: #1F3864;">
+                                    <i class="fa-solid fa-certificate me-1"></i> Acreditación PJLA #134013 por Producto / Ensayo (CYCSA-RT-FM-22)
+                                </div>
+                                <div style="font-size: 11px; color: #475569; margin-top: 2px;">
+                                    Marque cuáles ensayos salen con el <strong>formato oficial acreditado (sello PJLA)</strong> y cuáles con el <strong>formato clásico sin logo</strong>.
+                                </div>
+                            </div>
+                            <div id="hs_acred_acciones_rapidas" style="display: none; gap: 6px; flex-wrap: wrap;">
+                                <button type="button" onclick="seleccionarTodosAcreditacionHS(true)" style="padding: 3px 9px; font-size: 11px; font-weight: 700; border-radius: 5px; border: 1px solid #86efac; background: #f0fdf4; color: #166534; cursor: pointer;">Marcar todos</button>
+                                <button type="button" onclick="seleccionarTodosAcreditacionHS(false)" style="padding: 3px 9px; font-size: 11px; font-weight: 700; border-radius: 5px; border: 1px solid #cbd5e1; background: #ffffff; color: #475569; cursor: pointer;">Ninguno</button>
+                            </div>
+                        </div>
+                        <div id="hs_lista_acreditacion_productos" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px;"></div>
                     </div>
                     <div class="rtfm13-grid-3">
                         <div class="rtfm13-form-group">
@@ -1531,22 +1772,34 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     </div>
                 </div>
 
+                </div><!-- /PESTAÑA 1 -->
+
+                <!-- ===========================================================
+                     PESTAÑA 2: MUESTRAS Y PRODUCTOS (ESPACIO AMPLIO)
+                     =========================================================== -->
+                <div class="rtfm13-tab-panel" data-rtfm13-tab="2">
+
                 <!-- 4. IDENTIFICACIONES PROPIAS (TABLA DINÁMICA DE ESPECÍMENES) -->
                 <div class="rtfm13-section-card">
                     <div class="rtfm13-section-header">
-                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-list-ol"></i> 2. Identificaciones Propias de la Muestra</h4>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <h4 class="rtfm13-section-title"><i class="fa-solid fa-list-ol"></i> 3. Identificaciones Propias de la Muestra</h4>
+                            <span id="hs_ensayo_muestras_count_pill" class="rtfm13-ensayo-pill">
+                                <i class="fa-solid fa-vials"></i> <span id="hs_cnt_especimenes_label">0 especímenes</span>
+                            </span>
+                        </div>
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                             <input type="hidden" name="prefijo_seleccionado" id="hs_prefijo_seleccionado" value="MC">
-                            <div class="rtfm13-prefix-segmented" style="background:#f1f5f9; border:1.5px solid #cbd5e1; padding:3px 6px; border-radius:8px; display:inline-flex; align-items:center; gap:5px;">
-                                <span class="label" style="font-size:11px; font-weight:700; color:#475569; padding:0 4px;"><i class="fa-solid fa-tag me-1"></i>Tipo Muestra:</span>
-                                <button type="button" id="btn_prefijo_mc" onclick="seleccionarPrefijoMuestraModal('MC')" class="rtfm13-prefix-btn active" style="cursor:pointer; padding:4px 10px; border-radius:6px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:5px; border:1.5px solid #0284c7; background:#0284c7; color:#ffffff;">
+                            <div class="rtfm13-prefix-segmented">
+                                <span class="label"><i class="fa-solid fa-tag me-1"></i>Tipo:</span>
+                                <button type="button" id="btn_prefijo_mc" onclick="seleccionarPrefijoMuestraModal('MC')" class="rtfm13-prefix-btn active">
                                     <i class="fa-solid fa-truck-pickup"></i> MC (Campo)
                                 </button>
-                                <button type="button" id="btn_prefijo_ms" onclick="seleccionarPrefijoMuestraModal('MS')" class="rtfm13-prefix-btn" style="cursor:pointer; padding:4px 10px; border-radius:6px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:5px; border:1.5px solid #cbd5e1; background:#ffffff; color:#475569;">
+                                <button type="button" id="btn_prefijo_ms" onclick="seleccionarPrefijoMuestraModal('MS')" class="rtfm13-prefix-btn">
                                     <i class="fa-solid fa-flask"></i> MS (Sede/Lab)
                                 </button>
                             </div>
-                            <button type="button" class="btn-cycsa btn-cycsa-primary" style="padding:6px 16px; font-size:12.5px;" onclick="agregarFilaMuestraModal()">
+                            <button type="button" class="btn-cycsa btn-cycsa-primary" style="padding:6px 14px; font-size:12.5px; background:#1F3864; border-color:#1F3864;" onclick="agregarFilaMuestraModal()">
                                 <i class="fa-solid fa-plus"></i> Agregar Muestra
                             </button>
                         </div>
@@ -1556,6 +1809,20 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 
                     <?php include dirname(__DIR__, 2) . '/HojasServicio/Vistas/partials/distribuidor_muestras_productos_rtfm13.php'; ?>
 
+                    <!-- Filtro rápido de la tabla de muestras por producto o texto -->
+                    <div class="rtfm13-samples-filterbar">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+                            <div style="position:relative; min-width:200px; flex:1; max-width:300px;">
+                                <i class="fa-solid fa-magnifying-glass" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:12px;"></i>
+                                <input type="text" id="hs_filtro_texto_muestras" oninput="filtrarTablaMuestrasRTFM13()" placeholder="Filtrar por código o ubicación..." style="width:100%; padding:5px 10px 5px 30px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:#fff;">
+                            </div>
+                            <select id="hs_filtro_prod_muestras" onchange="filtrarTablaMuestrasRTFM13()" style="min-width:220px; max-width:360px; padding:5px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:#fff; color:#0f172a;">
+                                <option value="">Todos los productos asignados</option>
+                            </select>
+                        </div>
+                        <div id="hs_filtro_muestras_info" style="font-size:12px; color:#64748b; font-weight:600;"></div>
+                    </div>
+
                     <div class="rtfm13-table-wrap">
                         <table class="rtfm13-table-muestras" id="hs-tabla-muestras">
                             <thead>
@@ -1563,10 +1830,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                     <th style="width:36px; text-align:center;">
                                         <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas las muestras para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                                     </th>
-                                    <th style="width:18%;"><i class="fa-solid fa-barcode me-1 text-primary"></i> # Muestra / Código</th>
-                                    <th style="width:24%;"><i class="fa-solid fa-location-dot me-1 text-primary"></i> Ubicación / Identificación</th>
-                                    <th style="width:16%;"><i class="fa-solid fa-calendar-days me-1 text-primary"></i> Observaciones / Edad</th>
-                                    <th style="width:25%;"><i class="fa-solid fa-flask-vial me-1 text-primary"></i> Producto / Ensayo Destino</th>
+                                    <th style="width:18%;"><i class="fa-solid fa-barcode me-1"></i> # Muestra / Código</th>
+                                    <th style="width:24%;"><i class="fa-solid fa-location-dot me-1"></i> Ubicación / Identificación</th>
+                                    <th style="width:16%;"><i class="fa-solid fa-calendar-days me-1"></i> Observaciones / Edad</th>
+                                    <th style="width:25%;"><i class="fa-solid fa-flask-vial me-1"></i> Producto / Ensayo Destino</th>
                                     <th style="width:86px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
                                     <th style="width:5%; text-align:center;"><i class="fa-solid fa-trash me-1"></i></th>
                                 </tr>
@@ -1578,10 +1845,17 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     </div>
                 </div>
 
+                </div><!-- /PESTAÑA 2 -->
+
+                <!-- ===========================================================
+                     PESTAÑA 3: PARÁMETROS, OBSERVACIONES Y FIRMAS
+                     =========================================================== -->
+                <div class="rtfm13-tab-panel" data-rtfm13-tab="3">
+
                 <!-- 5. ANÁLISIS REQUERIDOS (CHECKBOXES) -->
                 <div class="rtfm13-section-card">
                     <div class="rtfm13-section-header">
-                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-vial"></i> 3. Parámetros Solicitados</h4>
+                        <h4 class="rtfm13-section-title"><i class="fa-solid fa-vial"></i> 4. Parámetros Solicitados</h4>
                     </div>
                     
                     <div class="rtfm13-grid-2">
@@ -1718,6 +1992,8 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                         </span>
                     </div>
                 </div>
+
+                </div><!-- /PESTAÑA 3 -->
             </form>
         </div>
         </div>
@@ -1725,14 +2001,22 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         <!-- FOOTER STICKY INFERIOR FLOTANTE SIEMPRE VISIBLE -->
         <div class="rtfm13-footer-sticky">
             <div class="rtfm13-footer-left">
-                <i class="fa-solid fa-file-invoice text-primary" style="font-size:18px;"></i>
+                <i class="fa-solid fa-file-invoice" style="font-size:17px; color:#1F3864;"></i>
                 <div>
-                    <span>CYCSA-RT-FM-13 · Especímenes en hoja: <strong id="hs_footer_cant_muestras" class="text-primary font-monospace" style="font-size:14px;">0</strong></span>
+                    <span>Especímenes: <strong id="hs_footer_cant_muestras" class="font-monospace" style="font-size:14px; color:#1F3864;">0</strong></span>
                     <span class="mx-2 text-muted">|</span>
                     <span>O/S: <strong id="hs_footer_os_code" class="font-monospace text-dark">--</strong></span>
+                    <span class="mx-2 text-muted">|</span>
+                    <span id="hs_footer_step_label" style="font-weight:600; color:#475569;">Paso 1 de 3</span>
                 </div>
             </div>
             <div class="rtfm13-footer-right">
+                <button type="button" id="hs_btn_step_prev" class="rtfm13-btn-action rtfm13-btn-step" onclick="navegarTabRTFM13(-1)" style="display:none;">
+                    <i class="fa-solid fa-arrow-left"></i> Anterior
+                </button>
+                <button type="button" id="hs_btn_step_next" class="rtfm13-btn-action rtfm13-btn-step" onclick="navegarTabRTFM13(1)">
+                    Siguiente <i class="fa-solid fa-arrow-right"></i>
+                </button>
                 <button type="button" class="rtfm13-btn-action rtfm13-btn-cancel" onclick="cerrarModalHojaSolicitud()">
                     <i class="fa-solid fa-xmark"></i> Cancelar
                 </button>
@@ -1751,75 +2035,195 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 <!-- =========================================================================
      MODAL DE CAPTURA DE DATOS DE RECEPCIÓN POR RT-FM-13 Y SUS N MUESTRAS
      ========================================================================= -->
-<div id="modalDatosRecepcion" class="modal-premium" style="display:none; position:fixed; z-index:9998; inset:0; width:100vw; height:100vh; overflow:hidden; background:#ffffff; padding:0;">
-    <div class="modal-premium-content" style="width:100%; max-width:none; height:100vh; max-height:100vh; background:#fff; margin:0; border-radius:0; overflow:hidden; box-shadow:none; display:flex; flex-direction:column; border:none;">
-        <div style="background:#ffffff; color:#0f172a; border-bottom:1px solid #e2e8f0; padding:16px 28px; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+<div id="modalDatosRecepcion" class="modal-premium" style="display:none; position:fixed; z-index:9998; inset:0; width:100vw; height:100vh; overflow:hidden; background:#f8fafc; padding:0;">
+    <div class="modal-premium-content" style="width:100%; max-width:none; height:100vh; max-height:100vh; background:#f8fafc; margin:0; border-radius:0; overflow:hidden; box-shadow:none; display:flex; flex-direction:column; border:none;">
+        <div class="rec-modal-header">
             <div style="display:flex; align-items:center; gap:12px;">
-                <div style="width:42px; height:42px; border-radius:10px; background:#eff6ff; color:#103487; border:1px solid #bfdbfe; display:flex; align-items:center; justify-content:center; font-size:19px;">
+                <div class="rtfm13-icon-badge">
                     <i class="fa-solid fa-table-list"></i>
                 </div>
                 <div>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                        <h4 style="margin:0; font-size:18px; font-weight:800; color:#103487;">Datos de Recepción por Hoja RT-FM-13</h4>
-                        <span id="rec_badge_etapa" style="display:inline-flex; align-items:center; gap:5px; padding:4px 12px; border-radius:999px; font-size:12.5px; font-weight:700; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;">
+                        <h4 style="margin:0; font-size:17px; font-weight:700; color:#1F3864; font-family:'Outfit',sans-serif;">Datos de Recepción · Hoja RT-FM-13</h4>
+                        <span id="rec_badge_etapa" style="display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;">
                             Recepción en borrador
                         </span>
                     </div>
-                    <div style="font-size:13.5px; color:#475569; margin-top:3px;">
-                        O/S: <strong id="rec_os_codigo" style="color:#0f172a;">--</strong> · Hoja: <strong id="rec_hoja_reg" style="color:#0f172a;">--</strong> · <span id="rec_ensayo_nombre">--</span>
+                    <div style="font-size:13px; color:#475569; margin-top:2px;">
+                        O/S: <strong id="rec_os_codigo" style="color:#0f172a; font-family:monospace;">--</strong> · Hoja: <strong id="rec_hoja_reg" style="color:#0f172a; font-family:monospace;">--</strong> · <span id="rec_ensayo_nombre">--</span>
                     </div>
                 </div>
             </div>
-            <button type="button" onclick="cerrarModalDatosRecepcion()" style="background:#f8fafc; border:1px solid #cbd5e1; color:#475569; width:38px; height:38px; border-radius:8px; font-size:22px; cursor:pointer;">&times;</button>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <button type="button" id="rec_btn_toggle_add_muestras" onclick="togglePanelAgregarMuestrasRecepcion()" class="rtfm13-mini-btn primary" style="height:36px; padding:0 13px; font-size:12.5px;">
+                    <i class="fa-solid fa-plus"></i> Agregar más muestras a un producto
+                </button>
+                <button type="button" onclick="cerrarModalDatosRecepcion()" class="rtfm13-btn-close" title="Cerrar">&times;</button>
+            </div>
         </div>
 
-        <div style="padding:20px 28px; overflow-y:auto; flex:1; width:100%; box-sizing:border-box;">
-            <div id="rec_loading" style="display:none; text-align:center; padding:45px 20px; color:#64748b;">
-                <i class="fa-solid fa-spinner fa-spin" style="font-size:32px; color:#103487;"></i>
+        <div style="padding:16px 24px; overflow-y:auto; flex:1; width:100%; box-sizing:border-box;">
+            <div id="rec_loading" style="display:none; text-align:center; padding:55px 20px; color:#64748b;">
+                <i class="fa-solid fa-spinner fa-spin" style="font-size:32px; color:#1F3864;"></i>
                 <div style="margin-top:10px; font-weight:600; font-size:13.5px;">Cargando muestras y campos de recepción de la RT-FM-13...</div>
             </div>
 
             <div id="rec_contenido" style="display:none;">
+                <!-- Banner de estado de revisión de Recepción (Enviada a Operaciones / Devuelta con motivo / Aprobada) -->
+                <div id="rec_estado_revision_banner" style="display:none; margin-bottom:12px; padding:11px 16px; border-radius:9px; font-size:13px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;"></div>
+
                 <!-- Pestañas para navegar entre todas las RT-FM-13 de la O/S -->
-                <div id="rec_tabs_hojas_wrap" style="margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 14px; display:none;">
-                    <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">
-                        <i class="fa-solid fa-layer-group me-1" style="color:#103487;"></i> Hojas RT-FM-13 de esta O/S (seleccione para llenar sus datos):
+                <div id="rec_tabs_hojas_wrap" style="margin-bottom:12px; background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 14px; display:none;">
+                    <div style="font-size:12px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:7px;">
+                        <i class="fa-solid fa-layer-group me-1" style="color:#1F3864;"></i> Hojas RT-FM-13 de esta O/S:
                     </div>
                     <div id="rec_tabs_hojas_list" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
                 </div>
 
-                <!-- Pestañas SEPARADAS por Producto / Ensayo (llenado ordenado 1 producto a la vez, sin columnas N/A) -->
-                <div id="rec_tabs_productos_wrap" style="margin-bottom:14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 14px; display:none;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                        <div style="font-size:13px; font-weight:700; color:#1e3a8a;">
-                            <i class="fa-solid fa-flask-vial me-1"></i> Productos / Ensayos de la O/S (llene un producto y pase al siguiente):
+                <!-- Panel desplegable: Agregar más muestras a cualquier producto de la O/S (incluso ya completados u ocultos) -->
+                <div id="rec_add_muestras_panel" class="rec-add-samples-card" style="display:none;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+                        <div>
+                            <div style="font-size:13.5px; font-weight:700; color:#1F3864;">
+                                <i class="fa-solid fa-flask-vial me-1"></i> Agregar más muestras a un producto de la O/S
+                            </div>
+                            <div style="font-size:12px; color:#64748b;">
+                                Seleccione el producto (aunque ya estuviera completado o sin muestras). El sistema generará sus códigos correlativos y mostrará solo las muestras nuevas pendientes para llenar.
+                            </div>
                         </div>
-                        <button type="button" id="rec_btn_siguiente_producto" onclick="irAlSiguienteProductoRecepcion()" class="btn-cycsa btn-cycsa-secondary" style="min-height:30px; padding:3px 11px; font-size:12px; font-weight:700; display:none;">
-                            Siguiente producto <i class="fa-solid fa-arrow-right ms-1"></i>
-                        </button>
+                        <button type="button" onclick="togglePanelAgregarMuestrasRecepcion(false)" style="background:none; border:none; font-size:20px; color:#64748b; cursor:pointer;">&times;</button>
                     </div>
-                    <div id="rec_tabs_productos_list" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+                    <div style="display:grid; grid-template-columns:1fr 120px 130px auto; gap:10px; align-items:end;">
+                        <div>
+                            <label for="rec_add_producto_select" style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:4px;">Producto / Ensayo de la O/S</label>
+                            <select id="rec_add_producto_select" class="rtfm13-input" style="height:36px; font-size:13px; padding:4px 10px;"></select>
+                        </div>
+                        <div>
+                            <label for="rec_add_cantidad_input" style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:4px;">Cant. nuevas</label>
+                            <input type="number" id="rec_add_cantidad_input" min="1" max="100" value="1" class="rtfm13-input" style="height:36px; text-align:center; font-weight:700;">
+                        </div>
+                        <div>
+                            <label for="rec_add_prefijo_select" style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:4px;">Tipo / Prefijo</label>
+                            <select id="rec_add_prefijo_select" class="rtfm13-input" style="height:36px; font-size:12.5px; padding:4px 8px;">
+                                <option value="MC">MC (Campo)</option>
+                                <option value="MS">MS (Sede/Lab)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" id="rec_btn_confirmar_add_muestras" onclick="ejecutarAgregarMuestrasAProductoModal()" class="rtfm13-btn-action rtfm13-btn-submit" style="min-height:36px; padding:6px 14px; font-size:12.5px;">
+                                <i class="fa-solid fa-plus-circle"></i> Agregar y llenar
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
-                <div id="rec_sin_campos_notice" style="display:none; background:#f1f5f9; border:1px dashed #94a3b8; border-radius:10px; padding:22px; text-align:center; color:#475569; font-size:13.5px;">
-                    <i class="fa-solid fa-circle-info" style="font-size:24px; color:#0284c7; display:block; margin-bottom:8px;"></i>
+                <!-- Barra inteligente de Productos / Ensayos: muestra solo pendientes; completados ocultos en drawer -->
+                <div id="rec_tabs_productos_wrap" class="rec-toolbar-bar" style="display:none; flex-direction:column; align-items:stretch;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span id="rec_titulo_barra_productos" style="font-size:13px; font-weight:700; color:#1F3864;">
+                                <i class="fa-solid fa-flask-vial me-1"></i> Productos con muestras pendientes
+                            </span>
+                            <span id="rec_badge_pendientes_count" class="rec-pill-counter" style="background:#EEF2F9; color:#1F3864; border:1px solid #C7D4EA;">0 pendientes</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <button type="button" id="rec_btn_toggle_completados" onclick="toggleDrawerCompletadosRecepcion()" class="rtfm13-mini-btn" style="display:none;">
+                                <i class="fa-solid fa-circle-check" style="color:#15803d;"></i> <span id="rec_lbl_completados_count">Completados (0)</span>
+                            </button>
+                            <button type="button" id="rec_btn_siguiente_producto" onclick="irAlSiguienteProductoRecepcion()" class="rtfm13-mini-btn" style="display:none;">
+                                Siguiente pendiente <i class="fa-solid fa-arrow-right ms-1"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="rec_tabs_productos_list" class="rec-tabs-active-list"></div>
+
+                    <!-- Drawer oculto por defecto con productos ya completados -->
+                    <div id="rec_completados_drawer" class="rec-completed-drawer" style="display:none;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                            <span style="font-size:12px; font-weight:700; color:#166534;">
+                                <i class="fa-solid fa-check-double me-1"></i> Productos con muestras ya completadas (ocultos de la bandeja activa)
+                            </span>
+                            <button type="button" onclick="toggleDrawerCompletadosRecepcion(false)" style="background:none; border:none; font-size:12px; color:#64748b; cursor:pointer; font-weight:600;">Ocultar</button>
+                        </div>
+                        <div id="rec_completados_list" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+                    </div>
+                </div>
+
+                <!-- Estado limpio cuando todos los productos con muestras ya están completos -->
+                <div id="rec_all_done_notice" class="rec-empty-all-done" style="display:none;">
+                    <div style="width:48px; height:48px; border-radius:999px; background:#dcfce7; color:#15803d; display:inline-flex; align-items:center; justify-content:center; font-size:22px; margin-bottom:10px;">
+                        <i class="fa-solid fa-circle-check"></i>
+                    </div>
+                    <h4 style="margin:0 0 6px 0; font-size:16px; font-weight:700; color:#0f172a;">Todos los productos con muestras registradas están completos</h4>
+                    <p id="rec_all_done_sub" style="margin:0 0 16px 0; font-size:13px; color:#475569;">
+                        Los productos ya llenados permanecen ocultos para mantener limpia la recepción. Si desea ingresar más muestras a un producto (completado o sin muestras aún), indíquelo aquí:
+                    </p>
+                    <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+                        <button type="button" onclick="togglePanelAgregarMuestrasRecepcion(true)" class="rtfm13-btn-action rtfm13-btn-submit">
+                            <i class="fa-solid fa-plus"></i> Agregar más muestras a un producto
+                        </button>
+                        <button type="button" id="rec_btn_ver_comp_desde_done" onclick="abrirPrimerProductoCompletadoRecepcion()" class="rtfm13-btn-action rtfm13-btn-cancel" style="display:none; border-color:#1F3864; color:#1F3864; background:#EEF2F9;">
+                            <i class="fa-solid fa-pen-to-square"></i> Ver y editar muestras llenas
+                        </button>
+                    </div>
+                </div>
+
+                <div id="rec_sin_campos_notice" style="display:none; background:#ffffff; border:1px dashed #94a3b8; border-radius:10px; padding:22px; text-align:center; color:#475569; font-size:13.5px;">
+                    <i class="fa-solid fa-circle-info" style="font-size:24px; color:#1F3864; display:block; margin-bottom:8px;"></i>
                     El formato de ensayo de esta RT-FM-13 no solicita casillas adicionales de Recepción por espécimen; todos sus parámetros se capturan en Operaciones.
                 </div>
 
                 <div id="rec_tabla_section">
+                    <!-- Banner contextual si se está consultando un producto ya completado o si hay muestras previas ocultas -->
+                    <div id="rec_producto_context_banner" style="display:none; margin-bottom:10px; padding:9px 14px; border-radius:8px; font-size:12.5px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;"></div>
+
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
                         <div style="font-size:13px; color:#334155;">
-                            Complete las casillas para las <strong id="rec_total_muestras_lbl">0</strong> muestra(s) de esta hoja RT-FM-13.
-                            <span style="color:#103487; font-weight:600;">Reven. (cm), Edad (Días) y Compactación (%) se calculan automáticamente.</span>
+                            Mostrando <strong id="rec_total_muestras_lbl">0</strong> muestra(s) en tabla.
+                            <span style="color:#1F3864; font-weight:600;">Reven. (cm), Edad (Días) y Compactación (%) se calculan automáticamente.</span>
                         </div>
-                        <button type="button" id="rec_btn_copiar_fila1" onclick="copiarFilaUnoDatosRecepcion()" class="btn-cycsa btn-cycsa-secondary" style="min-height:34px; padding:4px 12px; font-size:13px; font-weight:700;">
-                            <i class="fa-solid fa-copy me-1"></i> Copiar Fila 1 a todas las muestras
-                        </button>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <button type="button" id="rec_btn_toggle_ver_previas" onclick="toggleMostrarCompletadasEnTabRecepcion()" class="rtfm13-mini-btn" style="display:none;">
+                                <i class="fa-solid fa-eye"></i> <span id="rec_lbl_toggle_ver_previas">Ver también completadas</span>
+                            </button>
+                            <button type="button" id="rec_btn_copiar_fila1" onclick="copiarFilaUnoDatosRecepcion()" class="rtfm13-mini-btn" style="height:32px; padding:4px 12px; font-size:12.5px;">
+                                <i class="fa-solid fa-copy"></i> Copiar Fila 1 a las pendientes
+                            </button>
+                        </div>
                     </div>
 
-                    <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:10px; width:100%;">
-                        <table id="rec_tabla_muestras" style="width:100%; border-collapse:collapse; font-size:14px;">
-                            <thead id="rec_thead_muestras" style="background:#f8fafc; color:#0f172a; border-bottom:1.5px solid #cbd5e1;"></thead>
+                    <!-- Barra rápida exclusiva para Fecha de Fabricación (solo afecta esa columna; respeta Edades y demás campos) -->
+                    <div id="rec_fecha_fab_rapida_bar" style="display:none; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; padding:9px 12px; background:#EEF2F9; border:1px solid #C7D4EA; border-radius:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:12.5px; font-weight:700; color:#1F3864; white-space:nowrap;">
+                                <i class="fa-regular fa-calendar-check me-1"></i> Fecha de Fabricación rápida:
+                            </span>
+                            <input type="date" id="rec_fecha_fab_masiva" class="rtfm13-input"
+                                   style="height:34px; width:155px; font-size:13px; padding:4px 8px; background:#ffffff;"
+                                   title="Elija una fecha para aplicarla en lote solo a la columna Fecha de Fabricación">
+                            <button type="button" onclick="establecerFechaFabRapidaAtajo(0)" class="rtfm13-mini-btn" style="height:32px; padding:3px 10px; font-size:12px;" title="Colocar fecha de hoy">Hoy</button>
+                            <button type="button" onclick="establecerFechaFabRapidaAtajo(-1)" class="rtfm13-mini-btn" style="height:32px; padding:3px 10px; font-size:12px;" title="Colocar fecha de ayer">Ayer</button>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <button type="button" id="rec_btn_fab_todas" onclick="aplicarFechaFabricacionMasiva('todas')" class="rtfm13-mini-btn primary" style="height:32px; padding:4px 11px; font-size:12px;" title="Aplicar solo a Fecha de Fabricación en todas las filas visibles (sin tocar Edades)">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Aplicar a todas
+                            </button>
+                            <button type="button" id="rec_btn_fab_vacias" onclick="aplicarFechaFabricacionMasiva('vacias')" class="rtfm13-mini-btn" style="height:32px; padding:4px 11px; font-size:12px;" title="Aplicar solo a las filas cuya Fecha de Fabricación esté vacía">
+                                <i class="fa-regular fa-calendar-plus"></i> Solo vacías
+                            </button>
+                            <button type="button" id="rec_btn_fab_sel" onclick="aplicarFechaFabricacionMasiva('seleccionadas')" class="rtfm13-mini-btn" style="height:32px; padding:4px 11px; font-size:12px; display:none; border-color:#1F3864; color:#1F3864; background:#ffffff;" title="Aplicar solo a las filas marcadas (use Shift+Clic para seleccionar un rango)">
+                                <i class="fa-solid fa-check-double"></i> A seleccionadas (<span id="rec_fab_sel_count">0</span>)
+                            </button>
+                            <button type="button" id="rec_btn_fab_limpiar_sel" onclick="limpiarSeleccionFilasFechaFab()" class="rtfm13-mini-btn" style="height:32px; padding:4px 9px; font-size:11.5px; display:none;" title="Quitar selección de filas">
+                                Limpiar sel.
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="rec-table-container">
+                        <table id="rec_tabla_muestras">
+                            <thead id="rec_thead_muestras"></thead>
                             <tbody id="rec_tbody_muestras"></tbody>
                         </table>
                     </div>
@@ -1827,20 +2231,38 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             </div>
         </div>
 
-        <div style="padding:14px 28px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <!-- Barra de confirmación explícita cuando hay muestras llenas y otras en blanco -->
+        <div id="rec_confirm_parcial_bar" style="display:none; padding:12px 24px; background:#fffbeb; border-top:1.5px solid #f59e0b; flex-shrink:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                <div style="flex:1; min-width:260px;">
+                    <div id="rec_confirm_parcial_texto" style="font-size:13px; font-weight:700; color:#92400e;"></div>
+                    <div id="rec_confirm_parcial_codigos" style="font-size:11.5px; color:#78350f; margin-top:3px;"></div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <button type="button" onclick="ocultarConfirmacionParcialRecepcion()" class="rtfm13-btn-action rtfm13-btn-cancel" style="min-height:36px; padding:6px 12px; font-size:12.5px;">
+                        Seguir editando
+                    </button>
+                    <button type="button" id="rec_btn_confirmar_envio_parcial" onclick="confirmarEnvioParcialRecepcion()" class="rtfm13-btn-action rtfm13-btn-submit" style="min-height:36px; padding:6px 14px; font-size:12.5px; background:#d97706; border-color:#b45309;">
+                        <i class="fa-solid fa-paper-plane"></i> Sí, enviar solo las llenas a Operaciones
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div style="padding:12px 24px; background:#ffffff; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; flex-shrink:0;">
             <div id="rec_feedback_msg" style="font-size:13px; font-weight:600; color:#475569;"></div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                <button type="button" onclick="cerrarModalDatosRecepcion()" class="btn-cycsa btn-cycsa-secondary" style="min-height:38px; font-size:13px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <button type="button" onclick="cerrarModalDatosRecepcion()" class="rtfm13-btn-action rtfm13-btn-cancel">
                     Cerrar
                 </button>
-                <button type="button" id="rec_btn_reabrir" onclick="reabrirRecepcionModal()" class="btn-cycsa btn-cycsa-secondary" style="min-height:38px; font-size:13px; border-color:#b45309; color:#b45309; font-weight:700; display:none;">
-                    <i class="fa-solid fa-unlock-keyhole me-1"></i> Reabrir Recepción
+                <button type="button" id="rec_btn_reabrir" onclick="reabrirRecepcionModal()" class="rtfm13-btn-action rtfm13-btn-cancel" style="border-color:#b45309; color:#b45309; display:none;">
+                    <i class="fa-solid fa-unlock-keyhole"></i> Reabrir Recepción
                 </button>
-                <button type="button" id="rec_btn_guardar" onclick="guardarDatosRecepcionModal(false)" class="btn-cycsa btn-cycsa-secondary" style="min-height:38px; font-size:13px; border-color:#103487; color:#103487; font-weight:700;">
-                    <i class="fa-solid fa-floppy-disk me-1"></i> Guardar Borrador Recepción
+                <button type="button" id="rec_btn_guardar" onclick="guardarDatosRecepcionModal(false)" class="rtfm13-btn-action rtfm13-btn-draft">
+                    <i class="fa-solid fa-floppy-disk"></i> Guardar Datos y Programar en Lab
                 </button>
-                <button type="button" id="rec_btn_completar" onclick="guardarDatosRecepcionModal(true)" class="btn-cycsa btn-cycsa-primary" style="min-height:38px; font-size:13px; background:#103487; border-color:#103487; font-weight:700;">
-                    <i class="fa-solid fa-circle-check me-1"></i> Guardar y Marcar Recepción Completa (Ingresar a Laboratorio)
+                <button type="button" id="rec_btn_completar" onclick="guardarDatosRecepcionModal('enviar_revision')" class="rtfm13-btn-action rtfm13-btn-submit">
+                    <i class="fa-solid fa-paper-plane"></i> Guardar y Enviar a Revisión Final (Operaciones)
                 </button>
             </div>
         </div>
@@ -2073,8 +2495,8 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     <i class="fa-solid fa-calendar-days"></i>
                 </span>
                 <div>
-                    <div style="font-size:16px; font-weight:600; color:#111827;">Período Mensual / Contrato Largo y Productos</div>
-                    <div id="pc_subtitulo" style="font-size:13px; color:#6B7280;">Ajustar duración, fecha de cierre y agregar o quitar productos de la O/S</div>
+                    <div style="font-size:16px; font-weight:600; color:#111827;">Período y Productos de la Orden de Servicio</div>
+                    <div id="pc_subtitulo" style="font-size:13px; color:#6B7280;">Ajustar período y activar, desactivar o agregar productos cuando sea necesario</div>
                 </div>
             </div>
             <button type="button" onclick="cerrarModalPeriodoContrato()" style="background:#FFFFFF; border:1px solid #E5E7EB; color:#6B7280; width:34px; height:34px; border-radius:8px; cursor:pointer; font-size:15px;">
@@ -2160,7 +2582,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                                 <th style="padding:7px 8px; text-align:center; width:82px; border-bottom:1px solid #cbd5e1;">Unidad</th>
                                 <th style="padding:7px 8px; text-align:center; width:88px; border-bottom:1px solid #cbd5e1;">Cant.</th>
                                 <th style="padding:7px 8px; text-align:center; width:102px; border-bottom:1px solid #cbd5e1;">Precio Unit.</th>
-                                <th style="padding:7px 8px; text-align:center; width:86px; border-bottom:1px solid #cbd5e1;">Quitar</th>
+                                <th style="padding:7px 8px; text-align:center; width:140px; border-bottom:1px solid #cbd5e1;">Estado / Acción</th>
                             </tr>
                         </thead>
                         <tbody id="pc_tbody_existentes">
@@ -2177,7 +2599,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     <div style="display:grid; grid-template-columns:1fr 2fr 82px 104px auto; gap:8px; align-items:end;">
                         <div>
                             <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Buscar</label>
-                            <input type="text" id="pc_filtro_cat" oninput="filtrarCatalogoPeriodoOS(this.value)" placeholder="Nombre o norma..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; box-sizing:border-box;">
+                            <input type="text" id="pc_filtro_cat" oninput="filtrarCatalogoPeriodoOS(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarProductoTemporalPeriodoOS();}" placeholder="Nombre, código o norma..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; box-sizing:border-box;">
                         </div>
                         <div>
                             <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Producto del Catálogo</label>
@@ -2579,9 +3001,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     }
 
     // =========================================================================
-    // 1. VENTANA MODAL DE DETALLES Y OPCIONES DE LA ORDEN DE SERVICIO
+    // 1. PANTALLA COMPLETA DE DETALLES Y OPCIONES DE LA ORDEN DE SERVICIO
     // =========================================================================
+    const MODO_VISTA_UNICA_OS = <?= $modoVistaUnicaOS ? 'true' : 'false' ?>;
+
     function abrirModalOpcionesOS(idOS) {
+        if (!MODO_VISTA_UNICA_OS && !window.__FORZAR_MODAL_OS_LEGACY__) {
+            window.location.href = '/Cycsa/publico/ordenes-servicio/ver?id=' + encodeURIComponent(idOS);
+            return;
+        }
         const tpl = document.getElementById('os-panel-tpl-' + idOS);
         const modal = document.getElementById('modalOpcionesOS');
         const body = document.getElementById('modalOpcionesOSBody');
@@ -2614,12 +3042,18 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 
         const btnDet = document.getElementById('modalOpcionesOSBtnDetalle');
         const btnPdf = document.getElementById('modalOpcionesOSBtnPdf');
+        const btnProdPer = document.getElementById('modalOpcionesOSBtnProductos');
         const btnEd = document.getElementById('modalOpcionesOSBtnEditar');
         const btnOps = document.getElementById('modalOpcionesOSBtnOps');
 
         if (btnDet) btnDet.href = tpl.getAttribute('data-url-detalle') || '#';
         if (btnPdf) btnPdf.href = tpl.getAttribute('data-url-pdf') || '#';
         const urlEditar = tpl.getAttribute('data-url-editar') || '';
+        if (btnProdPer) {
+            const esCerradaModal = /finaliz|archiv|cerrad/i.test(estado || '');
+            btnProdPer.style.display = esCerradaModal ? 'none' : 'inline-flex';
+            btnProdPer.onclick = function() { abrirModalPeriodoContrato(idOS, 'productos'); };
+        }
         if (btnEd) {
             if (urlEditar) {
                 btnEd.href = urlEditar;
@@ -2641,6 +3075,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     }
 
     function cerrarModalOpcionesOS() {
+        if (MODO_VISTA_UNICA_OS) {
+            window.location.href = '/Cycsa/publico/ordenes-servicio';
+            return;
+        }
         const modal = document.getElementById('modalOpcionesOS');
         if (modal) modal.classList.remove('is-open');
         document.querySelectorAll('.fila-principal').forEach(el => el.classList.remove('expandida'));
@@ -2693,6 +3131,16 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     let codigoOSModalActual = '';
 
     function abrirModalHojaSolicitud(idOS, code, idHoja = 0, esNueva = false, prefijo = '', idDetalle = 0) {
+        // Navegación directa a pantalla completa dedicada RT-FM-13 (sin modal ni carga AJAX)
+        if (!window.__FORZAR_MODAL_RTFM13_LEGACY__) {
+            let urlPantalla = '/Cycsa/publico/hojas-servicio/formulario?id_os=' + encodeURIComponent(idOS);
+            if (idHoja > 0) urlPantalla += '&id_hoja=' + encodeURIComponent(idHoja);
+            if (esNueva) urlPantalla += '&nueva=1';
+            if (prefijo) urlPantalla += '&prefijo=' + encodeURIComponent(prefijo);
+            if (idDetalle > 0) urlPantalla += '&id_detalle_cotizacion=' + encodeURIComponent(idDetalle);
+            window.location.href = urlPantalla;
+            return;
+        }
         rehabilitarBotonesEnvioHoja();
         idOSModalActual = idOS;
         codigoOSModalActual = code;
@@ -2711,6 +3159,16 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         hsSplit.style.display = 'none';
         const selCont = document.getElementById('hs_selector_hojas_container');
         if (selCont) selCont.style.display = 'none';
+        const ctxStripEl = document.getElementById('hs_context_strip');
+        if (ctxStripEl) ctxStripEl.style.display = 'none';
+        const stepperBarEl = document.getElementById('hs_stepper_bar');
+        if (stepperBarEl) stepperBarEl.style.display = 'none';
+        const inpFiltroTxt = document.getElementById('hs_filtro_texto_muestras');
+        if (inpFiltroTxt) inpFiltroTxt.value = '';
+        const selFiltroProd = document.getElementById('hs_filtro_prod_muestras');
+        if (selFiltroProd) selFiltroProd.value = '';
+        if (typeof toggleReferenciaOSRTFM13 === 'function') toggleReferenciaOSRTFM13(false);
+        if (typeof cambiarTabRTFM13 === 'function') cambiarTabRTFM13(1);
 
         let url = '/Cycsa/publico/hojas-servicio/datos?id_os=' + encodeURIComponent(idOS);
         if (idHoja > 0) {
@@ -2901,6 +3359,9 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         if (elLabel) elLabel.innerText = `${cnt} espécimen(es)`;
         const elFoot = document.getElementById('hs_footer_cant_muestras');
         if (elFoot) elFoot.innerText = cnt;
+        const elStepPill = document.getElementById('hs_step_muestras_pill');
+        if (elStepPill) elStepPill.innerText = cnt;
+        if (typeof filtrarTablaMuestrasRTFM13 === 'function') filtrarTablaMuestrasRTFM13();
     }
 
     let guardandoHojaEnProceso = false;
@@ -2958,6 +3419,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const form = document.getElementById('form-hoja-solicitud');
         if (form) {
             if (form.checkValidity && !form.checkValidity()) {
+                if (typeof enfocarPrimerCampoInvalidoRTFM13 === 'function') enfocarPrimerCampoInvalidoRTFM13(form);
                 form.reportValidity();
             } else {
                 deshabilitarBotonesEnvioHoja('Guardando Borrador...');
@@ -2977,12 +3439,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const tbody = document.getElementById('hs-tbody-muestras');
         const muestrasCount = tbody ? tbody.querySelectorAll('tr:not(#fila-sin-muestras)').length : 0;
         if (muestrasCount === 0) {
+            if (typeof cambiarTabRTFM13 === 'function') cambiarTabRTFM13(2);
             alert('Atención: Debe agregar al menos una muestra antes de emitir la hoja oficial.');
             return false;
         }
 
         if (form.checkValidity && !form.checkValidity()) {
-            const firstInvalid = form.querySelector(':invalid');
+            const firstInvalid = (typeof enfocarPrimerCampoInvalidoRTFM13 === 'function')
+                ? enfocarPrimerCampoInvalidoRTFM13(form)
+                : form.querySelector(':invalid');
             if (firstInvalid) {
                 const labelText = firstInvalid.closest('.rtfm13-form-group')?.querySelector('label')?.innerText || firstInvalid.name || 'campo requerido';
                 alert('Por favor complete el campo requerido: ' + labelText.replace(/[:*]/g, '').trim());
@@ -3171,6 +3636,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 
             const tbEns = document.getElementById('ref_os_tbody_ensayos');
             tbEns.innerHTML = '';
+            const esMensRefOs = !!(parseInt(os.es_multimes || 0, 10) === 1
+                || parseInt(os.cotizacion_es_mensual || 0, 10) === 1
+                || (data.periodo_actual && parseInt(data.periodo_actual.es_multimes || 0, 10) === 1)
+                || (data.cotizacion_anexo && parseInt(data.cotizacion_anexo.es_mensual || 0, 10) === 1));
             if (os.ensayos && os.ensayos.length > 0) {
                 let itemNum = 1;
                 os.ensayos.forEach(ens => {
@@ -3182,32 +3651,32 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                     const cond = ens.condiciones_muestra || 'Estándar / Muestra sin alteración';
                     const proc = ens.procedimiento || 'CYCSA-PE-01';
                     const um = ens.unidad_medida || 'Unidad';
-                    const cant = parseFloat(ens.cantidad || 1).toFixed(2);
+                    const cantHtml = (esMensRefOs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                        ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:16px; font-weight:700; color:#1F3864;">&infin;</span>'
+                        : parseFloat(ens.cantidad || 1).toFixed(2);
 
                     tr.innerHTML = `
-                        <td style="padding:6px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
-                        <td style="padding:6px; border-bottom:1px solid #e2e8f0;">
-                            <div style="font-weight:700; color:#0f172a; font-size:11px; line-height:1.2;">${ens.nombre_ensayo || ens.descripcion_ensayo || ''}</div>
-                            ${codCampo ? `<div style="font-size:9.5px; color:var(--cycsa-azul); font-weight:700; font-family:monospace; margin-top:2px;">${codCampo}</div>` : ''}
+                        <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
+                        <td style="padding:7px 6px; border-bottom:1px solid #e2e8f0;">
+                            <div style="font-weight:700; color:#0f172a; font-size:11.5px; line-height:1.25;">${escapeHtml(ens.nombre_ensayo || ens.descripcion_ensayo || '')}</div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:3px; font-size:10px; color:#64748b;">
+                                ${codCampo ? `<span style="color:#1F3864; font-weight:700; font-family:monospace;">${escapeHtml(codCampo)}</span>` : ''}
+                                ${proc ? `<span style="font-family:monospace;">${escapeHtml(proc)}</span>` : ''}
+                                ${um ? `<span>· ${escapeHtml(um)}</span>` : ''}
+                            </div>
                         </td>
-                        <td style="padding:6px; border-bottom:1px solid #e2e8f0; font-size:10px; color:#475569; line-height:1.3;">
-                            ${cond}
-                        </td>
-                        <td style="padding:6px; border-bottom:1px solid #e2e8f0; font-size:10px; color:#0369a1; font-weight:600; font-family:monospace;">
-                            ${proc}
-                        </td>
-                        <td style="padding:6px; border-bottom:1px solid #e2e8f0; text-align:center; font-size:10px; color:#64748b;">
-                            ${um}
-                        </td>
-                        <td style="padding:6px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; font-size:11px; color:#0f172a;">
-                            ${cant}
+                        <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; font-size:11.5px; color:#0f172a; white-space:nowrap;">
+                            ${cantHtml}
                         </td>
                     `;
                     tbEns.appendChild(tr);
                     itemNum++;
                 });
             } else {
-                tbEns.innerHTML = '<tr><td colspan="6" style="padding:10px; text-align:center; color:#94a3b8; font-size:11px;">Sin ensayos registrados en la O/S</td></tr>';
+                tbEns.innerHTML = '<tr><td colspan="3" style="padding:10px; text-align:center; color:#94a3b8; font-size:11px;">Sin ensayos registrados en la O/S</td></tr>';
+            }
+            if (typeof actualizarFiltroProductosTablaRTFM13 === 'function') {
+                actualizarFiltroProductosTablaRTFM13();
             }
         }
 
@@ -3358,8 +3827,141 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             toggleFirmaAdicionalRTFM13(parseInt(h.incluir_firma_adicional || 0, 10) === 1);
         }
 
+        if (typeof renderizarAcreditacionProductosHS === 'function') {
+            renderizarAcreditacionProductosHS(window.ensayosDisponiblesOS || [], h || {});
+        }
+
         actualizarInfoProductoSeleccionado();
         actualizarContadorEspecimenes();
+    }
+
+    function renderizarAcreditacionProductosHS(ensayosLista, hojaObj) {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        const accRap = document.getElementById('hs_acred_acciones_rapidas');
+        if (!cont) return;
+
+        let mapaGuardado = {};
+        if (hojaObj && hojaObj.acreditacion_productos_json) {
+            try {
+                const parsed = typeof hojaObj.acreditacion_productos_json === 'string'
+                    ? JSON.parse(hojaObj.acreditacion_productos_json)
+                    : hojaObj.acreditacion_productos_json;
+                if (parsed && typeof parsed === 'object') mapaGuardado = parsed;
+            } catch (e) { mapaGuardado = {}; }
+        }
+        const tieneGlobalGuardado = (hojaObj && hojaObj.es_acreditado !== null && hojaObj.es_acreditado !== undefined && String(hojaObj.es_acreditado) !== '');
+        const globalVal = tieneGlobalGuardado ? (parseInt(hojaObj.es_acreditado, 10) === 1) : false;
+
+        const fuente = (Array.isArray(ensayosLista) && ensayosLista.length > 0)
+            ? ensayosLista
+            : (Array.isArray(window.productosPermitidosActuales) ? window.productosPermitidosActuales : []);
+        const vistos = new Set();
+        const items = [];
+        fuente.forEach(function (it) {
+            const idDet = parseInt(it.id_detalle || it.id_detalle_cotizacion || it.id || 0, 10);
+            if (idDet <= 0 || vistos.has(idDet)) return;
+            vistos.add(idDet);
+            items.push({
+                id_detalle: idDet,
+                nombre: it.nombre || it.nombre_ensayo || it.descripcion_ensayo || ('Ensayo #' + idDet),
+                es_acreditable_pjla: parseInt(it.es_acreditable_pjla || 0, 10) === 1
+            });
+        });
+
+        cont.innerHTML = '';
+        if (accRap) accRap.style.display = items.length > 1 ? 'flex' : 'none';
+
+        if (items.length === 0) {
+            cont.innerHTML = `
+                <label style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; background:#ffffff; border:1.5px solid ${globalVal ? '#16a34a' : '#cbd5e1'}; border-radius:7px; cursor:pointer; margin:0;">
+                    <span style="display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" id="hs_chk_acred_fallback" ${globalVal ? 'checked' : ''} onchange="sincronizarAcreditacionProductosHS()" style="width:16px; height:16px; accent-color:#15803d;">
+                        <strong style="font-size:12.5px; color:#0f172a;">Informe Acreditado (PJLA #134013)</strong>
+                    </span>
+                    <span class="hs-acred-pill" style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; ${globalVal ? 'background:#dcfce7; color:#166534;' : 'background:#f1f5f9; color:#475569;'}">
+                        ${globalVal ? 'Con sello PJLA' : 'Formato clásico sin logo'}
+                    </span>
+                </label>`;
+            sincronizarAcreditacionProductosHS();
+            return;
+        }
+
+        items.forEach(function (item) {
+            const keyStr = String(item.id_detalle);
+            const checked = Object.prototype.hasOwnProperty.call(mapaGuardado, keyStr)
+                ? (parseInt(mapaGuardado[keyStr], 10) === 1)
+                : globalVal;
+            const label = document.createElement('label');
+            label.className = 'hs-acred-prod-card';
+            label.style.cssText = 'display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:8px 10px; background:#ffffff; border:1.5px solid ' + (checked ? '#16a34a' : '#cbd5e1') + '; border-radius:7px; cursor:pointer; margin:0; transition:border-color 0.15s;';
+            label.innerHTML = `
+                <span style="display:flex; align-items:flex-start; gap:8px; min-width:0;">
+                    <input type="checkbox" class="hs-chk-acred-prod" data-id-detalle="${item.id_detalle}" ${checked ? 'checked' : ''} onchange="sincronizarAcreditacionProductosHS()" style="margin-top:3px; width:16px; height:16px; accent-color:#15803d; flex-shrink:0;">
+                    <span style="min-width:0;">
+                        <strong style="font-size:12px; color:#0f172a; display:block; line-height:1.25;">${escapeHtml(item.nombre)}</strong>
+                        <span class="hs-acred-pill" style="display:inline-block; margin-top:4px; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px; ${checked ? 'background:#dcfce7; color:#166534;' : 'background:#f1f5f9; color:#475569;'}">
+                            ${checked ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico'}
+                        </span>
+                        ${item.es_acreditable_pjla ? '<span style="display:inline-block; margin-top:4px; margin-left:4px; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8;">Alcance PJLA</span>' : ''}
+                    </span>
+                </span>`;
+            cont.appendChild(label);
+        });
+        sincronizarAcreditacionProductosHS();
+    }
+
+    function sincronizarAcreditacionProductosHS() {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        const hiddenJson = document.getElementById('hs_acreditacion_productos_json');
+        const hiddenGlobal = document.getElementById('hs_es_acreditado_hidden');
+        if (!cont || !hiddenJson || !hiddenGlobal) return;
+
+        const chks = cont.querySelectorAll('.hs-chk-acred-prod');
+        if (chks.length === 0) {
+            const fb = document.getElementById('hs_chk_acred_fallback');
+            const on = !!(fb && fb.checked);
+            hiddenJson.value = '';
+            hiddenGlobal.value = on ? '1' : '0';
+            const pill = cont.querySelector('.hs-acred-pill');
+            if (pill) {
+                pill.textContent = on ? 'Con sello PJLA' : 'Formato clásico sin logo';
+                pill.style.background = on ? '#dcfce7' : '#f1f5f9';
+                pill.style.color = on ? '#166534' : '#475569';
+            }
+            return;
+        }
+
+        const mapa = {};
+        let alguno = false;
+        chks.forEach(function (chk) {
+            const idDet = chk.getAttribute('data-id-detalle');
+            const on = !!chk.checked;
+            if (idDet) {
+                mapa[String(idDet)] = on ? 1 : 0;
+            }
+            if (on) alguno = true;
+            const card = chk.closest('.hs-acred-prod-card');
+            if (card) {
+                card.style.borderColor = on ? '#16a34a' : '#cbd5e1';
+                const pill = card.querySelector('.hs-acred-pill');
+                if (pill) {
+                    pill.textContent = on ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico';
+                    pill.style.background = on ? '#dcfce7' : '#f1f5f9';
+                    pill.style.color = on ? '#166534' : '#475569';
+                }
+            }
+        });
+        hiddenJson.value = JSON.stringify(mapa);
+        hiddenGlobal.value = alguno ? '1' : '0';
+    }
+
+    function seleccionarTodosAcreditacionHS(marcar) {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        if (!cont) return;
+        cont.querySelectorAll('.hs-chk-acred-prod').forEach(function (chk) {
+            chk.checked = !!marcar;
+        });
+        sincronizarAcreditacionProductosHS();
     }
 
     function toggleFirmaAdicionalRTFM13(forzarEstado) {
@@ -4146,7 +4748,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     }
 
     function cerrarModalDatosRecepcion() {
+        ocultarConfirmacionParcialRecepcion();
         if (modRec) modRec.style.display = 'none';
+        if (window.recRequiereRecargaPaginaAlCerrar) {
+            window.recRequiereRecargaPaginaAlCerrar = false;
+            window.location.reload();
+        }
     }
 
     function normalizarClaveJsRec(txt) {
@@ -4158,7 +4765,8 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             .replace(/[^a-z0-9]/g, '');
     }
 
-    function cargarDatosRecepcionHoja(idOS, idHoja) {
+    function cargarDatosRecepcionHoja(idOS, idHoja, productoFoco = null) {
+        ocultarConfirmacionParcialRecepcion();
         const loading = document.getElementById('rec_loading');
         const contenido = document.getElementById('rec_contenido');
         loading.style.display = 'block';
@@ -4176,7 +4784,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 return;
             }
             contenido.style.display = 'block';
-            renderizarModalDatosRecepcion(data);
+            renderizarModalDatosRecepcion(data, productoFoco);
         })
         .catch(() => {
             loading.style.display = 'none';
@@ -4184,7 +4792,17 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         });
     }
 
-    function renderizarModalDatosRecepcion(data) {
+    function esMuestraCompletaConDatosRec(datosRec, camposProd) {
+        const dr = datosRec || {};
+        const camposP = Array.isArray(camposProd) ? camposProd : [];
+        const camposNoNombre = camposP.filter(cc => normalizarClaveJsRec(cc.nombre) !== 'nombremuestra');
+        if (camposNoNombre.length > 0) {
+            return camposNoNombre.some(cc => String(dr[cc.nombre] ?? '').trim() !== '');
+        }
+        return Object.values(dr).some(v => String(v ?? '').trim() !== '');
+    }
+
+    function renderizarModalDatosRecepcion(data, productoFoco = null) {
         const osInfo = data.os || {};
         const hoja = data.hoja || {};
         const todas = Array.isArray(data.todas_las_hojas) ? data.todas_las_hojas : [];
@@ -4192,19 +4810,39 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         recOsActualId = parseInt(osInfo.id, 10) || recOsActualId;
         recCamposActuales = Array.isArray(data.campos_recepcion) ? data.campos_recepcion : [];
         recSoloLecturaActual = !!osInfo.solo_lectura;
+        window.recPrefijoHojaActual = (hoja.prefijo_muestra === 'MS') ? 'MS' : 'MC';
 
         document.getElementById('rec_os_codigo').textContent = osInfo.codigo_os || '--';
         document.getElementById('rec_hoja_reg').textContent = 'Reg: ' + (hoja.numero_registro || ('#' + recHojaActualId));
         document.getElementById('rec_ensayo_nombre').textContent = hoja.descripcion_ensayo || hoja.formato_nombre || '';
 
+        const btnToggleAdd = document.getElementById('rec_btn_toggle_add_muestras');
+        if (btnToggleAdd) btnToggleAdd.style.display = recSoloLecturaActual ? 'none' : 'inline-flex';
+        const addPanel = document.getElementById('rec_add_muestras_panel');
+        if (addPanel) addPanel.style.display = 'none';
+        const drawerComp = document.getElementById('rec_completados_drawer');
+        if (drawerComp) drawerComp.style.display = 'none';
+
         const recCompleta = parseInt(hoja.recepcion_completa || 0, 10) === 1;
+        const estRevRec = String(hoja.estado_revision_recepcion || (recCompleta ? 'aprobada' : 'borrador')).toLowerCase();
+        window.recEstadoRevisionActual = estRevRec;
         const badgeEtapa = document.getElementById('rec_badge_etapa');
         if (badgeEtapa) {
-            if (recCompleta) {
-                badgeEtapa.textContent = 'Recepción completa';
-                badgeEtapa.style.background = '#dbeafe';
-                badgeEtapa.style.color = '#1e40af';
-                badgeEtapa.style.borderColor = '#93c5fd';
+            if (estRevRec === 'aprobada') {
+                badgeEtapa.textContent = 'Recepción aprobada';
+                badgeEtapa.style.background = '#dcfce7';
+                badgeEtapa.style.color = '#166534';
+                badgeEtapa.style.borderColor = '#bbf7d0';
+            } else if (estRevRec === 'en_revision') {
+                badgeEtapa.textContent = 'En revisión (Operaciones)';
+                badgeEtapa.style.background = '#e0e7ff';
+                badgeEtapa.style.color = '#3730a3';
+                badgeEtapa.style.borderColor = '#a5b4fc';
+            } else if (estRevRec === 'devuelta') {
+                badgeEtapa.textContent = 'Devuelta por Operaciones';
+                badgeEtapa.style.background = '#fee2e2';
+                badgeEtapa.style.color = '#991b1b';
+                badgeEtapa.style.borderColor = '#fca5a5';
             } else {
                 badgeEtapa.textContent = 'Recepción en borrador';
                 badgeEtapa.style.background = '#f1f5f9';
@@ -4212,14 +4850,44 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 badgeEtapa.style.borderColor = '#cbd5e1';
             }
         }
+        const revBanner = document.getElementById('rec_estado_revision_banner');
+        if (revBanner) {
+            if (estRevRec === 'devuelta') {
+                revBanner.style.display = 'flex';
+                revBanner.style.background = '#fef2f2';
+                revBanner.style.border = '1px solid #fca5a5';
+                revBanner.style.color = '#991b1b';
+                revBanner.innerHTML = `<div><i class="fa-solid fa-rotate-left me-1"></i> <strong>Devuelta por Operaciones para corrección:</strong> ${escapeHtml(hoja.motivo_devolucion_recepcion || 'Revise los datos de recepción y reenvíe a revisión.')}</div>`;
+            } else if (estRevRec === 'en_revision') {
+                revBanner.style.display = 'flex';
+                revBanner.style.background = '#eef2ff';
+                revBanner.style.border = '1px solid #c7d2fe';
+                revBanner.style.color = '#3730a3';
+                revBanner.innerHTML = `<div><i class="fa-solid fa-hourglass-half me-1"></i> <strong>Pendiente de aprobación en Operaciones:</strong> Los datos de recepción ya fueron enviados a revisión. Una vez aprobados, quedarán liberados para Laboratorio e informes.</div>`;
+            } else if (estRevRec === 'aprobada') {
+                revBanner.style.display = 'flex';
+                revBanner.style.background = '#f0fdf4';
+                revBanner.style.border = '1px solid #bbf7d0';
+                revBanner.style.color = '#166534';
+                const notaApr = hoja.nota_aprobacion_recepcion ? (' · Nota: ' + escapeHtml(hoja.nota_aprobacion_recepcion)) : '';
+                revBanner.innerHTML = `<div><i class="fa-solid fa-shield-check me-1"></i> <strong>Datos de Recepción aprobados por Operaciones</strong>${notaApr}</div>`;
+            } else {
+                revBanner.style.display = 'none';
+            }
+        }
         const btnReabrir = document.getElementById('rec_btn_reabrir');
         const btnCompletar = document.getElementById('rec_btn_completar');
         const esSupRec = <?= in_array((int)($_SESSION['usuario_rol'] ?? 0), [1, 2, 3], true) || tienePermiso('recepcion', 'aprobar') ? 'true' : 'false' ?>;
         if (btnReabrir) {
-            btnReabrir.style.display = (recCompleta && esSupRec && !recSoloLecturaActual) ? 'inline-flex' : 'none';
+            btnReabrir.style.display = (recCompleta && estRevRec === 'aprobada' && esSupRec && !recSoloLecturaActual) ? 'inline-flex' : 'none';
         }
         if (btnCompletar) {
-            btnCompletar.style.display = (!recSoloLecturaActual) ? 'inline-flex' : 'none';
+            btnCompletar.style.display = (!recSoloLecturaActual && estRevRec !== 'aprobada') ? 'inline-flex' : 'none';
+            btnCompletar.innerHTML = estRevRec === 'devuelta'
+                ? '<i class="fa-solid fa-paper-plane"></i> Corregir y Reenviar a Revisión (Operaciones)'
+                : (estRevRec === 'en_revision'
+                    ? '<i class="fa-solid fa-paper-plane"></i> Actualizar y Reenviar a Revisión'
+                    : '<i class="fa-solid fa-paper-plane"></i> Guardar y Enviar a Revisión (Operaciones)');
         }
 
         // Tabs para cambiar entre todas las RT-FM-13 de la O/S
@@ -4231,15 +4899,20 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 const activa = parseInt(h.id, 10) === recHojaActualId;
                 const tot = parseInt(h.total_muestras, 10) || 0;
                 const comp = parseInt(h.muestras_con_datos, 10) || 0;
-                const completo = parseInt(h.recepcion_completa || 0, 10) === 1 || (tot > 0 && comp >= tot);
-                const bg = activa ? '#103487' : '#fff';
-                const fg = activa ? '#fff' : '#0f172a';
-                const br = activa ? '#103487' : '#cbd5e1';
+                const estH = String(h.estado_revision_recepcion || '').toLowerCase();
+                const esDevueltaH = (estH === 'devuelta');
+                const completo = !esDevueltaH && (parseInt(h.recepcion_completa || 0, 10) === 1 || (tot > 0 && comp >= tot));
+                const bg = activa ? (esDevueltaH ? '#b91c1c' : '#1F3864') : (esDevueltaH ? '#fef2f2' : '#fff');
+                const fg = activa ? '#fff' : (esDevueltaH ? '#991b1b' : '#0f172a');
+                const br = activa ? (esDevueltaH ? '#b91c1c' : '#1F3864') : (esDevueltaH ? '#fca5a5' : '#cbd5e1');
+                const badgeDevH = esDevueltaH
+                    ? `<span style="margin-left:6px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; background:${activa ? 'rgba(255,255,255,0.22)' : '#fee2e2'}; color:${activa ? '#fff' : '#991b1b'};"><i class="fa-solid fa-rotate-left me-1"></i>Devuelta</span>`
+                    : '';
                 const badgeCount = h.requiere_datos_recepcion
                     ? `<span style="margin-left:6px; padding:1px 6px; border-radius:999px; font-size:11px; background:${activa ? 'rgba(255,255,255,0.22)' : (completo ? '#dcfce7' : '#f1f5f9')}; color:${activa ? '#fff' : (completo ? '#166534' : '#475569')};">${comp}/${tot}</span>`
                     : '';
-                return `<button type="button" onclick="cargarDatosRecepcionHoja(${recOsActualId}, ${h.id})" style="border:1px solid ${br}; background:${bg}; color:${fg}; padding:6px 12px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer;">
-                    Reg: ${escapeHtml(h.numero_registro)} · ${escapeHtml((h.descripcion_ensayo || '').substring(0, 34))}${badgeCount}
+                return `<button type="button" onclick="cargarDatosRecepcionHoja(${recOsActualId}, ${h.id})" style="border:1px solid ${br}; background:${bg}; color:${fg}; padding:6px 12px; border-radius:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                    Reg: ${escapeHtml(h.numero_registro)} · ${escapeHtml((h.descripcion_ensayo || '').substring(0, 34))}${badgeDevH}${badgeCount}
                 </button>`;
             }).join('');
         } else {
@@ -4254,34 +4927,59 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         window.recFallbackCamposTecnico = Array.isArray(data.campos_tecnico) ? data.campos_tecnico : [];
         window.recEstadoMuestras = {};
         window.recOrdenMuestras = [];
+        window.recMuestraGuardadaCompleta = {};
+        window.recConsultandoCompletadoId = null;
+        window.recMostrarCompletadasEnTab = (estRevRec === 'devuelta');
+
+        const mapaCamposPorDet = {};
+        productosOSRec.forEach(p => {
+            mapaCamposPorDet[parseInt(p.id_detalle_cotizacion, 10)] = Array.isArray(p.campos_recepcion) ? p.campos_recepcion : [];
+        });
 
         muestras.forEach(m => {
             const cod = m.codigo_muestra || '';
             if (!cod) return;
             window.recOrdenMuestras.push(cod);
             const idDetInit = parseInt(m.id_detalle_cotizacion || 0, 10) || (productosOSRec.length === 1 ? parseInt(productosOSRec[0].id_detalle_cotizacion, 10) : 0);
+            const datosInit = Object.assign({}, m.datos_recepcion || {});
             window.recEstadoMuestras[cod] = {
                 codigo_muestra: cod,
                 descripcion_ubicacion: m.descripcion_ubicacion || '',
                 observacion_edad: m.observacion_edad || '',
                 id_detalle_cotizacion: idDetInit,
-                datos_recepcion: Object.assign({}, m.datos_recepcion || {}),
+                datos_recepcion: datosInit,
             };
+            const camposDeM = idDetInit > 0 ? (mapaCamposPorDet[idDetInit] || recCamposActuales) : recCamposActuales;
+            window.recMuestraGuardadaCompleta[cod] = (idDetInit > 0) && esMuestraCompletaConDatosRec(datosInit, camposDeM);
         });
 
-        // Elegir pestaña inicial: primer producto que tenga muestras asignadas; si ninguna está asignada, pestaña "Sin asignar" (0); si no hay muestras, primer producto
-        let tabInicial = 0;
-        if (productosOSRec.length > 0) {
-            const prodConMuestras = productosOSRec.find(p =>
-                window.recOrdenMuestras.some(cod => window.recEstadoMuestras[cod].id_detalle_cotizacion === parseInt(p.id_detalle_cotizacion, 10))
-            );
-            const haySinAsignar = window.recOrdenMuestras.some(cod => !window.recEstadoMuestras[cod].id_detalle_cotizacion);
-            if (prodConMuestras) {
-                tabInicial = parseInt(prodConMuestras.id_detalle_cotizacion, 10);
-            } else if (haySinAsignar) {
+        poblarSelectorAgregarMuestrasRecepcion(productoFoco);
+
+        // Elegir pestaña inicial:
+        // 1) Si viene productoFoco (ej. recién agregamos muestras a ese producto) y tiene pendientes -> abrir ese.
+        // 2) Si no, primer producto con muestras pendientes.
+        // 3) Si no, pestaña "Sin asignar" (0) si hay muestras sin producto.
+        // 4) Si todos los productos con muestras ya están completos -> null (mostrar pantalla limpia "Todos completos").
+        const tabsInfo = obtenerListaTabsProductosRecepcion();
+        const tabsPendientes = tabsInfo.filter(t => t.visibleEnActivos);
+        let tabInicial = null;
+        if (productoFoco !== null && parseInt(productoFoco, 10) > 0) {
+            const idFoco = parseInt(productoFoco, 10);
+            const matchPend = tabsPendientes.find(t => t.id === idFoco);
+            if (matchPend) {
+                tabInicial = idFoco;
+            } else if (tabsInfo.some(t => t.id === idFoco && t.total > 0)) {
+                tabInicial = idFoco;
+                window.recConsultandoCompletadoId = idFoco;
+            }
+        }
+        if (tabInicial === null) {
+            if (tabsPendientes.length > 0) {
+                tabInicial = tabsPendientes[0].id;
+            } else if (productosOSRec.length === 0 && window.recOrdenMuestras.length > 0) {
                 tabInicial = 0;
             } else {
-                tabInicial = parseInt(productosOSRec[0].id_detalle_cotizacion, 10);
+                tabInicial = null;
             }
         }
         window.recProductoTabActivo = tabInicial;
@@ -4305,19 +5003,183 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         });
     }
 
-    function seleccionarTabProductoRecepcion(idDetTab) {
+    function seleccionarTabProductoRecepcion(idDetTab, desdeCompletados = false) {
         guardarEstadoTabActualEnMemoria();
-        window.recProductoTabActivo = parseInt(idDetTab || 0, 10) || 0;
+        const idNum = parseInt(idDetTab || 0, 10) || 0;
+        const esModoDevuelta = (window.recEstadoRevisionActual === 'devuelta');
+        window.recProductoTabActivo = idNum;
+        window.recMostrarCompletadasEnTab = desdeCompletados || esModoDevuelta;
+        window.recConsultandoCompletadoId = desdeCompletados ? idNum : null;
+        if (desdeCompletados) {
+            const dr = document.getElementById('rec_completados_drawer');
+            if (dr) dr.style.display = 'none';
+        }
         renderizarPestanaActivaRecepcion();
+    }
+
+    function abrirPrimerProductoCompletadoRecepcion() {
+        const tabs = obtenerListaTabsProductosRecepcion();
+        const tabsComp = tabs.filter(t => t.esCompletado);
+        if (tabsComp.length > 0) {
+            seleccionarTabProductoRecepcion(tabsComp[0].id, true);
+            return;
+        }
+        const tabsConMuestras = tabs.filter(t => t.total > 0);
+        if (tabsConMuestras.length > 0) {
+            seleccionarTabProductoRecepcion(tabsConMuestras[0].id, true);
+        }
+    }
+
+    function volverAPendientesRecepcion() {
+        guardarEstadoTabActualEnMemoria();
+        window.recConsultandoCompletadoId = null;
+        window.recMostrarCompletadasEnTab = false;
+        const tabsPend = obtenerListaTabsProductosRecepcion().filter(t => t.visibleEnActivos);
+        window.recProductoTabActivo = tabsPend.length > 0 ? tabsPend[0].id : null;
+        renderizarPestanaActivaRecepcion();
+    }
+
+    function toggleMostrarCompletadasEnTabRecepcion() {
+        guardarEstadoTabActualEnMemoria();
+        window.recMostrarCompletadasEnTab = !window.recMostrarCompletadasEnTab;
+        renderizarPestanaActivaRecepcion();
+    }
+
+    function toggleDrawerCompletadosRecepcion(forceState) {
+        const dr = document.getElementById('rec_completados_drawer');
+        if (!dr) return;
+        const show = (typeof forceState === 'boolean') ? forceState : (dr.style.display === 'none');
+        dr.style.display = show ? 'block' : 'none';
+    }
+
+    function togglePanelAgregarMuestrasRecepcion(forceState, preselectIdDet = null) {
+        if (recSoloLecturaActual) return;
+        const panel = document.getElementById('rec_add_muestras_panel');
+        if (!panel) return;
+        const show = (typeof forceState === 'boolean') ? forceState : (panel.style.display === 'none');
+        if (show) {
+            poblarSelectorAgregarMuestrasRecepcion(preselectIdDet);
+            const prefSel = document.getElementById('rec_add_prefijo_select');
+            if (prefSel && window.recPrefijoHojaActual) {
+                prefSel.value = window.recPrefijoHojaActual;
+            }
+            const cantInp = document.getElementById('rec_add_cantidad_input');
+            if (cantInp) cantInp.value = '1';
+        }
+        panel.style.display = show ? 'block' : 'none';
+    }
+
+    function poblarSelectorAgregarMuestrasRecepcion(preselectIdDet = null) {
+        const sel = document.getElementById('rec_add_producto_select');
+        if (!sel) return;
+        const tabs = obtenerListaTabsProductosRecepcion().filter(t => t.id > 0);
+        const completados = tabs.filter(t => t.esCompletado);
+        const pendientes = tabs.filter(t => t.visibleEnActivos && t.id > 0);
+        const sinMuestras = tabs.filter(t => t.total === 0);
+
+        let html = '<option value="">— Seleccionar producto / ensayo de la O/S —</option>';
+        if (completados.length > 0) {
+            html += '<optgroup label="Productos ya completados (ocultos)">';
+            completados.forEach(t => {
+                html += `<option value="${t.id}">${escapeHtml(t.label)} (${t.guardadas}/${t.total} completas)</option>`;
+            });
+            html += '</optgroup>';
+        }
+        if (sinMuestras.length > 0) {
+            html += '<optgroup label="Productos sin muestras registradas aún (0)">';
+            sinMuestras.forEach(t => {
+                html += `<option value="${t.id}">${escapeHtml(t.label)} (0 muestras)</option>`;
+            });
+            html += '</optgroup>';
+        }
+        if (pendientes.length > 0) {
+            html += '<optgroup label="Productos con muestras pendientes">';
+            pendientes.forEach(t => {
+                html += `<option value="${t.id}">${escapeHtml(t.label)} (${t.pendientes} pend. de ${t.total})</option>`;
+            });
+            html += '</optgroup>';
+        }
+        sel.innerHTML = html;
+        if (preselectIdDet && parseInt(preselectIdDet, 10) > 0) {
+            sel.value = String(parseInt(preselectIdDet, 10));
+        }
+    }
+
+    function ejecutarAgregarMuestrasAProductoModal() {
+        if (recHojaActualId <= 0 || recSoloLecturaActual) return;
+        const sel = document.getElementById('rec_add_producto_select');
+        const cantInp = document.getElementById('rec_add_cantidad_input');
+        const prefSel = document.getElementById('rec_add_prefijo_select');
+        const idDet = parseInt(sel ? sel.value : '0', 10) || 0;
+        const cantidad = parseInt(cantInp ? cantInp.value : '0', 10) || 0;
+        const prefijo = prefSel ? prefSel.value : (window.recPrefijoHojaActual || 'MC');
+
+        if (idDet <= 0) {
+            document.getElementById('rec_feedback_msg').innerHTML = '<span style="color:#dc2626;">Seleccione un producto antes de agregar muestras.</span>';
+            if (sel) sel.focus();
+            return;
+        }
+        if (cantidad < 1 || cantidad > 100) {
+            document.getElementById('rec_feedback_msg').innerHTML = '<span style="color:#dc2626;">Ingrese una cantidad válida entre 1 y 100 muestras.</span>';
+            if (cantInp) cantInp.focus();
+            return;
+        }
+
+        guardarEstadoTabActualEnMemoria();
+
+        const btn = document.getElementById('rec_btn_confirmar_add_muestras');
+        const txtOrig = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Agregando...';
+        }
+
+        const csrfInput = document.querySelector('input[name="csrf_token"]');
+        const formData = new FormData();
+        formData.append('csrf_token', csrfInput ? csrfInput.value : '');
+        formData.append('id_hoja', String(recHojaActualId));
+        formData.append('id_detalle_cotizacion', String(idDet));
+        formData.append('cantidad', String(cantidad));
+        formData.append('prefijo', prefijo);
+
+        fetch('/Cycsa/publico/hojas-servicio/agregar-muestras-producto', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: formData
+        })
+        .then(r => r.json())
+        .then(res => {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = txtOrig;
+            }
+            if (res.status === 'success') {
+                const cods = Array.isArray(res.codigos_agregados) ? res.codigos_agregados.join(', ') : '';
+                document.getElementById('rec_feedback_msg').innerHTML = `<span style="color:#15803d;"><i class="fa-solid fa-circle-check me-1"></i>${escapeHtml(res.message || 'Muestras agregadas.')}${cods ? ' (' + escapeHtml(cods) + ')' : ''}</span>`;
+                togglePanelAgregarMuestrasRecepcion(false);
+                cargarDatosRecepcionHoja(recOsActualId, recHojaActualId, idDet);
+            } else {
+                document.getElementById('rec_feedback_msg').innerHTML = `<span style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(res.message || 'No se pudieron agregar las muestras.')}</span>`;
+            }
+        })
+        .catch(() => {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = txtOrig;
+            }
+            document.getElementById('rec_feedback_msg').innerHTML = '<span style="color:#dc2626;">Error de red al agregar muestras al producto.</span>';
+        });
     }
 
     function irAlSiguienteProductoRecepcion() {
         guardarEstadoTabActualEnMemoria();
-        const tabsDisponibles = obtenerListaTabsProductosRecepcion();
+        const tabsDisponibles = obtenerListaTabsProductosRecepcion().filter(t => t.visibleEnActivos);
         if (tabsDisponibles.length < 2) return;
         const idxActual = tabsDisponibles.findIndex(t => t.id === window.recProductoTabActivo);
         const nextIdx = (idxActual >= 0 && idxActual + 1 < tabsDisponibles.length) ? idxActual + 1 : 0;
         window.recProductoTabActivo = tabsDisponibles[nextIdx].id;
+        window.recConsultandoCompletadoId = null;
+        window.recMostrarCompletadasEnTab = (window.recEstadoRevisionActual === 'devuelta');
         renderizarPestanaActivaRecepcion();
     }
 
@@ -4325,21 +5187,27 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const productosOSRec = Array.isArray(window.recProductosOsActuales) ? window.recProductosOsActuales : [];
         const orden = Array.isArray(window.recOrdenMuestras) ? window.recOrdenMuestras : [];
         const estado = window.recEstadoMuestras || {};
+        const guardadasMap = window.recMuestraGuardadaCompleta || {};
+        const esModoCorreccionDevuelta = (window.recEstadoRevisionActual === 'devuelta');
         const tabs = [];
 
         productosOSRec.forEach((p, idxP) => {
             const pId = parseInt(p.id_detalle_cotizacion, 10);
             const codigosP = orden.filter(c => (estado[c]?.id_detalle_cotizacion || 0) === pId);
             const camposP = Array.isArray(p.campos_recepcion) ? p.campos_recepcion : [];
-            const camposNoNombre = camposP.filter(cc => normalizarClaveJsRec(cc.nombre) !== 'nombremuestra');
             let llenasP = 0;
+            let guardadasP = 0;
             codigosP.forEach(c => {
-                const dr = estado[c]?.datos_recepcion || {};
-                const tieneAlguno = camposNoNombre.length > 0
-                    ? camposNoNombre.some(cc => String(dr[cc.nombre] ?? '').trim() !== '')
-                    : Object.values(dr).some(v => String(v ?? '').trim() !== '');
-                if (tieneAlguno) llenasP++;
+                if (esMuestraCompletaConDatosRec(estado[c]?.datos_recepcion, camposP)) {
+                    llenasP++;
+                }
+                if (guardadasMap[c] === true) {
+                    guardadasP++;
+                }
             });
+            const pendientesP = Math.max(0, codigosP.length - guardadasP);
+            const esCompletado = !esModoCorreccionDevuelta && codigosP.length > 0 && pendientesP === 0;
+            const visibleEnActivos = codigosP.length > 0 && (esModoCorreccionDevuelta || pendientesP > 0);
             tabs.push({
                 id: pId,
                 orden: idxP + 1,
@@ -4347,6 +5215,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 producto: p,
                 total: codigosP.length,
                 llenas: llenasP,
+                guardadas: guardadasP,
+                pendientes: pendientesP,
+                esCompletado: esCompletado,
+                visibleEnActivos: visibleEnActivos,
             });
         });
 
@@ -4359,6 +5231,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 producto: null,
                 total: sinAsig.length,
                 llenas: 0,
+                guardadas: 0,
+                pendientes: sinAsig.length,
+                esCompletado: false,
+                visibleEnActivos: true,
             });
         }
         return tabs;
@@ -4368,41 +5244,125 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const productosOSRec = Array.isArray(window.recProductosOsActuales) ? window.recProductosOsActuales : [];
         const orden = Array.isArray(window.recOrdenMuestras) ? window.recOrdenMuestras : [];
         const estado = window.recEstadoMuestras || {};
+        const guardadasMap = window.recMuestraGuardadaCompleta || {};
         const tabs = obtenerListaTabsProductosRecepcion();
+        const tabsPendientes = tabs.filter(t => t.visibleEnActivos);
+        const tabsCompletados = tabs.filter(t => t.esCompletado);
 
-        // Si el tab activo era 0 ("Sin asignar") y ya se asignaron todas las muestras, saltar al primer producto con muestras
-        if (window.recProductoTabActivo === 0 && !tabs.some(t => t.id === 0) && tabs.length > 0) {
-            const conM = tabs.find(t => t.total > 0) || tabs[0];
-            window.recProductoTabActivo = conM.id;
+        // Si el tab activo era 0 ("Sin asignar") y ya se asignaron todas las muestras, saltar al primer pendiente
+        if (window.recProductoTabActivo === 0 && !tabs.some(t => t.id === 0)) {
+            window.recProductoTabActivo = tabsPendientes.length > 0 ? tabsPendientes[0].id : null;
         }
 
-        // Renderizar barra de pestañas por producto
+        // Renderizar barra inteligente de pestañas (en modo devuelta muestra todos los productos para corrección)
+        const esModoCorreccionDevuelta = (window.recEstadoRevisionActual === 'devuelta');
         const wrapProd = document.getElementById('rec_tabs_productos_wrap');
         const listProd = document.getElementById('rec_tabs_productos_list');
+        const tituloBarraProd = document.getElementById('rec_titulo_barra_productos');
         const btnSig = document.getElementById('rec_btn_siguiente_producto');
+        const badgePend = document.getElementById('rec_badge_pendientes_count');
+        const btnToggleComp = document.getElementById('rec_btn_toggle_completados');
+        const lblCompCount = document.getElementById('rec_lbl_completados_count');
+        const listComp = document.getElementById('rec_completados_list');
+        const allDoneNotice = document.getElementById('rec_all_done_notice');
+        const btnVerCompDesdeDone = document.getElementById('rec_btn_ver_comp_desde_done');
+
+        if (tituloBarraProd) {
+            tituloBarraProd.innerHTML = esModoCorreccionDevuelta
+                ? '<i class="fa-solid fa-rotate-left me-1" style="color:#dc2626;"></i> Productos de esta hoja (corrección solicitada por Operaciones)'
+                : '<i class="fa-solid fa-flask-vial me-1"></i> Productos con muestras pendientes';
+        }
+        if (badgePend) {
+            if (esModoCorreccionDevuelta) {
+                badgePend.textContent = tabsPendientes.length === 1
+                    ? '1 producto para revisar'
+                    : (tabsPendientes.length + ' productos para revisar');
+                badgePend.style.background = '#fee2e2';
+                badgePend.style.color = '#991b1b';
+                badgePend.style.borderColor = '#fca5a5';
+            } else {
+                badgePend.textContent = tabsPendientes.length === 1
+                    ? '1 producto pendiente'
+                    : (tabsPendientes.length + ' productos pendientes');
+                badgePend.style.background = '#EEF2F9';
+                badgePend.style.color = '#1F3864';
+                badgePend.style.borderColor = '#C7D4EA';
+            }
+        }
+        if (btnToggleComp && lblCompCount) {
+            btnToggleComp.style.display = tabsCompletados.length > 0 ? 'inline-flex' : 'none';
+            lblCompCount.textContent = 'Completados (' + tabsCompletados.length + ')';
+        }
+        if (btnVerCompDesdeDone) {
+            btnVerCompDesdeDone.style.display = tabsCompletados.length > 0 ? 'inline-flex' : 'none';
+        }
+        if (listComp) {
+            listComp.innerHTML = tabsCompletados.map(t => {
+                const lblCorto = t.label.length > 42 ? t.label.substring(0, 42) + '…' : t.label;
+                return `<div style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #bbf7d0; border-radius:8px; padding:5px 10px; font-size:12px;">
+                    <span style="color:#166534; font-weight:700;"><i class="fa-solid fa-check me-1"></i>${escapeHtml(lblCorto)}</span>
+                    <span style="background:#dcfce7; color:#166534; font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px;">${t.guardadas}/${t.total}</span>
+                    <button type="button" onclick="seleccionarTabProductoRecepcion(${t.id}, true)" style="border:1px solid #cbd5e1; background:#f8fafc; color:#334155; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; cursor:pointer;">Ver / Editar</button>
+                    ${!recSoloLecturaActual ? `<button type="button" onclick="togglePanelAgregarMuestrasRecepcion(true, ${t.id})" style="border:1px solid #1F3864; background:#EEF2F9; color:#1F3864; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; cursor:pointer;">+ Muestras</button>` : ''}
+                </div>`;
+            }).join('');
+        }
+
         if (wrapProd && listProd) {
-            if (tabs.length > 0) {
-                wrapProd.style.display = 'block';
-                if (btnSig) btnSig.style.display = tabs.length > 1 ? 'inline-flex' : 'none';
-                listProd.innerHTML = tabs.map(t => {
-                    const activo = t.id === window.recProductoTabActivo;
-                    const completo = t.id > 0 && t.total > 0 && t.llenas >= t.total;
-                    const bg = activo ? '#103487' : (t.id === 0 ? '#fffbeb' : '#ffffff');
-                    const fg = activo ? '#ffffff' : (t.id === 0 ? '#92400e' : '#0f172a');
-                    const br = activo ? '#103487' : (t.id === 0 ? '#fcd34d' : '#cbd5e1');
-                    const pillBg = activo ? 'rgba(255,255,255,0.22)' : (completo ? '#dcfce7' : '#f1f5f9');
-                    const pillFg = activo ? '#ffffff' : (completo ? '#166534' : '#475569');
-                    const checkHtml = completo ? ' ✓' : '';
-                    const lblCorto = t.label.length > 46 ? t.label.substring(0, 46) + '…' : t.label;
-                    return `<button type="button" class="rec-tab-producto-btn" data-id-detalle="${t.id}" onclick="seleccionarTabProductoRecepcion(${t.id})" style="border:1.5px solid ${br}; background:${bg}; color:${fg}; padding:7px 12px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px;" title="${escapeHtml(t.label)}">
-                        <span>${t.id > 0 ? (t.orden + '. ') : ''}${escapeHtml(lblCorto)}</span>
-                        <span style="padding:1px 7px; border-radius:999px; font-size:11px; background:${pillBg}; color:${pillFg};">${t.id > 0 ? (t.llenas + '/' + t.total + checkHtml) : (t.total + ' pend.')}</span>
-                    </button>`;
-                }).join('');
+            if (productosOSRec.length > 0 || tabsPendientes.length > 0) {
+                wrapProd.style.display = 'flex';
+                if (btnSig) btnSig.style.display = tabsPendientes.length > 1 ? 'inline-flex' : 'none';
+                if (tabsPendientes.length > 0) {
+                    listProd.style.display = 'flex';
+                    listProd.innerHTML = tabsPendientes.map(t => {
+                        const activo = t.id === window.recProductoTabActivo;
+                        const clsExtra = (t.id === 0 ? ' sin-asignar' : '') + (activo ? ' active' : '');
+                        const pillBg = activo ? 'rgba(255,255,255,0.22)' : (t.id === 0 ? '#fef3c7' : '#EEF2F9');
+                        const pillFg = activo ? '#ffffff' : (t.id === 0 ? '#92400e' : '#1F3864');
+                        const lblCorto = t.label.length > 46 ? t.label.substring(0, 46) + '…' : t.label;
+                        const badgeTxt = t.id > 0
+                            ? (esModoCorreccionDevuelta
+                                ? (t.pendientes > 0 ? `${t.guardadas}/${t.total} llenas · ${t.pendientes} pend.` : `${t.guardadas}/${t.total} llenas · editar`)
+                                : (t.guardadas > 0 ? `${t.pendientes} nueva(s) · ${t.guardadas} listas` : `${t.pendientes} pend.`))
+                            : `${t.total} sin asignar`;
+                        return `<button type="button" class="rec-tab-producto-btn${clsExtra}" data-id-detalle="${t.id}" onclick="seleccionarTabProductoRecepcion(${t.id}, false)" title="${escapeHtml(t.label)}">
+                            <span>${escapeHtml(lblCorto)}</span>
+                            <span style="padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; background:${pillBg}; color:${pillFg};">${badgeTxt}</span>
+                        </button>`;
+                    }).join('');
+                } else {
+                    listProd.style.display = 'none';
+                    listProd.innerHTML = '';
+                }
             } else {
                 wrapProd.style.display = 'none';
             }
         }
+
+        const sinNotice = document.getElementById('rec_sin_campos_notice');
+        const tablaSec = document.getElementById('rec_tabla_section');
+        const btnGuardar = document.getElementById('rec_btn_guardar');
+        const ctxBanner = document.getElementById('rec_producto_context_banner');
+        const btnTogglePrev = document.getElementById('rec_btn_toggle_ver_previas');
+        const lblTogglePrev = document.getElementById('rec_lbl_toggle_ver_previas');
+
+        // Si NO hay ningún producto pendiente y el usuario NO está consultando un producto completado -> mostrar estado limpio "Todos completos"
+        if (window.recProductoTabActivo === null && tabsPendientes.length === 0 && productosOSRec.length > 0) {
+            if (sinNotice) sinNotice.style.display = 'none';
+            if (tablaSec) tablaSec.style.display = 'none';
+            if (allDoneNotice) {
+                allDoneNotice.style.display = 'block';
+                const subEl = document.getElementById('rec_all_done_sub');
+                if (subEl) {
+                    subEl.textContent = tabsCompletados.length > 0
+                        ? `Hay ${tabsCompletados.length} producto(s) ya completado(s) y oculto(s) para mantener la recepción limpia. Si desea agregar más muestras a cualquiera de ellos o a un producto sin muestras aún, indíquelo aquí:`
+                        : 'No hay muestras pendientes por llenar en esta hoja RT-FM-13. Puede agregar muestras a cualquier producto habilitado de la O/S:';
+                }
+            }
+            if (btnGuardar) btnGuardar.style.display = 'none';
+            return;
+        }
+        if (allDoneNotice) allDoneNotice.style.display = 'none';
 
         // Determinar columnas y muestras del producto activo
         const tabObj = tabs.find(t => t.id === window.recProductoTabActivo) || null;
@@ -4430,9 +5390,6 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             ? (Array.isArray(prodActivo.campos_tecnico) ? prodActivo.campos_tecnico : [])
             : (window.recProductoTabActivo === 0 ? [] : (window.recFallbackCamposTecnico || []));
 
-        const sinNotice = document.getElementById('rec_sin_campos_notice');
-        const tablaSec = document.getElementById('rec_tabla_section');
-        const btnGuardar = document.getElementById('rec_btn_guardar');
         if (camposTab.length === 0 && productosOSRec.length === 0) {
             sinNotice.style.display = 'block';
             tablaSec.style.display = 'none';
@@ -4443,32 +5400,67 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         tablaSec.style.display = 'block';
         btnGuardar.style.display = recSoloLecturaActual ? 'none' : 'inline-flex';
 
-        const codigosTab = productosOSRec.length > 0
+        const codigosProductoTodos = productosOSRec.length > 0
             ? orden.filter(c => (estado[c]?.id_detalle_cotizacion || 0) === window.recProductoTabActivo)
             : orden.slice();
+
+        // Filtrado de muestras dentro del producto activo:
+        // En modo corrección (devuelta) o al editar un producto completado, mostrar SIEMPRE todas las muestras (incluyendo las ya llenadas).
+        const codigosPendientes = codigosProductoTodos.filter(c => guardadasMap[c] !== true);
+        const codigosYaCompletados = codigosProductoTodos.filter(c => guardadasMap[c] === true);
+        const soloPendientesActivo = (!esModoCorreccionDevuelta && window.recConsultandoCompletadoId === null && window.recProductoTabActivo > 0 && codigosPendientes.length > 0 && codigosYaCompletados.length > 0 && !window.recMostrarCompletadasEnTab);
+        const codigosTab = soloPendientesActivo ? codigosPendientes : codigosProductoTodos;
+
+        // Mostrar banner contextual y botón toggle para ver muestras previas completadas si existen
+        if (ctxBanner) {
+            if (esModoCorreccionDevuelta && tabObj) {
+                ctxBanner.style.display = 'flex';
+                ctxBanner.style.background = '#fef2f2';
+                ctxBanner.style.border = '1px solid #fca5a5';
+                ctxBanner.style.color = '#991b1b';
+                ctxBanner.innerHTML = `
+                    <div><i class="fa-solid fa-pen-to-square me-1"></i> <strong>Modo corrección activo:</strong> Mostrando las <strong>${codigosProductoTodos.length} muestra(s)</strong> de este producto (incluyendo las ya llenadas) para que pueda componer los datos y reenviar a Operaciones.</div>
+                `;
+            } else if (window.recConsultandoCompletadoId !== null && tabObj && tabObj.esCompletado) {
+                ctxBanner.style.display = 'flex';
+                ctxBanner.style.background = '#f0fdf4';
+                ctxBanner.style.border = '1px solid #bbf7d0';
+                ctxBanner.style.color = '#166534';
+                ctxBanner.innerHTML = `
+                    <div><i class="fa-solid fa-pen-to-square me-1"></i> <strong>Editando producto completado:</strong> ${escapeHtml(tabObj.label)} (${tabObj.guardadas}/${tabObj.total} muestras listas). Puede corregir cualquier dato y guardar.</div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        ${!recSoloLecturaActual ? `<button type="button" onclick="togglePanelAgregarMuestrasRecepcion(true, ${tabObj.id})" class="rtfm13-mini-btn primary"><i class="fa-solid fa-plus"></i> Agregar más muestras aquí</button>` : ''}
+                        <button type="button" onclick="volverAPendientesRecepcion()" class="rtfm13-mini-btn"><i class="fa-solid fa-arrow-left"></i> Volver a bandeja limpia</button>
+                    </div>
+                `;
+            } else if (codigosPendientes.length > 0 && codigosYaCompletados.length > 0) {
+                ctxBanner.style.display = 'flex';
+                ctxBanner.style.background = '#EEF2F9';
+                ctxBanner.style.border = '1px solid #C7D4EA';
+                ctxBanner.style.color = '#1F3864';
+                ctxBanner.innerHTML = soloPendientesActivo
+                    ? `<div><i class="fa-solid fa-sparkles me-1"></i> Mostrando únicamente las <strong>${codigosPendientes.length} muestra(s) nueva(s)/pendiente(s)</strong> de este producto (${codigosYaCompletados.length} ya completada(s) permanecen ocultas y protegidas).</div>`
+                    : `<div><i class="fa-solid fa-list-check me-1"></i> Mostrando todas las muestras del producto (${codigosPendientes.length} pendiente(s) + ${codigosYaCompletados.length} ya completada(s)).</div>`;
+            } else {
+                ctxBanner.style.display = 'none';
+            }
+        }
+
+        if (btnTogglePrev && lblTogglePrev) {
+            if (!esModoCorreccionDevuelta && window.recProductoTabActivo > 0 && codigosPendientes.length > 0 && codigosYaCompletados.length > 0) {
+                btnTogglePrev.style.display = 'inline-flex';
+                lblTogglePrev.textContent = window.recMostrarCompletadasEnTab
+                    ? 'Ocultar ' + codigosYaCompletados.length + ' ya completada(s)'
+                    : 'Ver también ' + codigosYaCompletados.length + ' ya completada(s)';
+            } else {
+                btnTogglePrev.style.display = 'none';
+            }
+        }
 
         document.getElementById('rec_total_muestras_lbl').textContent = codigosTab.length;
 
         const thead = document.getElementById('rec_thead_muestras');
         const tbody = document.getElementById('rec_tbody_muestras');
-        // Solo mostrar selector "Producto / Ensayo Destino" para muestras que quedaron SIN asignar en RT-FM-13 (tab 0).
-        // Si ya fue definido en RT-FM-13, no se permite mover ni cambiar el producto desde Datos de Recepción.
-        const mostrarColDestino = (window.recProductoTabActivo === 0);
-        thead.innerHTML = `<tr>
-            <th style="padding:9px 10px; border-bottom:1.5px solid #cbd5e1; text-align:center; width:42px;">#</th>
-            <th style="padding:9px 10px; border-bottom:1.5px solid #cbd5e1; min-width:125px;">Código Muestra</th>
-            ${mostrarColDestino ? '<th style="padding:9px 10px; border-bottom:1.5px solid #cbd5e1; min-width:210px;">Producto / Ensayo Destino</th>' : ''}
-            <th style="padding:9px 10px; border-bottom:1.5px solid #cbd5e1; min-width:130px;">Identificación / Ubicación</th>
-            ${camposTab.map(c => `<th style="padding:9px 10px; border-bottom:1.5px solid #cbd5e1; min-width:125px;">${escapeHtml(c.nombre)}</th>`).join('')}
-        </tr>`;
-
-        tbody.innerHTML = '';
-        const totalCols = (mostrarColDestino ? 4 : 3) + camposTab.length;
-        if (codigosTab.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="${totalCols}" style="padding:20px; text-align:center; color:#64748b;">No hay muestras asignadas a este producto todavía.</td></tr>`;
-            return;
-        }
-
         const tieneRevenIn = camposTab.some(cc => ['revenin', 'revenimientoin'].includes(normalizarClaveJsRec(cc.nombre)));
         const tieneFechaFab = camposTab.some(cc => ['fechadefabricacion', 'fechafabricacion', 'fechademoldeo', 'fechamoldeo', 'fechadecolado', 'fechacolado'].includes(normalizarClaveJsRec(cc.nombre)));
         const tieneFechaEns = camposTab.some(cc => ['fechadeensayo', 'fechaensayo', 'fechaderuptura', 'fecharuptura', 'fechadefinalizacion', 'fechafinalizacion'].includes(normalizarClaveJsRec(cc.nombre)));
@@ -4478,11 +5470,40 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const tienePvsSitio = camposTab.some(cc => normalizarClaveJsRec(cc.nombre).startsWith('pvssitio'));
         const tieneAmbosPvs = tienePvsMax && tienePvsSitio;
 
+        const mostrarSelFechaFab = (tieneFechaFab && !recSoloLecturaActual && codigosTab.length > 0);
+        const barraFechaFab = document.getElementById('rec_fecha_fab_rapida_bar');
+        if (barraFechaFab) {
+            barraFechaFab.style.display = mostrarSelFechaFab ? 'flex' : 'none';
+        }
+        window.recUltimoIdxChkFechaFab = null;
+
+        // Solo mostrar selector "Producto / Ensayo Destino" para muestras que quedaron SIN asignar en RT-FM-13 (tab 0).
+        // Si ya fue definido en RT-FM-13, no se permite mover ni cambiar el producto desde Datos de Recepción.
+        const mostrarColDestino = (window.recProductoTabActivo === 0);
+        thead.innerHTML = `<tr>
+            ${mostrarSelFechaFab ? '<th style="text-align:center; width:36px;" title="Marcar filas para aplicar Fecha de Fabricación rápida (Shift+Clic para rangos)"><input type="checkbox" id="rec_chk_all_fab" onchange="toggleSeleccionTodasFilasFechaFab(this.checked)" style="cursor:pointer; width:15px; height:15px; accent-color:#1F3864;"></th>' : ''}
+            <th style="text-align:center; width:42px;">#</th>
+            <th style="min-width:130px;">Código Muestra</th>
+            ${mostrarColDestino ? '<th style="min-width:210px;">Producto / Ensayo Destino</th>' : ''}
+            <th style="min-width:140px;">Identificación / Ubicación</th>
+            ${camposTab.map(c => `<th style="min-width:125px;">${escapeHtml(c.nombre)}</th>`).join('')}
+        </tr>`;
+
+        tbody.innerHTML = '';
+        const totalCols = (mostrarSelFechaFab ? 1 : 0) + (mostrarColDestino ? 4 : 3) + camposTab.length;
+        if (codigosTab.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="${totalCols}" style="padding:22px; text-align:center; color:#64748b;">No hay muestras pendientes para este producto.</td></tr>`;
+            actualizarContadorSeleccionFechaFab();
+            return;
+        }
+
         codigosTab.forEach((cod, idx) => {
             const m = estado[cod];
+            const yaGuardada = guardadasMap[cod] === true;
             const tr = document.createElement('tr');
             tr.dataset.codigo = cod;
-            tr.style.background = (idx % 2 === 0) ? '#ffffff' : '#f8fafc';
+            tr.dataset.bgBase = yaGuardada ? '#f0fdf4' : ((idx % 2 === 0) ? '#ffffff' : '#f8fafc');
+            tr.style.background = tr.dataset.bgBase;
 
             let colDestHtml = '';
             if (mostrarColDestino) {
@@ -4500,9 +5521,14 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 </td>`;
             }
 
+            const badgeEstadoM = yaGuardada
+                ? '<span style="margin-left:5px; font-size:10px; font-weight:700; color:#166534; background:#dcfce7; padding:1px 6px; border-radius:999px;">Lista</span>'
+                : (codigosYaCompletados.length > 0 ? '<span style="margin-left:5px; font-size:10px; font-weight:700; color:#1F3864; background:#EEF2F9; padding:1px 6px; border-radius:999px;">Nueva</span>' : '');
+
             let html = `
+                ${mostrarSelFechaFab ? `<td style="padding:8px 6px; border-bottom:1px solid #f1f5f9; text-align:center;"><input type="checkbox" class="rec-chk-fila-fab" data-idx="${idx}" style="cursor:pointer; width:15px; height:15px; accent-color:#1F3864;" title="Seleccionar fila (Shift+Clic para seleccionar un rango)"></td>` : ''}
                 <td style="padding:8px 10px; border-bottom:1px solid #f1f5f9; text-align:center; font-weight:700; color:#64748b;">${idx + 1}</td>
-                <td style="padding:8px 10px; border-bottom:1px solid #f1f5f9; font-family:monospace; font-weight:700; color:#103487;">${escapeHtml(cod)}</td>
+                <td style="padding:8px 10px; border-bottom:1px solid #f1f5f9; font-family:monospace; font-weight:700; color:#1F3864; white-space:nowrap;">${escapeHtml(cod)}${badgeEstadoM}</td>
                 ${colDestHtml}
                 <td style="padding:8px 10px; border-bottom:1px solid #f1f5f9; color:#334155; font-size:12px;">${escapeHtml(m.descripcion_ubicacion || m.observacion_edad || '—')}</td>
             `;
@@ -4584,7 +5610,37 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 });
                 inp.addEventListener('keydown', (e) => manejarNavegacionFlechasTabla(e, tbody, '.rec-campo-input'));
             });
+
+            const chkFab = tr.querySelector('.rec-chk-fila-fab');
+            if (chkFab) {
+                chkFab.addEventListener('click', (e) => {
+                    const idxActual = parseInt(chkFab.dataset.idx || '0', 10);
+                    if (e.shiftKey && window.recUltimoIdxChkFechaFab !== null && window.recUltimoIdxChkFechaFab !== idxActual) {
+                        const desde = Math.min(window.recUltimoIdxChkFechaFab, idxActual);
+                        const hasta = Math.max(window.recUltimoIdxChkFechaFab, idxActual);
+                        const marcado = chkFab.checked;
+                        tbody.querySelectorAll('.rec-chk-fila-fab').forEach(c => {
+                            const iC = parseInt(c.dataset.idx || '-1', 10);
+                            if (iC >= desde && iC <= hasta) c.checked = marcado;
+                        });
+                    }
+                    window.recUltimoIdxChkFechaFab = idxActual;
+                    actualizarContadorSeleccionFechaFab();
+                });
+            }
         });
+
+        // Pre-sincronizar picker masivo con la Fecha de Fabricación de la primera fila si estaba vacío
+        if (mostrarSelFechaFab) {
+            const inpMasivo = document.getElementById('rec_fecha_fab_masiva');
+            if (inpMasivo && !inpMasivo.value) {
+                const primeraFab = tbody.querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"], .rec-campo-input[data-clave="fechadecolado"], .rec-campo-input[data-clave="fechacolado"]');
+                if (primeraFab && primeraFab.value) {
+                    inpMasivo.value = primeraFab.value;
+                }
+            }
+            actualizarContadorSeleccionFechaFab();
+        }
     }
 
     function manejarNavegacionFlechasTabla(e, tbody, selectorCampos) {
@@ -4749,8 +5805,169 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         document.getElementById('rec_feedback_msg').innerHTML = '<span style="color:#0369a1;"><i class="fa-solid fa-check me-1"></i>Valores copiados de la fila 1 a las muestras de este producto (revise edades/fechas individuales si varían y guarde).</span>';
     }
 
-    function guardarDatosRecepcionModal(marcarCompleta = false) {
+    function obtenerInputFechaFabFila(tr) {
+        if (!tr) return null;
+        return tr.querySelector('.rec-campo-input[data-clave="fechadefabricacion"], .rec-campo-input[data-clave="fechafabricacion"], .rec-campo-input[data-clave="fechademoldeo"], .rec-campo-input[data-clave="fechamoldeo"], .rec-campo-input[data-clave="fechadecolado"], .rec-campo-input[data-clave="fechacolado"]');
+    }
+
+    function establecerFechaFabRapidaAtajo(offsetDias = 0) {
+        const inp = document.getElementById('rec_fecha_fab_masiva');
+        if (!inp) return;
+        const d = new Date();
+        d.setDate(d.getDate() + (parseInt(offsetDias, 10) || 0));
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        inp.value = `${y}-${m}-${day}`;
+        inp.focus();
+    }
+
+    function actualizarContadorSeleccionFechaFab() {
+        const checks = Array.from(document.querySelectorAll('#rec_tbody_muestras .rec-chk-fila-fab'));
+        const marcados = checks.filter(c => c.checked);
+        const total = checks.length;
+        const nSel = marcados.length;
+
+        const chkAll = document.getElementById('rec_chk_all_fab');
+        if (chkAll) {
+            chkAll.checked = (total > 0 && nSel === total);
+            chkAll.indeterminate = (nSel > 0 && nSel < total);
+        }
+        const lblCount = document.getElementById('rec_fab_sel_count');
+        if (lblCount) lblCount.textContent = String(nSel);
+
+        const btnSel = document.getElementById('rec_btn_fab_sel');
+        const btnLim = document.getElementById('rec_btn_fab_limpiar_sel');
+        if (btnSel) btnSel.style.display = nSel > 0 ? 'inline-flex' : 'none';
+        if (btnLim) btnLim.style.display = nSel > 0 ? 'inline-flex' : 'none';
+
+        checks.forEach(c => {
+            const tr = c.closest('tr');
+            if (!tr) return;
+            tr.style.background = c.checked ? '#EFF6FF' : (tr.dataset.bgBase || '#ffffff');
+        });
+    }
+
+    function toggleSeleccionTodasFilasFechaFab(marcado) {
+        document.querySelectorAll('#rec_tbody_muestras .rec-chk-fila-fab').forEach(c => {
+            c.checked = !!marcado;
+        });
+        actualizarContadorSeleccionFechaFab();
+    }
+
+    function limpiarSeleccionFilasFechaFab() {
+        toggleSeleccionTodasFilasFechaFab(false);
+        window.recUltimoIdxChkFechaFab = null;
+    }
+
+    function aplicarFechaFabricacionMasiva(modo = 'todas') {
+        if (recSoloLecturaActual) return;
+        const inpMasivo = document.getElementById('rec_fecha_fab_masiva');
+        const filas = Array.from(document.querySelectorAll('#rec_tbody_muestras tr'));
+        const fb = document.getElementById('rec_feedback_msg');
+        if (filas.length === 0) return;
+
+        let fechaVal = inpMasivo ? String(inpMasivo.value || '').trim() : '';
+        if (!fechaVal) {
+            // Si el selector rápido está vacío, intentar tomar la fecha escrita en la Fila 1
+            const inpFab1 = obtenerInputFechaFabFila(filas[0]);
+            if (inpFab1 && String(inpFab1.value || '').trim() !== '') {
+                fechaVal = String(inpFab1.value).trim();
+                if (inpMasivo) inpMasivo.value = fechaVal;
+            }
+        }
+        if (!fechaVal) {
+            if (fb) {
+                fb.innerHTML = '<span style="color:#b45309;"><i class="fa-solid fa-calendar-day me-1"></i>Seleccione primero una Fecha de Fabricación en el selector rápido (o pulse Hoy / Ayer).</span>';
+            }
+            if (inpMasivo) inpMasivo.focus();
+            return;
+        }
+
+        let aplicadas = 0;
+        filas.forEach(tr => {
+            const inpFab = obtenerInputFechaFabFila(tr);
+            if (!inpFab || inpFab.disabled || inpFab.readOnly) return;
+
+            if (modo === 'vacias' && String(inpFab.value || '').trim() !== '') {
+                return;
+            }
+            if (modo === 'seleccionadas') {
+                const chk = tr.querySelector('.rec-chk-fila-fab');
+                if (!chk || !chk.checked) return;
+            }
+
+            inpFab.value = fechaVal;
+            recalcularFilaDatosRecepcion(tr, inpFab);
+            aplicadas++;
+        });
+
+        guardarEstadoTabActualEnMemoria();
+
+        if (fb) {
+            if (aplicadas > 0) {
+                const descModo = modo === 'vacias'
+                    ? 'en muestras vacías'
+                    : (modo === 'seleccionadas' ? 'en muestras seleccionadas' : 'en todas las muestras');
+                fb.innerHTML = `<span style="color:#15803d;"><i class="fa-solid fa-calendar-check me-1"></i>Fecha de Fabricación <strong>${escapeHtml(fechaVal)}</strong> aplicada ${descModo} (<strong>${aplicadas}</strong> fila${aplicadas === 1 ? '' : 's'}). Edades y demás campos intactos.</span>`;
+            } else {
+                const msgCero = modo === 'vacias'
+                    ? 'No había filas con Fecha de Fabricación vacía.'
+                    : 'Seleccione al menos una fila con su casilla antes de aplicar.';
+                fb.innerHTML = `<span style="color:#64748b;"><i class="fa-solid fa-circle-info me-1"></i>${msgCero}</span>`;
+            }
+        }
+    }
+
+    (function initAtajoEnterFechaFabMasiva() {
+        const inp = document.getElementById('rec_fecha_fab_masiva');
+        if (!inp) return;
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const haySel = document.querySelectorAll('#rec_tbody_muestras .rec-chk-fila-fab:checked').length > 0;
+                aplicarFechaFabricacionMasiva(haySel ? 'seleccionadas' : 'todas');
+            }
+        });
+    })();
+
+    function ocultarConfirmacionParcialRecepcion() {
+        const bar = document.getElementById('rec_confirm_parcial_bar');
+        if (bar) bar.style.display = 'none';
+    }
+
+    function mostrarConfirmacionParcialRecepcion(res) {
+        const bar = document.getElementById('rec_confirm_parcial_bar');
+        const txt = document.getElementById('rec_confirm_parcial_texto');
+        const cods = document.getElementById('rec_confirm_parcial_codigos');
+        const btnConf = document.getElementById('rec_btn_confirmar_envio_parcial');
+        if (!bar || !txt || !cods) return;
+
+        const cantComp = parseInt(res.muestras_completas_count || 0, 10);
+        const cantBlanco = parseInt(res.muestras_en_blanco_count || 0, 10);
+        const listaBlanco = Array.isArray(res.muestras_en_blanco) ? res.muestras_en_blanco : [];
+        const preview = listaBlanco.slice(0, 8).join(', ');
+        const extra = listaBlanco.length > 8 ? ` ... y ${listaBlanco.length - 8} más` : '';
+
+        txt.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i> Hay <strong>${cantComp} muestra(s) completa(s)</strong> y <strong>${cantBlanco} muestra(s) en blanco</strong>. ¿Desea enviar a revisión en Operaciones solo las ${cantComp} ya llenas y dejar las otras ${cantBlanco} pendientes?`;
+        cods.textContent = listaBlanco.length > 0
+            ? `Muestras que quedarán pendientes (en blanco): ${preview}${extra}`
+            : 'Las muestras en blanco quedarán guardadas como pendientes para completarse después.';
+        if (btnConf) {
+            btnConf.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Sí, enviar las ${cantComp} llenas a Operaciones`;
+        }
+        bar.style.display = 'block';
+    }
+
+    function confirmarEnvioParcialRecepcion() {
+        guardarDatosRecepcionModal('enviar_revision', true);
+    }
+
+    function guardarDatosRecepcionModal(modoAccion = false, confirmarParcial = false) {
         if (recHojaActualId <= 0 || recSoloLecturaActual) return;
+        ocultarConfirmacionParcialRecepcion();
+        const enviarRevision = (modoAccion === 'enviar_revision');
+        const marcarCompleta = (modoAccion === true);
         guardarEstadoTabActualEnMemoria();
         const payloadMuestras = {};
         const payloadDestinos = {};
@@ -4762,7 +5979,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             payloadDestinos[cod] = parseInt(estado[cod].id_detalle_cotizacion || 0, 10) || 0;
         });
 
-        const btn = marcarCompleta ? (document.getElementById('rec_btn_completar') || document.getElementById('rec_btn_guardar')) : document.getElementById('rec_btn_guardar');
+        const btn = (enviarRevision || marcarCompleta) ? (document.getElementById('rec_btn_completar') || document.getElementById('rec_btn_guardar')) : document.getElementById('rec_btn_guardar');
         const textoOriginal = btn ? btn.innerHTML : '';
         if (btn) {
             btn.disabled = true;
@@ -4775,13 +5992,20 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         formData.append('id_hoja', String(recHojaActualId));
         formData.append('muestras_recepcion_json', JSON.stringify(payloadMuestras));
         formData.append('muestras_destino_json', JSON.stringify(payloadDestinos));
-        if (marcarCompleta) {
+        if (enviarRevision) {
+            formData.append('enviar_recepcion_revision', '1');
+            if (confirmarParcial) {
+                formData.append('confirmar_envio_parcial', '1');
+            }
+        } else if (marcarCompleta) {
             formData.append('marcar_recepcion_completa', '1');
         }
 
-        const endpoint = marcarCompleta
-            ? '/Cycsa/publico/hojas-servicio/marcar-recepcion-completa'
-            : '/Cycsa/publico/hojas-servicio/guardar-datos-recepcion';
+        const endpoint = enviarRevision
+            ? '/Cycsa/publico/hojas-servicio/enviar-recepcion-revision'
+            : (marcarCompleta
+                ? '/Cycsa/publico/hojas-servicio/marcar-recepcion-completa'
+                : '/Cycsa/publico/hojas-servicio/guardar-datos-recepcion');
 
         fetch(endpoint, {
             method: 'POST',
@@ -4796,7 +6020,16 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             }
             if (res.status === 'success') {
                 document.getElementById('rec_feedback_msg').innerHTML = `<span style="color:#15803d;"><i class="fa-solid fa-circle-check me-1"></i>${escapeHtml(res.message || 'Guardado correctamente.')}</span>`;
-                cargarDatosRecepcionHoja(recOsActualId, recHojaActualId);
+                if (enviarRevision || marcarCompleta) {
+                    window.recRequiereRecargaPaginaAlCerrar = true;
+                    cargarDatosRecepcionHoja(recOsActualId, recHojaActualId);
+                } else {
+                    const focoActual = (window.recProductoTabActivo !== null && window.recProductoTabActivo > 0) ? window.recProductoTabActivo : null;
+                    cargarDatosRecepcionHoja(recOsActualId, recHojaActualId, focoActual);
+                }
+            } else if (res.status === 'needs_confirmation' && res.code === 'RECEPCION_PARCIAL_CONFIRMAR') {
+                mostrarConfirmacionParcialRecepcion(res);
+                document.getElementById('rec_feedback_msg').innerHTML = `<span style="color:#b45309;"><i class="fa-solid fa-circle-info me-1"></i>Datos guardados en borrador. Confirme arriba si desea enviar solo las muestras ya llenas.</span>`;
             } else {
                 document.getElementById('rec_feedback_msg').innerHTML = `<span style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(res.message || 'Error al guardar.')}</span>`;
             }
@@ -5141,9 +6374,11 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
     let pcDetallesOS = [];
     let pcProductosNuevos = [];
     let pcIdsQuitar = {};
+    let pcEstadosActivos = {};
+    let pcEstadosIniciales = {};
     let pcEsServicioMensual = false;
 
-    function abrirModalPeriodoContrato(idOS) {
+    function abrirModalPeriodoContrato(idOS, enfoque = 'periodo') {
         pcOsActual = parseInt(idOS, 10) || 0;
         if (!pcOsActual) return;
 
@@ -5151,6 +6386,8 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         pcDetallesOS = [];
         pcProductosNuevos = [];
         pcIdsQuitar = {};
+        pcEstadosActivos = {};
+        pcEstadosIniciales = {};
         pcEsServicioMensual = false;
 
         const mod = document.getElementById('modalPeriodoContrato');
@@ -5172,6 +6409,11 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 pcEsServicioMensual = !!os.es_servicio_mensual;
                 pcDetallesOS = Array.isArray(res.detalles_os) ? res.detalles_os : [];
                 pcCatalogoProductos = Array.isArray(res.catalogo_productos) ? res.catalogo_productos : [];
+                pcDetallesOS.forEach(d => {
+                    const act = (d.activo !== undefined) ? !!d.activo : (parseInt(d.permitido ?? 1, 10) === 1);
+                    pcEstadosActivos[d.id] = act;
+                    pcEstadosIniciales[d.id] = act;
+                });
 
                 document.getElementById('pc_subtitulo').innerText = `${os.codigo_os || ('O/S #' + pcOsActual)} · ${os.cliente_nombre || ''}`;
 
@@ -5208,6 +6450,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 if (secProds) {
                     secProds.style.pointerEvents = os.solo_lectura ? 'none' : 'auto';
                     secProds.style.opacity = os.solo_lectura ? '0.65' : '1';
+                    if (enfoque === 'productos') {
+                        setTimeout(() => {
+                            secProds.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            if (filtroCat && !os.solo_lectura) filtroCat.focus();
+                        }, 60);
+                    }
                 }
 
                 const btnGuardar = document.getElementById('pc_btn_guardar');
@@ -5222,40 +6470,77 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const tbody = document.getElementById('pc_tbody_existentes');
         const cntEl = document.getElementById('pc_productos_contador');
         if (!tbody) return;
-        const activos = pcDetallesOS.filter(d => !pcIdsQuitar[d.id]).length + pcProductosNuevos.length;
-        if (cntEl) cntEl.innerText = `${activos} producto(s) activo(s)`;
+        const activosExist = pcDetallesOS.filter(d => !pcIdsQuitar[d.id] && pcEstadosActivos[d.id] !== false).length;
+        const desactivadosExist = pcDetallesOS.filter(d => !pcIdsQuitar[d.id] && pcEstadosActivos[d.id] === false).length;
+        const activosTotal = activosExist + pcProductosNuevos.length;
+        if (cntEl) {
+            cntEl.innerText = `${activosTotal} activo(s)` + (desactivadosExist > 0 ? ` · ${desactivadosExist} desactivado(s)` : '');
+        }
 
         if (pcDetallesOS.length === 0) {
             tbody.innerHTML = '<tr><td colspan="6" style="padding:12px; text-align:center; color:#94a3b8;">No hay productos registrados en esta O/S. Agregue desde el catálogo inferior.</td></tr>';
             return;
         }
+        const esMensModalPc = !!(pcEsServicioMensual || document.getElementById('pc_es_multimes')?.checked);
         tbody.innerHTML = pcDetallesOS.map((d, idx) => {
             const marcadoQuitar = !!pcIdsQuitar[d.id];
-            const rowBg = marcadoQuitar ? '#fef2f2' : '#ffffff';
-            const txtStyle = marcadoQuitar ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;' : '';
+            const estaActivo = !marcadoQuitar && (pcEstadosActivos[d.id] !== false);
+            const rowBg = marcadoQuitar ? '#fef2f2' : (!estaActivo ? '#f8fafc' : '#ffffff');
+            const txtStyle = marcadoQuitar
+                ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;'
+                : (!estaActivo ? 'color:#64748b; text-decoration:line-through; opacity:0.8;' : '');
+            const badgeEstado = marcadoQuitar
+                ? '<span style="display:inline-block; margin-top:2px; font-size:10px; color:#991b1b; background:#fee2e2; border:1px solid #fca5a5; border-radius:4px; padding:1px 5px; font-weight:700;">Por eliminar</span>'
+                : (!estaActivo
+                    ? '<span style="display:inline-block; margin-top:2px; font-size:10px; color:#92400e; background:#fef3c7; border:1px solid #fde68a; border-radius:4px; padding:1px 5px; font-weight:700;">Desactivado (no aparece en RT-FM-13)</span>'
+                    : '<span style="display:inline-block; margin-top:2px; font-size:10px; color:#065f46; background:#dcfce7; border:1px solid #bbf7d0; border-radius:4px; padding:1px 5px; font-weight:700;">Activo</span>');
             const badgeHist = d.tiene_historial
-                ? '<span style="display:inline-block; margin-top:2px; font-size:10px; color:#b45309; background:#fef3c7; border:1px solid #fde68a; border-radius:4px; padding:1px 5px;" title="Tiene muestras/resultados previos: al quitarlo se deshabilitará para nuevas RT-FM-13 sin borrar historial">Con muestras previas</span>'
+                ? ' <span style="display:inline-block; margin-top:2px; font-size:10px; color:#475569; background:#e2e8f0; border-radius:4px; padding:1px 5px;" title="Tiene muestras/resultados previos registrados">Con muestras</span>'
                 : '';
+            const cantCellPc = esMensModalPc
+                ? `<input type="hidden" class="pc-ex-cant" value="${parseFloat(d.cantidad || 1)}"><span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; font-weight:700; color:#1F3864;">&infin;</span>`
+                : `<input type="number" class="pc-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">`;
+
+            let accionesHtml = '—';
+            if (!soloLectura) {
+                if (marcadoQuitar) {
+                    accionesHtml = `<button type="button" onclick="toggleQuitarProductoPeriodoOS(${d.id})" style="padding:3px 8px; border-radius:5px; border:1px solid #94a3b8; background:#f1f5f9; color:#334155; font-size:11px; font-weight:700; cursor:pointer;">Deshacer</button>`;
+                } else {
+                    const btnToggle = estaActivo
+                        ? `<button type="button" onclick="toggleEstadoProductoPeriodoOS(${d.id})" style="padding:3px 8px; border-radius:5px; border:1px solid #fcd34d; background:#fffbeb; color:#92400e; font-size:11px; font-weight:700; cursor:pointer;" title="Desactivar este producto en la O/S (se conserva su historial y se puede reactivar)">Desactivar</button>`
+                        : `<button type="button" onclick="toggleEstadoProductoPeriodoOS(${d.id})" style="padding:3px 8px; border-radius:5px; border:1px solid #86efac; background:#dcfce7; color:#166534; font-size:11px; font-weight:700; cursor:pointer;" title="Reactivar este producto en la O/S">Activar</button>`;
+                    const btnDel = !d.tiene_historial
+                        ? ` <button type="button" onclick="toggleQuitarProductoPeriodoOS(${d.id})" style="padding:3px 6px; border-radius:5px; border:1px solid #fca5a5; background:#fee2e2; color:#991b1b; font-size:11px; font-weight:700; cursor:pointer;" title="Eliminar definitivamente"><i class="fa-solid fa-trash-can"></i></button>`
+                        : '';
+                    accionesHtml = `<div style="display:inline-flex; align-items:center; gap:4px; justify-content:center;">${btnToggle}${btnDel}</div>`;
+                }
+            }
+
             return `
                 <tr data-id-detalle="${d.id}" style="background:${rowBg};">
                     <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
                     <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9;">
-                        <input type="text" class="pc-ex-desc" value="${escapeHtml(d.descripcion_ensayo || '')}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:100%; padding:4px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; box-sizing:border-box; ${txtStyle}">
-                        ${badgeHist}
+                        <input type="text" class="pc-ex-desc" value="${escapeHtml(d.descripcion_ensayo || '')}" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:100%; padding:4px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; box-sizing:border-box; ${txtStyle}">
+                        <div>${badgeEstado}${badgeHist}</div>
                     </td>
                     <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9; color:#64748b;">${escapeHtml(d.unidad_medida || 'Unidad')}</td>
                     <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
-                        <input type="number" class="pc-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">
+                        ${cantCellPc}
                     </td>
                     <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
-                        <input type="number" class="pc-ex-precio" min="0" step="0.01" value="${parseFloat(d.precio_unitario || 0).toFixed(2)}" ${marcadoQuitar || soloLectura ? 'disabled' : ''} style="width:88px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:right;">
+                        <input type="number" class="pc-ex-precio" min="0" step="0.01" value="${parseFloat(d.precio_unitario || 0).toFixed(2)}" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:88px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:right;">
                     </td>
                     <td style="padding:5px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
-                        ${soloLectura ? '—' : `<button type="button" onclick="toggleQuitarProductoPeriodoOS(${d.id})" style="padding:3px 8px; border-radius:5px; border:1px solid ${marcadoQuitar ? '#94a3b8' : '#fca5a5'}; background:${marcadoQuitar ? '#f1f5f9' : '#fee2e2'}; color:${marcadoQuitar ? '#334155' : '#991b1b'}; font-size:11px; font-weight:700; cursor:pointer;">${marcadoQuitar ? 'Deshacer' : 'Quitar'}</button>`}
+                        ${accionesHtml}
                     </td>
                 </tr>
             `;
         }).join('');
+    }
+
+    function toggleEstadoProductoPeriodoOS(idDet) {
+        pcEstadosActivos[idDet] = !(pcEstadosActivos[idDet] !== false);
+        renderProductosExistentesPeriodoOS(false);
     }
 
     function toggleQuitarProductoPeriodoOS(idDet) {
@@ -5272,6 +6557,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         if (!sel) return;
         const term = String(q || '').toLowerCase().trim();
         sel.innerHTML = '<option value="">-- Seleccionar producto del catálogo --</option>';
+        let primerMatch = '';
         pcCatalogoProductos.forEach(p => {
             const nom = (p.nombre_comercial || p.ensayo_servicio || '').trim();
             const cod = (p.codigo_servicio || '').trim();
@@ -5282,8 +6568,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
                 opt.value = p.id;
                 opt.textContent = texto + (p.unidad_medida ? (' (' + p.unidad_medida + ')') : '');
                 sel.appendChild(opt);
+                if (primerMatch === '') {
+                    primerMatch = String(p.id);
+                }
             }
         });
+        if (term !== '' && primerMatch !== '') {
+            sel.value = primerMatch;
+            actualizarPrecioSugeridoPeriodoOS();
+        }
     }
 
     function actualizarPrecioSugeridoPeriodoOS() {
@@ -5317,6 +6610,11 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             precio_unitario: precio
         });
         if (sel) sel.value = '';
+        const filtEl = document.getElementById('pc_filtro_cat');
+        if (filtEl && filtEl.value.trim() !== '') {
+            filtEl.value = '';
+            filtrarCatalogoPeriodoOS('');
+        }
         if (cantEl) cantEl.value = '1';
         if (precioEl) precioEl.value = '0';
         renderProductosNuevosPeriodoOS();
@@ -5339,11 +6637,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             return;
         }
         wrap.style.display = 'block';
+        const esMensNuevosPc = !!(pcEsServicioMensual || document.getElementById('pc_es_multimes')?.checked);
         tbody.innerHTML = pcProductosNuevos.map((p, idx) => `
             <tr>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; font-weight:600; color:#0f172a;">${escapeHtml(p.descripcion_ensayo)}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; color:#475569;">${escapeHtml(p.unidad_medida)}</td>
-                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${p.cantidad}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${esMensNuevosPc ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; color:#1F3864;">&infin;</span>' : p.cantidad}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:right; font-family:monospace;">${parseFloat(p.precio_unitario || 0).toFixed(2)}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center;">
                     <button type="button" onclick="quitarProductoTemporalPeriodoOS(${idx})" style="background:#fee2e2; color:#991b1b; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:700;">&times;</button>
@@ -5366,6 +6665,10 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             recalcularFechaFinPeriodoModal();
         }
         recalcularResumenPeriodoModal();
+        if (pcDetallesOS.length > 0) {
+            renderProductosExistentesPeriodoOS(false);
+            renderProductosNuevosPeriodoOS();
+        }
     }
 
     function seleccionarDuracionMesesModal(meses) {
@@ -5457,23 +6760,54 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             fd.set('csrf_token', csrfVal);
         }
 
-        // Recolectar cambios de productos (modificados, agregados y quitados)
+        // Recolectar cambios de productos (modificados, agregados, desactivados, reactivados y quitados)
         const productosModificar = [];
+        const productosDesactivar = [];
+        const productosActivar = [];
+        let totalActivosResultantes = pcProductosNuevos.length;
+        const mapaInicialDets = {};
+        pcDetallesOS.forEach(d => { mapaInicialDets[d.id] = d; });
+
         document.querySelectorAll('#pc_tbody_existentes tr[data-id-detalle]').forEach(tr => {
             const idDet = parseInt(tr.getAttribute('data-id-detalle') || '0', 10);
             if (!idDet || pcIdsQuitar[idDet]) return;
-            const desc = tr.querySelector('.pc-ex-desc')?.value?.trim() || '';
-            const cant = parseFloat(tr.querySelector('.pc-ex-cant')?.value || '1');
-            const precio = parseFloat(tr.querySelector('.pc-ex-precio')?.value || '0');
-            if (!isNaN(cant) && cant > 0) {
-                productosModificar.push({
-                    id_detalle: idDet,
-                    descripcion_ensayo: desc,
-                    cantidad: cant,
-                    precio_unitario: isNaN(precio) ? 0 : Math.max(0, precio)
-                });
+
+            const eraActivo = pcEstadosIniciales[idDet] !== false;
+            const esActivoAhora = pcEstadosActivos[idDet] !== false;
+            if (esActivoAhora) {
+                totalActivosResultantes++;
+            }
+            if (eraActivo && !esActivoAhora) {
+                productosDesactivar.push(idDet);
+            } else if (!eraActivo && esActivoAhora) {
+                productosActivar.push(idDet);
+            }
+
+            if (esActivoAhora) {
+                const orig = mapaInicialDets[idDet] || {};
+                const desc = tr.querySelector('.pc-ex-desc')?.value?.trim() || '';
+                const cant = parseFloat(tr.querySelector('.pc-ex-cant')?.value || '1');
+                const precio = parseFloat(tr.querySelector('.pc-ex-precio')?.value || '0');
+                const cambioDesc = desc !== '' && desc !== String(orig.descripcion_ensayo || '').trim();
+                const cambioCant = !isNaN(cant) && Math.abs(cant - parseFloat(orig.cantidad || 1)) > 0.0001;
+                const cambioPrecio = !isNaN(precio) && Math.abs(precio - parseFloat(orig.precio_unitario || 0)) > 0.0001;
+                if (!isNaN(cant) && cant > 0 && (cambioDesc || cambioCant || cambioPrecio)) {
+                    productosModificar.push({
+                        id_detalle: idDet,
+                        descripcion_ensayo: desc,
+                        cantidad: cant,
+                        precio_unitario: isNaN(precio) ? 0 : Math.max(0, precio)
+                    });
+                }
             }
         });
+
+        if (totalActivosResultantes <= 0) {
+            if (btn) btn.disabled = false;
+            if (fb) fb.innerHTML = '<span style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation me-1"></i> Debe mantener al menos un producto activo en la Orden de Servicio.</span>';
+            return;
+        }
+
         const idsQuitarArr = Object.keys(pcIdsQuitar).map(k => parseInt(k, 10)).filter(n => n > 0);
         if (productosModificar.length > 0) {
             fd.set('productos_modificar', JSON.stringify(productosModificar));
@@ -5483,6 +6817,12 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         }
         if (idsQuitarArr.length > 0) {
             fd.set('productos_quitar', JSON.stringify(idsQuitarArr));
+        }
+        if (productosDesactivar.length > 0) {
+            fd.set('productos_desactivar', JSON.stringify(productosDesactivar));
+        }
+        if (productosActivar.length > 0) {
+            fd.set('productos_activar', JSON.stringify(productosActivar));
         }
         fetch('/Cycsa/publico/ordenes-servicio/guardar-periodo-contrato', {
             method: 'POST',
@@ -5495,7 +6835,7 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
             if (res.status === 'success') {
                 if (fb) fb.innerHTML = `<span style="color:#059669;"><i class="fa-solid fa-circle-check me-1"></i> ${escapeHtml(res.message || 'Guardado.')}</span>`;
                 setTimeout(() => {
-                    window.location.href = '/Cycsa/publico/ordenes-servicio?id_os=' + pcOsActual;
+                    window.location.href = '/Cycsa/publico/ordenes-servicio/ver?id=' + pcOsActual;
                 }, 550);
             } else {
                 if (fb) fb.innerHTML = `<span style="color:#dc2626;">${escapeHtml(res.message || 'Error guardando período.')}</span>`;
@@ -5525,6 +6865,15 @@ $csrfToken = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
         const filaPrincipal = document.getElementById('fila-os-' + idAuto);
         if (filaPrincipal) {
             filaPrincipal.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (!MODO_VISTA_UNICA_OS) {
+            <?php if (!empty($_GET['abrir_hoja'])): ?>
+            abrirModalHojaSolicitud(idAuto, '<?= htmlspecialchars($codigoOSAuto, ENT_QUOTES, 'UTF-8') ?>', 0, true, '<?= htmlspecialchars($_GET['prefijo'] ?? 'MC', ENT_QUOTES, 'UTF-8') ?>');
+            return;
+            <?php elseif (!empty($_GET['recepcion_hoja'])): ?>
+            window.location.href = '/Cycsa/publico/ordenes-servicio/ver?id=' + encodeURIComponent(idAuto) + '&recepcion_hoja=<?= (int)$_GET['recepcion_hoja'] ?>';
+            return;
+            <?php endif; ?>
         }
         if (typeof abrirModalOpcionesOS === 'function') {
             abrirModalOpcionesOS(idAuto);

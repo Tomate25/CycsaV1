@@ -23,17 +23,17 @@ $meta = $reporte['metadatos'] ?? [];
     <meta charset="UTF-8">
     <title><?= $codigoReporte ?> - <?= $tituloReporte ?></title>
     <style>
-        @page { size: letter landscape; margin: 12mm; }
+        @page { size: letter landscape; margin: 7mm; }
         body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #1e293b; margin: 0; padding: 0; }
-        .header-box { border: 2px solid #103487; border-radius: 6px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .header-box { border: 2px solid #103487; border-radius: 6px; padding: 9px 14px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
         .brand { font-size: 16px; font-weight: 800; color: #103487; }
         .subbrand { font-size: 10px; color: #475569; margin-top: 2px; }
         .doc-meta { text-align: right; font-size: 10.5px; }
-        .doc-title { background: transparent; color: #103487; border: 1.5px solid #103487; text-align: center; font-weight: 700; padding: 7px 10px; border-radius: 4px; margin-bottom: 12px; font-size: 12px; letter-spacing: 0.4px; }
-        .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: transparent; border: 1px solid #94a3b8; border-radius: 4px; padding: 10px; margin-bottom: 12px; }
-        table.results { width: 100%; border-collapse: collapse; margin-bottom: 14px; background: transparent; }
-        table.results th { background: transparent; color: #0f172a; font-weight: 700; border: 1px solid #94a3b8; padding: 6px 8px; text-align: center; font-size: 10.5px; }
-        table.results td { background: transparent; border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; font-size: 10.5px; }
+        .doc-title { background: transparent; color: #103487; border: 1.5px solid #103487; text-align: center; font-weight: 700; padding: 6px 10px; border-radius: 4px; margin-bottom: 10px; font-size: 12px; letter-spacing: 0.4px; }
+        .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: transparent; border: 1px solid #94a3b8; border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; }
+        table.results { width: 100%; border-collapse: collapse; margin-bottom: 12px; background: transparent; table-layout: auto; }
+        table.results th { background: transparent; color: #0f172a; font-weight: 700; border: 1px solid #94a3b8; padding: 6px 6px; text-align: center; vertical-align: middle; font-size: 10.5px; white-space: normal; word-wrap: break-word; }
+        table.results td { background: transparent; border: 1px solid #cbd5e1; padding: 6px 6px; text-align: center; vertical-align: middle; font-size: 10.5px; white-space: normal; word-wrap: break-word; }
         .summary-box { border: 1px solid #94a3b8; border-radius: 4px; padding: 10px 14px; background: transparent; margin-bottom: 16px; }
         table, thead, tbody, tr, th, td { background: transparent !important; background-color: transparent !important; }
         .signatures { display: grid; grid-template-columns: repeat(2, 1fr); gap: 40px; margin-top: 36px; text-align: center; }

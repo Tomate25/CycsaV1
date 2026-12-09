@@ -393,63 +393,61 @@ if (!function_exists('cycsaResolverPillEnsayo')) {
         </div>
     <?php endif; ?>
 
-    <!-- Encabezado de página + filtro por rol segmentado (.cy-seg) -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-        <div>
-            <h1 class="cy-page-title">Operaciones</h1>
+    <?php require __DIR__ . '/parciales/bandeja_revision_operaciones.php'; ?>
+
+    <!-- Vista completa de Órdenes de Servicio (cuando se selecciona la pestaña 'Todas las O/S') -->
+    <div id="tab-os" class="tab-content-active" style="<?= (($vistaActiva ?? 'todas') !== 'todas') ? 'display:none;' : '' ?>">
+        <!-- Filtro por rol segmentado (.cy-seg) -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <?php $tabQuery = ($tabActiva !== 'activas') ? ('&tab=' . urlencode((string)$tabActiva)) : ''; ?>
+            <div class="btn-group cy-seg" role="group" aria-label="Filtro por bandeja de rol">
+                <a href="/Cycsa/publico/operaciones?vista=todas&bandeja=todas<?= $tabQuery ?>"
+                   class="btn <?= ($bandejaActiva === 'todas') ? 'is-active' : '' ?>"
+                   data-bandeja="todas"
+                   title="Todas las Órdenes">Todas (<?= (int)($conteoBandejas['todas'] ?? 0) ?>)</a>
+                <?php if (!$esTecnicoCiego): ?>
+                <a href="/Cycsa/publico/operaciones?vista=todas&bandeja=recepcion<?= $tabQuery ?>"
+                   class="btn <?= ($bandejaActiva === 'recepcion') ? 'is-active' : '' ?>"
+                   data-bandeja="recepcion"
+                   title="① Bandeja de Recepción"
+                   aria-label="① Bandeja de Recepción">Recepción (<?= (int)($conteoBandejas['recepcion'] ?? 0) ?>)</a>
+                <?php endif; ?>
+                <a href="/Cycsa/publico/operaciones?vista=todas&bandeja=tecnico<?= $tabQuery ?>"
+                   class="btn <?= ($bandejaActiva === 'tecnico') ? 'is-active' : '' ?>"
+                   data-bandeja="tecnico"
+                   title="② Bandeja del Técnico"
+                   aria-label="② Bandeja del Técnico">Técnico (<?= (int)($conteoBandejas['tecnico'] ?? 0) ?>)</a>
+                <?php if (!$esTecnicoCiego): ?>
+                <a href="/Cycsa/publico/operaciones?vista=todas&bandeja=supervisor<?= $tabQuery ?>"
+                   class="btn <?= ($bandejaActiva === 'supervisor') ? 'is-active' : '' ?>"
+                   data-bandeja="supervisor"
+                   title="③ Bandeja del Supervisor"
+                   aria-label="③ Bandeja del Supervisor">Supervisor (<?= (int)($conteoBandejas['supervisor'] ?? 0) ?>)</a>
+                <a href="/Cycsa/publico/operaciones?vista=todas&bandeja=informes<?= $tabQuery ?>"
+                   class="btn <?= ($bandejaActiva === 'informes') ? 'is-active' : '' ?>"
+                   data-bandeja="informes"
+                   title="④ Bandeja de Informes"
+                   aria-label="④ Bandeja de Informes">Informes (<?= (int)($conteoBandejas['informes'] ?? 0) ?>)</a>
+                <?php endif; ?>
+            </div>
         </div>
 
-        <?php $tabQuery = ($tabActiva !== 'activas') ? ('&tab=' . urlencode((string)$tabActiva)) : ''; ?>
-        <div class="btn-group cy-seg" role="group" aria-label="Filtro por bandeja de rol">
-            <a href="/Cycsa/publico/operaciones?bandeja=todas<?= $tabQuery ?>"
-               class="btn <?= ($bandejaActiva === 'todas') ? 'is-active' : '' ?>"
-               data-bandeja="todas"
-               title="Todas las Órdenes">Todas (<?= (int)($conteoBandejas['todas'] ?? 0) ?>)</a>
-            <?php if (!$esTecnicoCiego): ?>
-            <a href="/Cycsa/publico/operaciones?bandeja=recepcion<?= $tabQuery ?>"
-               class="btn <?= ($bandejaActiva === 'recepcion') ? 'is-active' : '' ?>"
-               data-bandeja="recepcion"
-               title="① Bandeja de Recepción"
-               aria-label="① Bandeja de Recepción">Recepción (<?= (int)($conteoBandejas['recepcion'] ?? 0) ?>)</a>
-            <?php endif; ?>
-            <a href="/Cycsa/publico/operaciones?bandeja=tecnico<?= $tabQuery ?>"
-               class="btn <?= ($bandejaActiva === 'tecnico') ? 'is-active' : '' ?>"
-               data-bandeja="tecnico"
-               title="② Bandeja del Técnico"
-               aria-label="② Bandeja del Técnico">Técnico (<?= (int)($conteoBandejas['tecnico'] ?? 0) ?>)</a>
-            <?php if (!$esTecnicoCiego): ?>
-            <a href="/Cycsa/publico/operaciones?bandeja=supervisor<?= $tabQuery ?>"
-               class="btn <?= ($bandejaActiva === 'supervisor') ? 'is-active' : '' ?>"
-               data-bandeja="supervisor"
-               title="③ Bandeja del Supervisor"
-               aria-label="③ Bandeja del Supervisor">Supervisor (<?= (int)($conteoBandejas['supervisor'] ?? 0) ?>)</a>
-            <a href="/Cycsa/publico/operaciones?bandeja=informes<?= $tabQuery ?>"
-               class="btn <?= ($bandejaActiva === 'informes') ? 'is-active' : '' ?>"
-               data-bandeja="informes"
-               title="④ Bandeja de Informes"
-               aria-label="④ Bandeja de Informes">Informes (<?= (int)($conteoBandejas['informes'] ?? 0) ?>)</a>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <!-- Sub-barra sobria de estado y búsqueda -->
-    <div id="tab-os" class="tab-content-active">
         <div class="cy-op-subbar">
             <nav class="cy-op-views" aria-label="Vistas de operaciones">
-                <a href="/Cycsa/publico/operaciones?tab=activas" class="cy-op-view-link <?= ($tabActiva === 'activas') ? 'is-active' : '' ?>">
+                <a href="/Cycsa/publico/operaciones?vista=todas&tab=activas" class="cy-op-view-link <?= ($tabActiva === 'activas') ? 'is-active' : '' ?>">
                     Activas (<?= (int)($conteosTabs['activas'] ?? 0) ?>)
                 </a>
-                <a href="/Cycsa/publico/operaciones?tab=muestreo" class="cy-op-view-link <?= ($tabActiva === 'muestreo') ? 'is-active' : '' ?>">
+                <a href="/Cycsa/publico/operaciones?vista=todas&tab=muestreo" class="cy-op-view-link <?= ($tabActiva === 'muestreo') ? 'is-active' : '' ?>">
                     Pendientes de muestreo (<?= (int)($conteosTabs['muestreo'] ?? 0) ?>)
                 </a>
-                <a href="/Cycsa/publico/operaciones?tab=ensayos" class="cy-op-view-link <?= ($tabActiva === 'ensayos') ? 'is-active' : '' ?>">
+                <a href="/Cycsa/publico/operaciones?vista=todas&tab=ensayos" class="cy-op-view-link <?= ($tabActiva === 'ensayos') ? 'is-active' : '' ?>">
                     En ensayos (<?= (int)($conteosTabs['ensayos'] ?? 0) ?>)
                 </a>
-                <a href="/Cycsa/publico/operaciones?tab=historico" class="cy-op-view-link <?= ($tabActiva === 'historico') ? 'is-active' : '' ?>">
+                <a href="/Cycsa/publico/operaciones?vista=todas&tab=historico" class="cy-op-view-link <?= ($tabActiva === 'historico') ? 'is-active' : '' ?>">
                     Histórico (<?= (int)($conteosTabs['historico'] ?? 0) ?>)
                 </a>
                 <a href="/Cycsa/publico/operaciones/calendario" class="cy-op-view-link">
-                    Calendario de rupturas
+                    Calendario de ensayos
                 </a>
             </nav>
 

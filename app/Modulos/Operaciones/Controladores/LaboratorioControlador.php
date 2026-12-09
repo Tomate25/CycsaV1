@@ -8,6 +8,7 @@ use Cycsa\Nucleo\Respuesta;
 use Cycsa\Modulos\Operaciones\Modelos\OperacionModelo;
 use Cycsa\Modulos\Operaciones\Modelos\RoturasModelo;
 use Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio;
+use Cycsa\Modulos\Operaciones\Servicios\LotesProximosEnsayoServicio;
 use Cycsa\Nucleo\Conexion;
 use PDO;
 
@@ -196,7 +197,76 @@ class LaboratorioControlador extends ControladorBase {
             }
         }
 
-        // Rupturas programadas en los próximos 7 días (consulta técnica ciega)
+        // Lotes próximos a ensayar en modo ciego ISO 17025 (períodos por defecto: 7, 14, 28, 56 días)
+        $periodoLabParam = strtolower(trim((string)($_GET['periodo'] ?? '')));
+        $periodoLabSolicitado = in_array($periodoLabParam, ['vencidas', '7', '14', '28', '56', 'todos'], true)
+            ? $periodoLabParam
+            : '7';
+        $resProximosLab = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+            'periodo' => $periodoLabSolicitado,
+            'busqueda' => $filtros['busqueda'],
+            'incluir_ensayados' => false,
+            'modo_ciego' => true,
+        ]);
+        if ($periodoLabParam === '' && empty($resProximosLab['lotes'])) {
+            foreach (['14', '28', '56', 'todos'] as $pFbLab) {
+                if ((int)($resProximosLab['conteos_periodos'][$pFbLab] ?? 0) > 0) {
+                    $resProximosLab = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+                        'periodo' => $pFbLab,
+                        'busqueda' => $filtros['busqueda'],
+                        'incluir_ensayados' => false,
+                        'modo_ciego' => true,
+                    ]);
+                    break;
+                }
+            }
+        }
+        $lotesProximosLab = $resProximosLab['lotes'] ?? [];
+        $todosLotesProximosLab = $resProximosLab['todos_lotes'] ?? [];
+        $lotesProximosPorHoja = [];
+        $lotesProximosPorHojaDet = [];
+        foreach ($todosLotesProximosLab as $ltH) {
+            $hidLt = (int)($ltH['id_hoja'] ?? 0);
+            $detLt = (int)($ltH['id_detalle_cotizacion'] ?? 0);
+            if ($hidLt > 0) {
+                $lotesProximosPorHoja[$hidLt][] = $ltH;
+                if ($detLt > 0) {
+                    $lotesProximosPorHojaDet[$hidLt . ':' . $detLt][] = $ltH;
+                }
+            }
+        }
+
+        // Resumen consolidado a nivel de lote (100% ciego ISO/IEC 17025)
+        $resumenLotes = [
+            'total_lotes' => count($muestras),
+            'lotes_nuevos' => 0,
+            'lotes_vencidos' => 0,
+            'lotes_hoy' => 0,
+            'lotes_cerrados' => 0,
+            'total_probetas' => 0,
+            'probetas_ensayadas' => 0,
+        ];
+        foreach ($muestras as $mRes) {
+            $resumenLotes['total_probetas'] += (int)($mRes['total_especimenes'] ?? 0);
+            $resumenLotes['probetas_ensayadas'] += (int)($mRes['especimenes_ensayados'] ?? 0);
+            if (!empty($mRes['es_nueva'])) {
+                $resumenLotes['lotes_nuevos']++;
+            }
+            if (!empty($mRes['es_vencida'])) {
+                $resumenLotes['lotes_vencidos']++;
+            }
+            if (!empty($mRes['es_hoy'])) {
+                $resumenLotes['lotes_hoy']++;
+            }
+            if (($mRes['estado_plan'] ?? '') === 'cerrado') {
+                $resumenLotes['lotes_cerrados']++;
+            }
+        }
+
+        // Rupturas programadas (respaldo cronograma SQL ciego extendido hasta 56 días)
+        $diasMaxSql = in_array($resProximosLab['periodo_activo'] ?? '7', ['7', '14', '28', '56'], true)
+            ? (int)$resProximosLab['periodo_activo']
+            : 56;
         $sqlProx = "SELECT esp.id AS especimen_id, esp.codigo_lab, esp.dimensiones, esp.estado AS especimen_estado,
                            pre.id AS plan_edad_id, pre.edad_dias, pre.fecha_programada, pre.tolerancia_horas,
                            vm.muestra_id, vm.material_descripcion, vm.diseno_resistencia, vm.plantilla_nombre,
@@ -207,7 +277,7 @@ class LaboratorioControlador extends ControladorBase {
                     JOIN planes_rotura pr ON pre.plan_rotura_id = pr.id
                     JOIN v_lab_muestras vm ON pr.muestra_id = vm.muestra_id
                     WHERE esp.estado IN ('programado', 'en_curado')
-                      AND pre.fecha_programada BETWEEN CURRENT_DATE - INTERVAL 2 DAY AND CURRENT_DATE + INTERVAL 7 DAY
+                      AND pre.fecha_programada <= CURRENT_DATE + INTERVAL {$diasMaxSql} DAY
                     ORDER BY pre.fecha_programada ASC, vm.id_hoja ASC, esp.codigo_lab ASC";
         $stmtProx = $db->query($sqlProx);
         $rupturasProgramadas = $stmtProx->fetchAll(PDO::FETCH_ASSOC);
@@ -226,6 +296,13 @@ class LaboratorioControlador extends ControladorBase {
             'kpis' => $kpis,
             'filtros' => $filtros,
             'rupturas' => $rupturasProgramadas,
+            'lotesProximosLab' => $lotesProximosLab,
+            'conteosPeriodosLab' => $resProximosLab['conteos_periodos'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'muestrasPorPeriodoLab' => $resProximosLab['muestras_por_periodo'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'periodoLabActivo' => $resProximosLab['periodo_activo'] ?? '7',
+            'lotesProximosPorHoja' => $lotesProximosPorHoja,
+            'lotesProximosPorHojaDet' => $lotesProximosPorHojaDet,
+            'resumenLotes' => $resumenLotes,
             'puedeReidentificar' => $puedeReidentificar,
             'rolUsuario' => $rolUsuario,
             'exito' => $_SESSION['exito'] ?? null,
@@ -338,6 +415,11 @@ class LaboratorioControlador extends ControladorBase {
 
         // Cargar datos técnicos desde la matriz de Operaciones (fuente de verdad para Edad, Temp, Área, Diámetros)
         $datosMatriz = $this->obtenerDatosMatrizPorMuestra($db, $detalle['muestra']);
+        $idHojaDetMuestra = (int)($detalle['muestra']['id_hoja'] ?? 0);
+        $idDetCotMuestra = (int)($detalle['muestra']['id_detalle_cotizacion'] ?? 0);
+        $aprobacionOperaciones = ($idHojaDetMuestra > 0 && function_exists('verificarAprobacionCompletaParaInformes'))
+            ? verificarAprobacionCompletaParaInformes($db, $idHojaDetMuestra, $idDetCotMuestra)
+            : ['aprobado' => true, 'recepcion_aprobada' => true, 'captura_aprobada' => true, 'motivo_bloqueo' => ''];
 
         $this->renderizar('operaciones/vistas/laboratorio_detalle', [
             'titulo' => 'Hoja de Trabajo Ciega - Muestra ' . $detalle['muestra']['codigo_lab'],
@@ -350,6 +432,7 @@ class LaboratorioControlador extends ControladorBase {
             'puedeReidentificar' => $puedeReidentificar,
             'rolUsuario' => $rolUsuario,
             'datosMatriz' => $datosMatriz,
+            'aprobacionOperaciones' => $aprobacionOperaciones,
             'exito' => $_SESSION['exito'] ?? null,
             'error' => $_SESSION['error'] ?? null
         ]);
@@ -548,16 +631,45 @@ class LaboratorioControlador extends ControladorBase {
                 $idHojaRedir = (int)$stmtHRedir->fetchColumn();
             }
 
-            // Auto-resolución de plan_edad_id si viene omitido pero existe asignación al espécimen
-            if (empty($datos['plan_edad_id']) && !empty($datos['especimen_id'])) {
-                $dbTmp = Conexion::obtenerInstancia();
-                $stmtPE = $dbTmp->prepare("SELECT plan_edad_id FROM plan_rotura_asignaciones WHERE especimen_id = :id LIMIT 1");
-                $stmtPE->execute(['id' => (int)$datos['especimen_id']]);
-                $peFound = (int)$stmtPE->fetchColumn();
-                if ($peFound > 0) {
-                    $datos['plan_edad_id'] = $peFound;
+            // Bloquear ensayo si la muestra o el espécimen fue anulado
+            $dbTmp = Conexion::obtenerInstancia();
+            $espIdInput = (int)($datos['especimen_id'] ?? 0);
+            if ($muestraId > 0 || $espIdInput > 0) {
+                $stmtChkAnul = $espIdInput > 0
+                    ? $dbTmp->prepare("SELECT rm.estado, rm.codigo_muestra FROM especimenes e JOIN recepcion_muestras rm ON rm.id = e.muestra_id WHERE e.id = :id LIMIT 1")
+                    : $dbTmp->prepare("SELECT estado, codigo_muestra FROM recepcion_muestras WHERE id = :id LIMIT 1");
+                $stmtChkAnul->execute(['id' => $espIdInput > 0 ? $espIdInput : $muestraId]);
+                $rowChkAnul = $stmtChkAnul->fetch(PDO::FETCH_ASSOC);
+                if ($rowChkAnul && strcasecmp((string)($rowChkAnul['estado'] ?? ''), 'Anulada') === 0) {
+                    $msgAnul = 'La muestra ' . ($rowChkAnul['codigo_muestra'] ?? '') . ' está ANULADA permanentemente y no puede ensayarse.';
+                    if ($esAjax) {
+                        $respuesta->enviarJson(['status' => 'error', 'message' => $msgAnul], 422);
+                        return;
+                    }
+                    $_SESSION['error'] = $msgAnul;
+                    $respuesta->redirigir($idHojaRedir > 0 ? '/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHojaRedir : '/Cycsa/publico/laboratorio');
+                    return;
                 }
             }
+
+            // Auto-resolución o creación de plan_edad_id para permitir ensayar cualquier probeta en cualquier momento
+            if (empty($datos['plan_edad_id']) && $espIdInput > 0) {
+                $planEdadResuelto = $this->asegurarPlanEdadParaEspecimen(
+                    $dbTmp,
+                    $espIdInput,
+                    (int)($datos['edad_dias'] ?? 0),
+                    (string)($datos['fecha_real'] ?? date('Y-m-d H:i:s')),
+                    $usuarioId
+                );
+                if ($planEdadResuelto > 0) {
+                    $datos['plan_edad_id'] = $planEdadResuelto;
+                }
+            }
+
+            // Permitir ensayar en cualquier momento en Laboratorio (sin bloqueo por aprobación de Operaciones
+            // ni por ventana de fecha programada; los resultados se sincronizan al informe y la aprobación final
+            // queda en Operaciones).
+            $datos['permitir_fuera_tolerancia'] = true;
 
             $roturasModelo = new RoturasModelo();
             $resultado = $roturasModelo->registrarRotura($datos, $usuarioId);
@@ -676,6 +788,7 @@ class LaboratorioControlador extends ControladorBase {
         }
 
         $db = Conexion::obtenerInstancia();
+
         $roturasModelo = new RoturasModelo();
         $exitosas = 0;
         $errores = [];
@@ -696,16 +809,36 @@ class LaboratorioControlador extends ControladorBase {
             $planEdadId = (int)($rItem['plan_edad_id'] ?? 0);
             $carga = (float)($rItem['carga'] ?? 0);
 
-            if ($especimenId > 0 && $planEdadId <= 0) {
-                $stmtPE = $db->prepare("SELECT plan_edad_id FROM plan_rotura_asignaciones WHERE especimen_id = :id LIMIT 1");
-                $stmtPE->execute(['id' => $especimenId]);
-                $planEdadId = (int)$stmtPE->fetchColumn();
+            if ($especimenId <= 0 || $carga <= 0) {
+                continue; // Omitir probetas sin carga ingresada
+            }
+
+            // Bloquear ensayo de probetas pertenecientes a muestras anuladas
+            $stmtChkAnulLote = $db->prepare("SELECT rm.estado, rm.codigo_muestra FROM especimenes e JOIN recepcion_muestras rm ON rm.id = e.muestra_id WHERE e.id = :eid LIMIT 1");
+            $stmtChkAnulLote->execute(['eid' => $especimenId]);
+            $rowAnulLote = $stmtChkAnulLote->fetch(PDO::FETCH_ASSOC);
+            if ($rowAnulLote && strcasecmp((string)($rowAnulLote['estado'] ?? ''), 'Anulada') === 0) {
+                $errores[] = ($rowAnulLote['codigo_muestra'] ?? "Espécimen #{$especimenId}") . ': muestra ANULADA permanentemente.';
+                continue;
+            }
+
+            if ($planEdadId <= 0) {
+                $planEdadId = $this->asegurarPlanEdadParaEspecimen(
+                    $db,
+                    $especimenId,
+                    (int)($rItem['edad_dias'] ?? 0),
+                    (string)($rItem['fecha_real'] ?? date('Y-m-d H:i:s')),
+                    $usuarioId
+                );
                 $rItem['plan_edad_id'] = $planEdadId;
             }
 
-            if ($especimenId <= 0 || $planEdadId <= 0 || $carga <= 0) {
-                continue; // Omitir probetas sin carga ingresada
+            if ($planEdadId <= 0) {
+                continue;
             }
+
+            // Permitir ensayar en cualquier momento en Laboratorio sin bloqueo por fecha programada
+            $rItem['permitir_fuera_tolerancia'] = true;
 
             $res = $roturasModelo->registrarRotura($rItem, $usuarioId);
             if (!empty($res['exito'])) {
@@ -796,8 +929,22 @@ class LaboratorioControlador extends ControladorBase {
             if ($area <= 0 && !empty($datos['diametro_1']) && !empty($datos['diametro_2'])) {
                 $area = round(ConfigCalculoLabServicio::calcularAreaCilindroIn2((float)$datos['diametro_1'], (float)$datos['diametro_2']), 4);
             }
-            if ($area <= 0) {
-                $_SESSION['error'] = 'Datos de ensayo incompletos: ingrese D1 y D2 (o el área medida) y una carga válida.';
+            if ($area <= 0 || $carga <= 0) {
+                $_SESSION['error'] = 'No se puede ensayar sin datos técnicos registrados: ingrese D1 y D2 (o el área medida) y una carga válida.';
+                $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-muestra?id_lote=' . $idLote);
+                return;
+            }
+
+            $muestraIdLegacy = 0;
+            try {
+                $stMLeg = Conexion::obtenerInstancia()->prepare("SELECT id_recepcion FROM lotes_muestras WHERE id = :id LIMIT 1");
+                $stMLeg->execute(['id' => $idLote]);
+                $muestraIdLegacy = (int)$stMLeg->fetchColumn();
+            } catch (\Throwable $e) {
+            }
+            $gateLegacy = $this->validarRequisitosParaEnsayar(0, $muestraIdLegacy, 0, 0);
+            if (!$gateLegacy['ok']) {
+                $_SESSION['error'] = $gateLegacy['mensaje'];
                 $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-muestra?id_lote=' . $idLote);
                 return;
             }
@@ -816,6 +963,186 @@ class LaboratorioControlador extends ControladorBase {
 
             $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-muestra?id_lote=' . $idLote);
         }
+    }
+
+    /**
+     * Valida que existan datos técnicos registrados y que tanto Recepción como Captura Técnica
+     * hayan sido aprobados en Operaciones antes de permitir ejecutar el ensayo en Laboratorio.
+     */
+    private function validarRequisitosParaEnsayar(int $idHoja, int $muestraId = 0, int $especimenId = 0, int $idDetalle = 0): array {
+        $db = Conexion::obtenerInstancia();
+        $muestraRow = null;
+
+        if ($muestraId <= 0 && $especimenId > 0) {
+            try {
+                $stE = $db->prepare("SELECT muestra_id FROM especimenes WHERE id = :eid LIMIT 1");
+                $stE->execute(['eid' => $especimenId]);
+                $muestraId = (int)$stE->fetchColumn();
+            } catch (\Throwable $e) {
+            }
+        }
+
+        if ($muestraId > 0) {
+            try {
+                $stM = $db->prepare("
+                    SELECT rm.id AS muestra_id, rm.id_os, rm.id_hoja, rm.id_detalle_cotizacion,
+                           rm.codigo_muestra AS codigo_lab, rm.codigo_campo
+                    FROM recepcion_muestras rm
+                    WHERE rm.id = :mid LIMIT 1
+                ");
+                $stM->execute(['mid' => $muestraId]);
+                $muestraRow = $stM->fetch(PDO::FETCH_ASSOC) ?: null;
+                if ($muestraRow) {
+                    if ($idHoja <= 0 && !empty($muestraRow['id_hoja'])) {
+                        $idHoja = (int)$muestraRow['id_hoja'];
+                    }
+                    if ($idDetalle <= 0 && !empty($muestraRow['id_detalle_cotizacion'])) {
+                        $idDetalle = (int)$muestraRow['id_detalle_cotizacion'];
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        // 1. Verificar aprobación completa (Recepción + Captura Técnica) en Operaciones
+        $gateOp = $this->validarAprobacionOperacionesParaInforme($idHoja, $muestraId, $idDetalle);
+        if (!$gateOp['ok']) {
+            return [
+                'ok' => false,
+                'mensaje' => 'No se puede ensayar todavía. ' . $gateOp['mensaje'],
+            ];
+        }
+
+        // 2. Verificar que existan datos técnicos registrados en la matriz para la muestra
+        if ($muestraRow !== null) {
+            $dmCheck = $this->obtenerDatosMatrizPorMuestra($db, $muestraRow);
+            $tieneDatos = (!empty($dmCheck['carga']) && (float)$dmCheck['carga'] > 0)
+                || (!empty($dmCheck['esfuerzo_psi']) && (float)$dmCheck['esfuerzo_psi'] > 0)
+                || (!empty($dmCheck['esfuerzo_kgcm2']) && (float)$dmCheck['esfuerzo_kgcm2'] > 0)
+                || (!empty($dmCheck['diametro_1']) && (float)$dmCheck['diametro_1'] > 0 && !empty($dmCheck['diametro_2']) && (float)$dmCheck['diametro_2'] > 0)
+                || (!empty($dmCheck['area']) && (float)$dmCheck['area'] > 0);
+            if (!$tieneDatos) {
+                return [
+                    'ok' => false,
+                    'mensaje' => 'No se puede ensayar sin datos técnicos registrados en Captura Técnica (carga, diámetros o área) para la muestra ' . ($muestraRow['codigo_lab'] ?? '') . '.',
+                ];
+            }
+        }
+
+        return ['ok' => true, 'mensaje' => ''];
+    }
+
+    /**
+     * Garantiza que un espécimen cuente con un plan_edad_id asignado para poder ensayarse en cualquier momento,
+     * incluso si estaba en curado sin programación previa de edades.
+     */
+    private function asegurarPlanEdadParaEspecimen(PDO $db, int $especimenId, int $edadDiasInput = 0, string $fechaReal = '', int $usuarioId = 1): int {
+        if ($especimenId <= 0) {
+            return 0;
+        }
+        try {
+            $stmtPE = $db->prepare("SELECT plan_edad_id FROM plan_rotura_asignaciones WHERE especimen_id = :id LIMIT 1");
+            $stmtPE->execute(['id' => $especimenId]);
+            $peFound = (int)$stmtPE->fetchColumn();
+            if ($peFound > 0) {
+                return $peFound;
+            }
+
+            $stEsp = $db->prepare("
+                SELECT esp.muestra_id, esp.fecha_moldeo
+                FROM especimenes esp
+                WHERE esp.id = :eid
+                LIMIT 1
+            ");
+            $stEsp->execute(['eid' => $especimenId]);
+            $espRow = $stEsp->fetch(PDO::FETCH_ASSOC);
+            if (!$espRow || empty($espRow['muestra_id'])) {
+                return 0;
+            }
+            $muestraId = (int)$espRow['muestra_id'];
+            $fechaMoldeo = trim((string)($espRow['fecha_moldeo'] ?? ''));
+            $fechaDiaReal = preg_match('/^\d{4}-\d{2}-\d{2}/', trim($fechaReal))
+                ? substr(trim($fechaReal), 0, 10)
+                : date('Y-m-d');
+
+            $edadEf = $edadDiasInput > 0 ? $edadDiasInput : 0;
+            if ($edadEf <= 0 && $fechaMoldeo !== '' && strtotime($fechaMoldeo) !== false) {
+                $diffDias = (int)round((strtotime($fechaDiaReal) - strtotime(substr($fechaMoldeo, 0, 10))) / 86400);
+                $edadEf = $diffDias > 0 ? $diffDias : 28;
+            }
+            if ($edadEf <= 0) {
+                $edadEf = 28;
+            }
+
+            $stPlan = $db->prepare("SELECT id FROM planes_rotura WHERE muestra_id = :mid ORDER BY id DESC LIMIT 1");
+            $stPlan->execute(['mid' => $muestraId]);
+            $planId = (int)$stPlan->fetchColumn();
+            if ($planId <= 0) {
+                $db->prepare("
+                    INSERT INTO planes_rotura (muestra_id, plantilla_version_id, estado, creado_por)
+                    VALUES (:mid, NULL, 'activo', :uid)
+                ")->execute(['mid' => $muestraId, 'uid' => $usuarioId > 0 ? $usuarioId : 1]);
+                $planId = (int)$db->lastInsertId();
+            }
+
+            $tolHoras = \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::obtenerToleranciaHorasAstmC39($edadEf);
+            $db->prepare("
+                INSERT INTO plan_rotura_edades (plan_rotura_id, edad_dias, cantidad, fecha_programada, tolerancia_horas, estado)
+                VALUES (:plan_id, :edad_dias, 1, :fecha_prog, :tol, 'pendiente')
+            ")->execute([
+                'plan_id' => $planId,
+                'edad_dias' => $edadEf,
+                'fecha_prog' => $fechaDiaReal,
+                'tol' => $tolHoras,
+            ]);
+            $planEdadId = (int)$db->lastInsertId();
+
+            $db->prepare("
+                INSERT INTO plan_rotura_asignaciones (plan_edad_id, especimen_id)
+                VALUES (:peid, :eid)
+            ")->execute(['peid' => $planEdadId, 'eid' => $especimenId]);
+
+            $db->prepare("UPDATE especimenes SET estado = 'programado' WHERE id = :eid AND estado = 'en_curado'")
+                ->execute(['eid' => $especimenId]);
+
+            return $planEdadId;
+        } catch (\Throwable $e) {
+            error_log('LaboratorioControlador::asegurarPlanEdadParaEspecimen: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Valida que tanto los datos de Recepción como los resultados de Captura Técnica hayan sido
+     * aprobados en el Módulo Operaciones antes de permitir emitir informes oficiales en Laboratorio.
+     */
+    private function validarAprobacionOperacionesParaInforme(int $idHoja, int $muestraId = 0, int $idDetalle = 0): array {
+        $db = Conexion::obtenerInstancia();
+        if ($idHoja <= 0 && $muestraId > 0) {
+            try {
+                $st = $db->prepare("SELECT id_hoja, id_detalle_cotizacion FROM recepcion_muestras WHERE id = :mid LIMIT 1");
+                $st->execute(['mid' => $muestraId]);
+                $rm = $st->fetch(PDO::FETCH_ASSOC);
+                if ($rm) {
+                    $idHoja = (int)($rm['id_hoja'] ?? 0);
+                    if ($idDetalle <= 0 && !empty($rm['id_detalle_cotizacion'])) {
+                        $idDetalle = (int)$rm['id_detalle_cotizacion'];
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        if ($idHoja <= 0 || !function_exists('verificarAprobacionCompletaParaInformes')) {
+            return ['ok' => true, 'mensaje' => ''];
+        }
+        $check = verificarAprobacionCompletaParaInformes($db, $idHoja, $idDetalle);
+        if (!empty($check['aprobado'])) {
+            return ['ok' => true, 'mensaje' => ''];
+        }
+        return [
+            'ok' => false,
+            'mensaje' => $check['motivo_bloqueo'] ?: 'Falta aprobación completa en Operaciones (Recepción y Captura Técnica) antes de emitir informes oficiales.',
+        ];
     }
 
     /**
@@ -844,6 +1171,17 @@ class LaboratorioControlador extends ControladorBase {
             $idHojaRedir = (int)($datos['id_hoja'] ?? 0);
             $usuarioId = $this->obtenerUsuarioIdAutenticado($peticion, $respuesta);
             if ($usuarioId === null) {
+                return;
+            }
+
+            $gateOp = $this->validarAprobacionOperacionesParaInforme($idHojaRedir, $muestraId, (int)($datos['id_detalle'] ?? 0));
+            if (!$gateOp['ok']) {
+                if ($esAjax) {
+                    $respuesta->enviarJson(['status' => 'error', 'message' => $gateOp['mensaje']], 409);
+                    return;
+                }
+                $_SESSION['error'] = $gateOp['mensaje'];
+                $respuesta->redirigir($idHojaRedir > 0 ? ('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHojaRedir) : ('/Cycsa/publico/laboratorio/detalle-muestra?muestra_id=' . $muestraId));
                 return;
             }
 
@@ -920,6 +1258,17 @@ class LaboratorioControlador extends ControladorBase {
             $rawIds = [];
         }
         $muestraIds = array_values(array_unique(array_filter(array_map('intval', $rawIds), static fn($v) => $v > 0)));
+
+        $gateOp = $this->validarAprobacionOperacionesParaInforme($idHoja, (int)($muestraIds[0] ?? 0), $idDetalleParam);
+        if (!$gateOp['ok']) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => $gateOp['mensaje']], 409);
+                return;
+            }
+            $_SESSION['error'] = $gateOp['mensaje'];
+            $respuesta->redirigir($redirLote);
+            return;
+        }
 
         $roturasModelo = new RoturasModelo();
         $resultado = $roturasModelo->generarInformeSeleccionMuestras($idHoja, $muestraIds, $usuarioId);
@@ -1062,6 +1411,17 @@ class LaboratorioControlador extends ControladorBase {
             $muestraId = (int)($datos['muestra_id'] ?? 0);
             $idHojaRedir = (int)($datos['id_hoja'] ?? 0);
 
+            $gateOp = $this->validarAprobacionOperacionesParaInforme($idHojaRedir, $muestraId, (int)($datos['id_detalle'] ?? 0));
+            if (!$gateOp['ok']) {
+                if ($esAjax) {
+                    $respuesta->enviarJson(['status' => 'error', 'message' => $gateOp['mensaje']], 409);
+                    return;
+                }
+                $_SESSION['error'] = $gateOp['mensaje'];
+                $respuesta->redirigir($idHojaRedir > 0 ? ('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHojaRedir) : ('/Cycsa/publico/laboratorio/detalle-muestra?muestra_id=' . $muestraId));
+                return;
+            }
+
             $roturasModelo = new RoturasModelo();
             $resultado = $roturasModelo->generarInformeConsolidado($muestraId, $usuarioId, $rolUsuario);
 
@@ -1122,8 +1482,15 @@ class LaboratorioControlador extends ControladorBase {
                 return;
             }
 
+            $gateOp = $this->validarAprobacionOperacionesParaInforme($idHoja, 0, (int)($datos['id_detalle'] ?? 0));
+            if (!$gateOp['ok']) {
+                $_SESSION['error'] = $gateOp['mensaje'];
+                $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHoja);
+                return;
+            }
+
             $db = Conexion::obtenerInstancia();
-            $stmtMuestras = $db->prepare("SELECT id, codigo_muestra AS codigo_lab FROM recepcion_muestras WHERE id_hoja = :id_hoja ORDER BY orden_en_lote ASC, id ASC");
+            $stmtMuestras = $db->prepare("SELECT id, codigo_muestra AS codigo_lab FROM recepcion_muestras WHERE id_hoja = :id_hoja AND COALESCE(estado, '') != 'Anulada' ORDER BY orden_en_lote ASC, id ASC");
             $stmtMuestras->execute(['id_hoja' => $idHoja]);
             $muestras = $stmtMuestras->fetchAll(PDO::FETCH_ASSOC);
 
@@ -1267,6 +1634,84 @@ class LaboratorioControlador extends ControladorBase {
                 'datos' => $res['datos'] ?? null
             ], $res['codigo_http'] ?? 200);
         }
+    }
+
+    /**
+     * Anulación formal e irreversible de una muestra (ISO/IEC 17025).
+     * Bloquea permanentemente el código de muestra (MC/MS-XXXX-YY) para que nunca vuelva a reutilizarse.
+     * Permitido para roles 1 (Admin), 2 (Gerencia/Comercial) y 3 (Supervisor/Calidad).
+     */
+    public function anularMuestra(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+
+        $esAjax = $peticion->esAjax() || !empty($_SERVER['HTTP_X_REQUESTED_WITH']);
+        $rolId = (int)($_SESSION['usuario_rol'] ?? 0);
+        if (!in_array($rolId, [1, 2, 3], true)) {
+            $msg = 'Solo perfiles de Supervisión, Calidad o Administración pueden anular una muestra.';
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => $msg], 403);
+                return;
+            }
+            $_SESSION['error'] = $msg;
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+            return;
+        }
+
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+            return;
+        }
+
+        $muestraId = (int)($datos['muestra_id'] ?? 0);
+        $idHojaRedir = (int)($datos['id_hoja'] ?? 0);
+        $motivo = trim((string)($datos['motivo_anulacion'] ?? ($datos['motivo'] ?? '')));
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 0);
+        $usuarioNombre = trim((string)($_SESSION['usuario_nombre'] ?? 'Usuario Sistema'));
+
+        $operacionModelo = new OperacionModelo();
+        $res = $operacionModelo->anularMuestra($muestraId, $motivo, $usuarioId, $usuarioNombre);
+
+        if ($esAjax) {
+            $respuesta->enviarJson([
+                'status' => $res['exito'] ? 'success' : 'error',
+                'message' => $res['mensaje'],
+                'codigo_muestra' => $res['codigo_muestra'] ?? null,
+                'muestra_id' => $muestraId,
+            ], $res['exito'] ? 200 : 422);
+            return;
+        }
+
+        if ($res['exito']) {
+            $_SESSION['exito'] = $res['mensaje'];
+        } else {
+            $_SESSION['error'] = $res['mensaje'];
+        }
+
+        $redirectTo = trim((string)($datos['redirect_to'] ?? ''));
+        if ($redirectTo !== '' && str_starts_with($redirectTo, '/Cycsa/publico/')) {
+            $respuesta->redirigir($redirectTo);
+            return;
+        }
+        if ($idHojaRedir > 0) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHojaRedir);
+            return;
+        }
+        if ($muestraId > 0) {
+            $respuesta->redirigir('/Cycsa/publico/laboratorio/detalle-muestra?muestra_id=' . $muestraId);
+            return;
+        }
+        $respuesta->redirigir('/Cycsa/publico/laboratorio');
     }
 
     /**
@@ -1684,8 +2129,98 @@ class LaboratorioControlador extends ControladorBase {
         }
         unset($mRowLote);
 
-        // Si aún no se ha recepcionado formalmente, construimos la lista desde la Hoja RT-FM-13 (respetando el ensayo real de cada muestra)
-        if (empty($muestrasLote) && $hoja && (!empty($hoja['muestras_json']) || !empty($listaHsdOrdenada))) {
+        // Si hay muestras declaradas en RT-FM-13 que aún no ingresaron a recepcion_muestras (ej. antes de programación), complementar para vista general
+        $soloProximosParam = !empty($_GET['solo_proximos']);
+        $fechaEnsayoParam = LotesProximosEnsayoServicio::normalizarFecha($_GET['fecha_ensayo'] ?? null);
+        $edadDiasParam = isset($_GET['edad_dias']) && is_numeric($_GET['edad_dias']) ? (int)$_GET['edad_dias'] : 0;
+        $idDetalleParam = isset($_GET['id_detalle']) && is_numeric($_GET['id_detalle']) ? (int)$_GET['id_detalle'] : 0;
+        $loteParteParam = isset($_GET['lote_parte']) && is_numeric($_GET['lote_parte']) ? max(1, (int)$_GET['lote_parte']) : 0;
+        $periodoParam = strtolower(trim((string)($_GET['periodo'] ?? '')));
+        $forzarTodos = !empty($_GET['todos']);
+
+        $lotesProximosHoja = [];
+        $loteProximoActivo = null;
+        $modoLoteProximo = false;
+
+        if ($idHojaEfectivo > 0 && !$forzarTodos) {
+            $resProximosHoja = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+                'id_hoja' => $idHojaEfectivo,
+                'periodo' => $periodoParam !== '' ? $periodoParam : 'todos',
+                'incluir_ensayados' => false,
+                'modo_ciego' => true,
+            ]);
+            $lotesProximosHoja = $resProximosHoja['lotes'] ?? [];
+            $todosLotesHoja = $resProximosHoja['todos_lotes'] ?? [];
+
+            $solicitaFiltroLote = $soloProximosParam
+                || $fechaEnsayoParam !== null
+                || $edadDiasParam > 0
+                || $loteParteParam > 0
+                || $periodoParam !== '';
+
+            if (!empty($lotesProximosHoja) || ($solicitaFiltroLote && !empty($todosLotesHoja))) {
+                $candidatos = !empty($lotesProximosHoja) ? $lotesProximosHoja : $todosLotesHoja;
+                if ($fechaEnsayoParam !== null || $edadDiasParam > 0 || $idDetalleParam > 0 || $loteParteParam > 0) {
+                    $filtrados = array_values(array_filter($candidatos, static function (array $lt) use ($fechaEnsayoParam, $edadDiasParam, $idDetalleParam, $loteParteParam): bool {
+                        if ($fechaEnsayoParam !== null && (string)($lt['fecha_ensayo'] ?? '') !== $fechaEnsayoParam) {
+                            return false;
+                        }
+                        if ($edadDiasParam > 0 && (int)($lt['edad_dias'] ?? 0) !== $edadDiasParam) {
+                            return false;
+                        }
+                        if ($idDetalleParam > 0 && (int)($lt['id_detalle_cotizacion'] ?? 0) !== $idDetalleParam) {
+                            return false;
+                        }
+                        if ($loteParteParam > 0 && (int)($lt['lote_parte'] ?? 1) !== $loteParteParam) {
+                            return false;
+                        }
+                        return true;
+                    }));
+                    $loteProximoActivo = $filtrados[0] ?? ($candidatos[0] ?? null);
+                } else {
+                    $loteProximoActivo = $candidatos[0] ?? null;
+                }
+
+                if ($loteProximoActivo !== null) {
+                    $modoLoteProximo = true;
+                    $muestrasLote = [];
+                    foreach ($loteProximoActivo['muestras'] ?? [] as $mProx) {
+                        $muestrasLote[] = [
+                            'codigo_muestra' => (string)($mProx['codigo_muestra'] ?? ''),
+                            'codigo_campo' => (string)($mProx['codigo_campo'] ?? ''),
+                            'id_detalle_cotizacion' => (int)($mProx['id_detalle_cotizacion'] ?? 0),
+                            'fecha_recepcion' => (string)($mProx['fecha_recepcion'] ?? ''),
+                            'fecha_elaboracion' => (string)($mProx['fecha_fabricacion'] ?? ''),
+                            'fecha_ensayo' => (string)($mProx['fecha_ensayo'] ?? ''),
+                            'edad_dias' => (int)($mProx['edad_dias'] ?? 0),
+                            'nombre_ensayo' => $resolverNombreEnsayoMuestra(
+                                !empty($mProx['id_detalle_cotizacion']) ? (int)$mProx['id_detalle_cotizacion'] : null,
+                                $mProx['codigo_muestra'] ?? null,
+                                $mProx['codigo_campo'] ?? null,
+                                $mProx['nombre_ensayo'] ?? null,
+                                null
+                            ),
+                        ];
+                    }
+                    if (!empty($todosLotesHoja)) {
+                        $lotesProximosHoja = $todosLotesHoja;
+                    }
+                }
+            } elseif ($solicitaFiltroLote && empty($lotesProximosHoja)) {
+                $modoLoteProximo = true;
+                $muestrasLote = [];
+            }
+        }
+
+        // Si no estamos en modo lote próximo y faltan muestras declaradas en RT-FM-13, completar desde la Hoja RT-FM-13
+        if (!$modoLoteProximo && $hoja && (!empty($hoja['muestras_json']) || !empty($listaHsdOrdenada))) {
+            $codsEnLote = [];
+            foreach ($muestrasLote as $mlEx) {
+                $kEx = strtoupper(trim((string)($mlEx['codigo_muestra'] ?? '')));
+                if ($kEx !== '') {
+                    $codsEnLote[$kEx] = true;
+                }
+            }
             $declaradas = json_decode((string)($hoja['muestras_json'] ?? '[]'), true) ?: [];
             if (empty($declaradas) && !empty($listaHsdOrdenada)) {
                 foreach ($listaHsdOrdenada as $hOrd) {
@@ -1705,6 +2240,9 @@ class LaboratorioControlador extends ControladorBase {
                 $codFinal = (preg_match('/^(MC|MS)-\d{3,}-\d{2}(-CR)?$/i', $codDeclarado) === 1)
                     ? strtoupper($codDeclarado)
                     : sprintf("{$prefijoMuestra}-%04d-%02d", $siguienteCorr + $idx, $anioShort);
+                if (isset($codsEnLote[strtoupper($codFinal)])) {
+                    continue;
+                }
                 $hsdFila = $listaHsdOrdenada[$idx] ?? null;
                 $idDetDec = (int)($dec['id_detalle_cotizacion'] ?? ($hsdFila['id_detalle_cotizacion'] ?? 0));
                 $idProdDec = (int)($dec['ensayo_id'] ?? ($hsdFila['ensayo_id'] ?? 0));
@@ -1730,7 +2268,10 @@ class LaboratorioControlador extends ControladorBase {
             'ensayos' => $ensayos,
             'recepcion' => $recepcion,
             'muestrasLote' => $muestrasLote,
-            'muestras' => $muestrasLote
+            'muestras' => $muestrasLote,
+            'loteProximoActivo' => $loteProximoActivo,
+            'lotesProximosHoja' => $lotesProximosHoja,
+            'modoLoteProximo' => $modoLoteProximo,
         ]);
     }
 
@@ -2150,6 +2691,35 @@ class LaboratorioControlador extends ControladorBase {
         }
 
         $roturasModelo = new RoturasModelo();
+        $totalMuestrasHojaCompleta = count($muestrasBase);
+
+        // Filtrado por lote próximo individual (fecha_ensayo / edad_dias / lote_parte) cuando aplica
+        $resLoteFiltroLab = LotesProximosEnsayoServicio::resolverLoteActivoDeHoja($db, $idHoja, [
+            'id_detalle' => $idDetalleFiltro > 0 ? $idDetalleFiltro : 0,
+            'fecha_ensayo' => $_GET['fecha_ensayo'] ?? null,
+            'edad_dias' => $_GET['edad_dias'] ?? null,
+            'lote_parte' => $_GET['lote_parte'] ?? null,
+            'todos' => !empty($_GET['todos']),
+            'incluir_ensayados' => true,
+        ]);
+        $lotesProximosHojaLab = $resLoteFiltroLab['lotes_hoja'] ?? [];
+        $loteProximoActivoLab = $resLoteFiltroLab['lote_activo'] ?? null;
+        $codigosLoteLabSet = $resLoteFiltroLab['codigos_lote_set'] ?? [];
+        if (!empty($resLoteFiltroLab['filtro_activo']) && !empty($codigosLoteLabSet)) {
+            $muestrasFiltradasLote = array_values(array_filter(
+                $muestrasBase,
+                static function (array $mRow) use ($codigosLoteLabSet): bool {
+                    $cLab = (string)($mRow['codigo_lab'] ?? ($mRow['codigo_muestra'] ?? ''));
+                    $cCam = (string)($mRow['codigo_campo'] ?? '');
+                    return LotesProximosEnsayoServicio::coincideCodigoConLote($cLab, $codigosLoteLabSet)
+                        || ($cCam !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cCam, $codigosLoteLabSet));
+                }
+            ));
+            if (!empty($muestrasFiltradasLote)) {
+                $muestrasBase = $muestrasFiltradasLote;
+            }
+        }
+
         $muestrasDetalladas = [];
 
         foreach ($muestrasBase as $mRow) {
@@ -2221,14 +2791,35 @@ class LaboratorioControlador extends ControladorBase {
         $rolUsuario = (int)($_SESSION['usuario_rol'] ?? 0);
         $puedeReidentificar = in_array($rolUsuario, [1, 2, 3], true);
         $numRegTexto = !empty($hoja['numero_registro']) ? $hoja['numero_registro'] : ('#' . $idHoja);
+        $idDetLoteGate = (int)($detalleCotizacion['id'] ?? ($hoja['id_detalle_cotizacion'] ?? 0));
+        $aprobacionOperacionesLote = function_exists('verificarAprobacionCompletaParaInformes')
+            ? verificarAprobacionCompletaParaInformes($db, $idHoja, $idDetLoteGate)
+            : ['aprobado' => true, 'recepcion_aprobada' => true, 'captura_aprobada' => true, 'motivo_bloqueo' => ''];
+
+        // Calcular versión activa del lote para reflejar versionado MX-XXXX-26-X cuando hubo devolución o reemisión
+        $versionLoteActiva = 1;
+        if (!empty($resDecoded) && is_array($resDecoded) && !empty($resDecoded['version_actual'])) {
+            $versionLoteActiva = max($versionLoteActiva, (int)$resDecoded['version_actual']);
+        }
+        foreach ($informesLote as $infVerRow) {
+            if (!empty($infVerRow['version']) && ($infVerRow['estado'] ?? '') !== 'anulado') {
+                $versionLoteActiva = max($versionLoteActiva, (int)$infVerRow['version']);
+            }
+        }
 
         $this->renderizar('operaciones/vistas/laboratorio_lote', [
             'titulo' => 'Lote de Laboratorio - Hoja Reg. ' . $numRegTexto,
             'id_hoja' => $idHoja,
+            'idDetalleFiltro' => $idDetalleFiltro,
             'hoja' => $hoja,
             'detalleCotizacion' => $detalleCotizacion,
             'muestrasLote' => $muestrasDetalladas,
+            'totalMuestrasHojaCompleta' => $totalMuestrasHojaCompleta,
+            'loteProximoActivo' => $loteProximoActivoLab,
+            'lotesProximosHoja' => $lotesProximosHojaLab,
             'informesLote' => $informesLote,
+            'versionLoteActiva' => $versionLoteActiva,
+            'aprobacionOperaciones' => $aprobacionOperacionesLote,
             'rolUsuario' => $rolUsuario,
             'puedeReidentificar' => $puedeReidentificar,
             'exito' => $_SESSION['exito'] ?? null,
@@ -2638,6 +3229,8 @@ class LaboratorioControlador extends ControladorBase {
             $detalle['observaciones'] = $hoja['observaciones'] ?? ($detalle['observaciones'] ?? '');
             $detalle['id_hoja'] = (int)$hoja['id'];
             $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hoja) ? $hoja['es_acreditado'] : null;
+            $detalle['hoja_acreditacion_productos_json'] = $hoja['acreditacion_productos_json'] ?? null;
             $idHojaResolv = (int)$hoja['id'];
             if (function_exists('obtenerResultadosJsonMatriz')) {
                 $detalle['resultados_json'] = obtenerResultadosJsonMatriz($db, $idDetalle, $idHojaResolv, isset($detalle['resultados_json']) ? (string)$detalle['resultados_json'] : null);
@@ -2680,7 +3273,7 @@ class LaboratorioControlador extends ControladorBase {
             SELECT rm.codigo_muestra, rm.codigo_campo, lm.nombre_lote
             FROM recepcion_muestras rm
             LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
-            WHERE rm.id_os = :id_os {$sqlFiltroHoja}
+            WHERE rm.id_os = :id_os AND COALESCE(rm.estado, '') != 'Anulada' {$sqlFiltroHoja}
             ORDER BY rm.id ASC
         ");
         $stmtMuestrasLab->execute($paramsMuestras);
@@ -2738,6 +3331,7 @@ class LaboratorioControlador extends ControladorBase {
             $sha256Informe = $informeData['sha256'] ?? null;
             $estadoInforme = $informeData['estado'] ?? null;
             $sustituyeA = $informeData['sustituye_a'] ?? null;
+            $motivoReemision = $informeData['motivo_reemision'] ?? null;
             $versionActual = (int)($informeData['version'] ?? 1);
             $infoVersionImpresion['version'] = $versionActual;
             $infoVersionImpresion['estado'] = $estadoInforme;
@@ -2948,8 +3542,9 @@ class LaboratorioControlador extends ControladorBase {
                     $colCod = obtenerColumnaCodigoMuestra($fOrig);
                     $codF = strtoupper(trim((string)($colCod !== null ? ($fOrig[$colCod] ?? '') : ($fOrig['Código laboratorio'] ?? ($fOrig['codigo_lab'] ?? '')))));
                     $codFBase = preg_replace('/-C\d+$/i', '', $codF);
-                    if ($codF !== '' && (isset($codigosPermitidos[$codF]) || isset($codigosPermitidos[$codFBase]))) {
-                        $rfMatch = $mapaRotPorCodigo[$codF] ?? $mapaRotPorCodigo[$codFBase];
+                    $codFNorm = function_exists('normalizarCodigoMuestraBasePHP') ? normalizarCodigoMuestraBasePHP($codF) : $codFBase;
+                    if ($codF !== '' && (isset($codigosPermitidos[$codF]) || isset($codigosPermitidos[$codFBase]) || isset($codigosPermitidos[$codFNorm]))) {
+                        $rfMatch = $mapaRotPorCodigo[$codF] ?? ($mapaRotPorCodigo[$codFBase] ?? $mapaRotPorCodigo[$codFNorm]);
                         $filasFiltradas[] = $inyectarDatosRoturaEnFila($fOrig, $rfMatch);
                         $codigosYaIncluidos[$codF] = true;
                         $codigosYaIncluidos[$codFBase] = true;

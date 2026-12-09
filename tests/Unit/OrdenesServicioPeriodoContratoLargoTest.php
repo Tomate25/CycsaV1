@@ -374,4 +374,235 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
         $this->assertSame('error', $resVacio['status'] ?? null);
         $this->assertStringContainsString('al menos un producto', (string)($resVacio['message'] ?? ''));
     }
+
+    public function testDesactivarReactivarYAgregarProductosEnOSConOSinCambioDePeriodo(): void {
+        $prods = $this->db->query("SELECT id, nombre_comercial, precio FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 3")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(3, $prods, 'Se requieren al menos 3 productos activos en cycsa_test.');
+
+        $stmtIns = $this->db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[0]['id'], 'Ensayo Puntual 1', 1, 100.00, 100.00]);
+        $idDet1 = (int)$this->db->lastInsertId();
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[1]['id'], 'Ensayo Puntual 2', 1, 150.00, 150.00]);
+        $idDet2 = (int)$this->db->lastInsertId();
+
+        $ctrl = new OrdenesServicioControlador();
+
+        // 1. Sin activar período mensual (modalidad Puntual): desactivar Ensayo 2 y agregar Ensayo 3
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'es_multimes' => '0',
+            'productos_desactivar' => json_encode([$idDet2]),
+            'productos_agregar' => json_encode([
+                ['id_producto' => (int)$prods[2]['id'], 'descripcion_ensayo' => 'Ensayo Adicional 3', 'cantidad' => 2, 'precio_unitario' => 200.00],
+            ]),
+        ];
+        ob_start();
+        $ctrl->guardarPeriodoContratoAjax(new Peticion(), new Respuesta());
+        $res1 = json_decode(ob_get_clean(), true);
+
+        $this->assertSame('success', $res1['status'] ?? null, 'Error al desactivar y agregar productos en O/S: ' . (string)($res1['message'] ?? ''));
+        $this->assertSame('Aprobada', $res1['estado_conservado'] ?? null);
+        $this->assertCount(1, $res1['resumen_cambios']['desactivados'] ?? []);
+        $this->assertCount(1, $res1['resumen_cambios']['agregados'] ?? []);
+        $idDet3 = (int)($res1['resumen_cambios']['agregados'][0]['id_detalle'] ?? 0);
+        $this->assertGreaterThan(0, $idDet3);
+
+        // Verificar que Ensayo 2 NO se borró de cotizacion_detalles, desaparece de ensayos activos, pero sigue visible como desactivado en periodo-contrato-datos
+        $existeEnBd = (int)$this->db->query("SELECT COUNT(*) FROM cotizacion_detalles WHERE id = {$idDet2}")->fetchColumn();
+        $this->assertSame(1, $existeEnBd, 'Desactivar un producto no debe eliminarlo de cotizacion_detalles.');
+
+        $osDespues = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $idsActivos = array_map(static fn($e) => (int)$e['id'], $osDespues['ensayos'] ?? []);
+        $this->assertContains($idDet1, $idsActivos);
+        $this->assertContains($idDet3, $idsActivos);
+        $this->assertNotContains($idDet2, $idsActivos, 'El producto desactivado no debe aparecer en ensayos activos.');
+
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['id_os' => $this->idOSPrueba];
+        ob_start();
+        $ctrl->periodoContratoDatosAjax(new Peticion(), new Respuesta());
+        $resDatos = json_decode(ob_get_clean(), true);
+        $this->assertSame('success', $resDatos['status'] ?? null);
+        $mapaPorId = [];
+        foreach ($resDatos['detalles_os'] ?? [] as $dRow) {
+            $mapaPorId[(int)$dRow['id']] = $dRow;
+        }
+        $this->assertArrayHasKey($idDet2, $mapaPorId, 'El producto desactivado debe seguir listado en el modal para poder reactivarlo.');
+        $this->assertFalse((bool)$mapaPorId[$idDet2]['activo']);
+        $this->assertTrue((bool)$mapaPorId[$idDet1]['activo']);
+        $this->assertTrue((bool)$mapaPorId[$idDet3]['activo']);
+
+        // 2. Reactivar Ensayo 2 mientras se cambia el período a 3 meses
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'es_multimes' => '1',
+            'duracion_meses' => '3',
+            'fecha_inicio' => '2026-12-01',
+            'periodicidad' => 'Mensual',
+            'productos_activar' => json_encode([$idDet2]),
+        ];
+        ob_start();
+        $ctrl->guardarPeriodoContratoAjax(new Peticion(), new Respuesta());
+        $res2 = json_decode(ob_get_clean(), true);
+        $this->assertSame('success', $res2['status'] ?? null);
+        $this->assertCount(1, $res2['resumen_cambios']['reactivados'] ?? []);
+
+        $osReactivada = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $idsActivosTrasReactivar = array_map(static fn($e) => (int)$e['id'], $osReactivada['ensayos'] ?? []);
+        $this->assertContains($idDet2, $idsActivosTrasReactivar, 'El producto reactivado debe volver a aparecer en ensayos activos.');
+
+        // 3. No permitir desactivar TODOS los productos sin dejar al menos uno activo
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'es_multimes' => '1',
+            'duracion_meses' => '3',
+            'fecha_inicio' => '2026-12-01',
+            'periodicidad' => 'Mensual',
+            'productos_desactivar' => json_encode([$idDet1, $idDet2, $idDet3]),
+        ];
+        ob_start();
+        $ctrl->guardarPeriodoContratoAjax(new Peticion(), new Respuesta());
+        $resBloq = json_decode(ob_get_clean(), true);
+        $this->assertSame('error', $resBloq['status'] ?? null);
+        $this->assertStringContainsString('al menos un producto', (string)($resBloq['message'] ?? ''));
+    }
+
+    public function testEditarYAprobarOSPermiteDesactivarYAgregarProductosDelCatalogo(): void {
+        $prods = $this->db->query("SELECT id, nombre_comercial, precio FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 3")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(3, $prods, 'Se requieren al menos 3 productos activos en cycsa_test.');
+
+        // Poner O/S en Revisión para probar flujo completo de "Editar y Aprobar"
+        $this->db->prepare("UPDATE ordenes_servicio SET estado = 'Estado 2: Revision' WHERE id = ?")->execute([$this->idOSPrueba]);
+
+        $stmtIns = $this->db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[0]['id'], 'Ensayo Base A', 1, 100.00, 100.00]);
+        $idDetA = (int)$this->db->lastInsertId();
+        $stmtIns->execute([$this->idCotizacionPrueba, (int)$prods[1]['id'], 'Ensayo Base B (desactivar al aprobar)', 1, 150.00, 150.00]);
+        $idDetB = (int)$this->db->lastInsertId();
+
+        $osSnap = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $ctrl = new OrdenesServicioControlador();
+
+        // 1. Guardar y Aprobar desactivando B y agregando producto nuevo C del catálogo
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'atencion_a' => $osSnap['atencion_a'],
+            'nombre_proyecto' => $osSnap['nombre_proyecto'],
+            'forma_pago' => $osSnap['forma_pago'],
+            'condicion_comercial' => $osSnap['condicion_comercial'],
+            'id_cliente_factura' => $osSnap['id_cliente_factura'],
+            'id_cliente_informe' => $osSnap['id_cliente_informe'],
+            'notas_condiciones' => $osSnap['notas_condiciones'] ?? '',
+            'tipo_contrato' => 'Marco',
+            'es_multimes' => '1',
+            'duracion_meses' => '6',
+            'fecha_inicio' => '2026-12-01',
+            'fecha_fin' => '2027-06-01',
+            'periodicidad' => 'Mensual',
+            'ensayos_edit_presente' => '1',
+            'ensayos_permitidos' => [$idDetA], // B desmarcado explícitamente
+            'productos_agregar_json' => json_encode([
+                ['id_producto' => (int)$prods[2]['id'], 'descripcion_ensayo' => 'Ensayo Nuevo Al Aprobar C', 'cantidad' => 2, 'precio_unitario' => 250.00],
+            ]),
+            'aprobar_al_guardar' => '1',
+        ];
+        ob_start();
+        $ctrl->actualizar(new Peticion(), new Respuesta());
+        ob_end_clean();
+
+        $osAprobada = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $this->assertSame('Aprobada', $osAprobada['estado']);
+        $idsActivos = array_map(static fn($e) => (int)$e['id'], $osAprobada['ensayos'] ?? []);
+        $this->assertContains($idDetA, $idsActivos);
+        $this->assertNotContains($idDetB, $idsActivos, 'El producto B desmarcado en Editar y Aprobar debe quedar desactivado.');
+        $this->assertCount(2, $idsActivos, 'Debe quedar activo A + el nuevo producto C agregado al aprobar.');
+
+        // Verificar que B sigue en ensayos_todos con permitido = 0 (no borrado)
+        $encontradoB = null;
+        foreach (($osAprobada['ensayos_todos'] ?? []) as $et) {
+            if ((int)$et['id'] === $idDetB) {
+                $encontradoB = $et;
+                break;
+            }
+        }
+        $this->assertIsArray($encontradoB, 'El producto desactivado debe conservarse en ensayos_todos.');
+        $this->assertSame(0, (int)$encontradoB['permitido']);
+
+        // 2. Desde "Guardar Cambios" (sin re-aprobar) en O/S ya aprobada: reactivar B conservando estado Aprobada
+        $idDetC = 0;
+        foreach ($idsActivos as $idAct) {
+            if ($idAct !== $idDetA) {
+                $idDetC = $idAct;
+            }
+        }
+        $_POST['ensayos_permitidos'] = [$idDetA, $idDetB, $idDetC];
+        $_POST['productos_agregar_json'] = '[]';
+        unset($_POST['aprobar_al_guardar']);
+
+        ob_start();
+        $ctrl->actualizar(new Peticion(), new Respuesta());
+        ob_end_clean();
+
+        $osReactivada = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $this->assertSame('Aprobada', $osReactivada['estado'], 'Reactivar productos sin cambios comerciales debe conservar estado Aprobada.');
+        $idsTrasReactivar = array_map(static fn($e) => (int)$e['id'], $osReactivada['ensayos'] ?? []);
+        $this->assertContains($idDetB, $idsTrasReactivar, 'El producto B reactivado desde Editar O/S debe quedar activo.');
+    }
+
+    public function testSimboloInfinitoEnCantidadesMensualesYAnexoCotizacionEnRtFm13(): void {
+        // Configurar cotización vinculada como mensual con anexo técnico incluido
+        $anexo = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::plantillaPorDefecto();
+        $anexoJson = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar($anexo);
+        $this->db->prepare("UPDATE cotizaciones SET es_mensual = 1, incluir_anexo_tecnico = 1, anexo_tecnico = ? WHERE id = ?")
+            ->execute([$anexoJson, $this->idCotizacionPrueba]);
+        $this->db->prepare("UPDATE ordenes_servicio SET es_multimes = 1, tipo_contrato = 'Marco', duracion_meses = 3 WHERE id = ?")
+            ->execute([$this->idOSPrueba]);
+
+        $prod = $this->db->query("SELECT id, nombre_comercial FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $this->db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, 1, 0, 0)")
+            ->execute([$this->idCotizacionPrueba, (int)$prod['id'], (string)$prod['nombre_comercial']]);
+
+        // 1. Verificar símbolo ∞ en FM-39 (detalle.php) cuando es mensual
+        $os = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $this->assertSame(1, (int)($os['cotizacion_es_mensual'] ?? 0));
+        $esModoPdfRgFm39 = false;
+        $hojasServicioOs = [];
+        $mostrar_bitacora = false;
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/OrdenesServicio/Vistas/detalle.php';
+        $htmlDetalleOs = (string)ob_get_clean();
+        $this->assertStringContainsString('&infin;', $htmlDetalleOs, 'FM-39 debe mostrar símbolo de infinito en cantidades cuando es servicio mensual.');
+
+        // 2. Verificar que hojaSolicitudDatosAjax entrega cotizacion_anexo con URLs y HTML del anexo
+        $_SESSION['usuario_rol'] = 4; // Rol no admin (Recepción) sin permiso en cotizaciones
+        $_SESSION['usuario_permisos'] = ['recepcion' => ['ver' => 1, 'crear_editar' => 1]];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['id_os' => $this->idOSPrueba, 'nueva' => '1'];
+        $hsCtrl = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
+        ob_start();
+        $hsCtrl->hojaSolicitudDatosAjax(new Peticion(), new Respuesta());
+        $resHs = json_decode((string)ob_get_clean(), true);
+        $this->assertSame('success', $resHs['status'] ?? null);
+        $this->assertTrue((bool)($resHs['cotizacion_anexo']['tiene_anexo'] ?? false));
+        $this->assertStringContainsString('ANEXO TÉCNICO', (string)($resHs['cotizacion_anexo']['anexo_html'] ?? ''));
+        $this->assertStringContainsString('/hojas-servicio/ver-anexo-cotizacion?id_os=' . $this->idOSPrueba, (string)($resHs['cotizacion_anexo']['url_anexo_web'] ?? ''));
+        $this->assertStringContainsString('/hojas-servicio/ver-cotizacion-pdf?id_os=' . $this->idOSPrueba, (string)($resHs['cotizacion_anexo']['url_cotizacion_pdf'] ?? ''));
+
+        // 3. Verificar que Recepción puede abrir directamente /hojas-servicio/ver-anexo-cotizacion sin permiso comercial
+        $_GET = ['id_os' => $this->idOSPrueba];
+        ob_start();
+        $hsCtrl->verAnexoCotizacion(new Peticion(), new Respuesta());
+        $htmlAnexo = (string)ob_get_clean();
+        $this->assertStringContainsString('ANEXO TÉCNICO', $htmlAnexo);
+        $this->assertStringContainsString('Abrir PDF Cotización', $htmlAnexo);
+
+        $_SESSION['usuario_rol'] = 1;
+    }
 }

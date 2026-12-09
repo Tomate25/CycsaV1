@@ -318,8 +318,10 @@
 
         <?php
         $cotEsMensualForm = $cotEsMensualEdit;
-        $anexoMensualData = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::decodificar($cotizacion['anexo_tecnico'] ?? null);
-        $anexoMensualIncluido = $cotEsMensualEdit && (!isset($cotizacion['incluir_anexo_tecnico']) || (int)$cotizacion['incluir_anexo_tecnico'] === 1 || empty(trim((string)($cotizacion['anexo_tecnico'] ?? ''))));
+        $anexoMensualData = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::decodificar($cotizacion['anexo_tecnico'] ?? null, $cotEsMensualEdit);
+        $anexoMensualIncluido = $cotEsMensualEdit
+            ? (!isset($cotizacion['incluir_anexo_tecnico']) || (int)$cotizacion['incluir_anexo_tecnico'] === 1 || empty(trim((string)($cotizacion['anexo_tecnico'] ?? ''))))
+            : (!empty($cotizacion['incluir_anexo_tecnico']) && (int)$cotizacion['incluir_anexo_tecnico'] === 1);
         include __DIR__ . '/partials/anexo_servicio_mensual_form.php';
         ?>
     </div>
@@ -1087,6 +1089,9 @@
     function eliminarFila(boton) {
         const tbody = document.querySelector('#tabla-ensayos tbody');
         const filas = tbody.querySelectorAll('tr');
+        const filaObj = boton ? boton.closest('tr') : filas[0];
+        const pidEliminado = filaObj ? (filaObj.querySelector('.prod-id-input')?.value || '') : '';
+        const descEliminada = filaObj ? (filaObj.querySelector('input[name="ensayo_desc[]"]')?.value || '') : '';
         if (filas.length === 1) {
             // Si es la única fila, reseteamos todos sus valores
             const fila = filas[0];
@@ -1143,6 +1148,9 @@
         actualizarBotonesRemover();
         actualizarNumerosLinea();
         calcularTotalesGenerales();
+        if (typeof quitarServicioDelAnexoDesdeTabla === 'function') {
+            quitarServicioDelAnexoDesdeTabla(pidEliminado, descEliminada);
+        }
     }
 
     function actualizarBotonesRemover() {
@@ -1456,6 +1464,14 @@
             }
             
             calcularFila(precioInput);
+            if (typeof agregarServicioAlAnexoDesdeTabla === 'function') {
+                agregarServicioAlAnexoDesdeTabla({
+                    id_producto: idProd,
+                    descripcion: input.value,
+                    codigo: codigo,
+                    norma: norma
+                });
+            }
         } else {
             if (idInput) idInput.value = '';
             input.removeAttribute('readonly');
@@ -1469,6 +1485,14 @@
                 badge.style.background = '#fef3c7';
                 badge.style.color = '#d97706';
                 badge.innerHTML = '<i class="fa-solid fa-pen-fancy"></i> Campo Libre';
+            }
+            if (valor !== '' && typeof agregarServicioAlAnexoDesdeTabla === 'function') {
+                agregarServicioAlAnexoDesdeTabla({
+                    id_producto: '',
+                    descripcion: valor,
+                    codigo: '',
+                    norma: ''
+                });
             }
         }
     }
@@ -1690,6 +1714,14 @@
                 
                 actualizarNumerosLinea();
                 calcularFila(precioInput);
+                if (typeof agregarServicioAlAnexoDesdeTabla === 'function') {
+                    agregarServicioAlAnexoDesdeTabla({
+                        id_producto: idProducto,
+                        descripcion: descripcion,
+                        codigo: codigo,
+                        norma: norma
+                    });
+                }
                 return;
             }
         }
@@ -1737,6 +1769,14 @@
         // Ejecutar los cálculos de fila
         const nuevoPrecioInput = nuevaFila.querySelector('.precio-input');
         calcularFila(nuevoPrecioInput);
+        if (typeof agregarServicioAlAnexoDesdeTabla === 'function') {
+            agregarServicioAlAnexoDesdeTabla({
+                id_producto: idProducto,
+                descripcion: descripcion,
+                codigo: codigo,
+                norma: norma
+            });
+        }
     }
 
     function agregarSeleccionados() {
@@ -2211,13 +2251,12 @@
             box.style.display = esMensual ? 'grid' : 'none';
         }
         const anxBox = document.getElementById('cot_anexo_mensual_bloque');
-        const anxChk = document.getElementById('chk_incluir_anexo_mensual');
         const btnMens = document.getElementById('btn-insertar-linea-mensual');
         if (anxBox) {
-            anxBox.style.display = esMensual ? 'block' : 'none';
+            anxBox.style.display = 'block';
         }
-        if (anxChk) {
-            anxChk.checked = !!esMensual;
+        if (typeof aplicarPlantillaAnexoSegunModalidad === 'function') {
+            aplicarPlantillaAnexoSegunModalidad(!!esMensual);
         }
         if (btnMens) {
             btnMens.style.display = esMensual ? 'inline-block' : 'none';

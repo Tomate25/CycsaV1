@@ -401,7 +401,10 @@ class CotizacionModelo extends ModeloBase {
                             'periodicidad' => $periodicidadOS,
                         ]);
                         $idOsNueva = (int)$this->db->lastInsertId();
-                        if ($esMensualCot === 1 && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+                        $tieneAnexoEstructuradoCot = !empty($cotInfo['incluir_anexo_tecnico'])
+                            && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
+                            && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotInfo['anexo_tecnico'] ?? null);
+                        if (($esMensualCot === 1 || $tieneAnexoEstructuradoCot) && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
                             \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion($this->db, $id, $idOsNueva > 0 ? $idOsNueva : null);
                         }
                     }

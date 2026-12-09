@@ -197,12 +197,12 @@ class LaboratorioAutoIngresoMuestrasNuevasTest extends TestCase {
         $idHojaConc = (int)$hojaConc['id'];
         $this->hojasCreadas[] = $idHojaConc;
 
-        // 1A. Al guardar RT-FM-13 sin marcar recepción completa, permanece en recepcion_borrador y aún no ingresa a recepcion_muestras
+        // 1A. Al guardar RT-FM-13 en O/S aprobada, la recepción permanece en borrador pero las muestras ingresan de inmediato a Laboratorio
         $this->assertSame('recepcion_borrador', $hojaConc['etapa_flujo'] ?? 'recepcion_borrador');
         $this->assertSame(0, (int)($hojaConc['recepcion_completa'] ?? 0));
         $stmtRmBorrador = $this->db->prepare("SELECT COUNT(*) FROM recepcion_muestras WHERE id_os = ? AND id_hoja = ?");
         $stmtRmBorrador->execute([$this->idOSPrueba, $idHojaConc]);
-        $this->assertSame(0, (int)$stmtRmBorrador->fetchColumn(), 'En recepcion_borrador aún no debe ingresar a recepcion_muestras.');
+        $this->assertSame(3, (int)$stmtRmBorrador->fetchColumn(), 'Al guardar RT-FM-13 las 3 muestras deben ingresar inmediatamente a recepcion_muestras (Laboratorio).');
 
         // 1B. Completar datos de recepción y marcar recepción completa -> transiciona a recepcion_completa e ingresa las 3 muestras a recepcion_muestras
         $stmtCods = $this->db->prepare("SELECT codigo_muestra FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = ? ORDER BY orden ASC, id ASC");

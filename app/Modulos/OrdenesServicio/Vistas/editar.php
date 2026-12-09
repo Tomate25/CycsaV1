@@ -8,6 +8,7 @@ $esMultimes = !empty($os['es_multimes']);
 $idClienteFacturaActual = (int)($os['id_cliente_factura'] ?? $os['id_cliente'] ?? 0);
 $idClienteInformeActual = (int)($os['id_cliente_informe'] ?? $os['id_cliente'] ?? 0);
 $listaClientes = $clientes ?? [];
+$esServicioMensualEditOs = !empty($es_servicio_mensual);
 ?>
 <link rel="stylesheet" href="/Cycsa/publico/css/cycsa-sobrio.css">
 <link rel="stylesheet" href="/Cycsa/publico/css/ordenes-servicio-sobrio.css">
@@ -70,7 +71,7 @@ $listaClientes = $clientes ?? [];
         </div>
     <?php endif; ?>
 
-    <form action="/Cycsa/publico/ordenes-servicio/actualizar" method="POST">
+    <form action="/Cycsa/publico/ordenes-servicio/actualizar" method="POST" id="form-editar-os" onsubmit="return validarProductosAntesDeGuardarOS()">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="id_os" value="<?= $os['id'] ?>">
 
@@ -238,10 +239,10 @@ $listaClientes = $clientes ?? [];
             <?php if ($esAprobada): ?>
             <div class="form-group-cycsa" style="margin-bottom: 0; background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 8px; padding: 14px 16px;">
                 <label for="motivo_cambio_version" style="color: #92400e;">
-                    <i class="fa-solid fa-code-branch"></i> Nota / Motivo de modificación (generará nueva revisión v<?= (int)($os['version'] ?? 1) + 1 ?>) *
+                    <i class="fa-solid fa-code-branch"></i> Nota / Motivo de modificación (requerida solo si modifica datos comerciales; ajustar período o productos conserva la aprobación)
                 </label>
-                <textarea id="motivo_cambio_version" name="motivo_cambio_version" class="form-control-cycsa" rows="2" required placeholder="Explique brevemente el motivo del cambio en esta O/S aprobada..."><?= htmlspecialchars($os['motivo_cambio_version'] ?? '') ?></textarea>
-                <small style="display:block; margin-top:4px; color:#92400e; font-size:11.5px;">Se archivará un snapshot de la versión actual v<?= (int)($os['version'] ?? 1) ?> y la O/S pasará a Estado 2: Revisión para re-aprobación.</small>
+                <textarea id="motivo_cambio_version" name="motivo_cambio_version" class="form-control-cycsa" rows="2" placeholder="Explique brevemente el motivo del cambio (opcional si solo ajusta período o productos)..."><?= htmlspecialchars($os['motivo_cambio_version'] ?? '') ?></textarea>
+                <small style="display:block; margin-top:4px; color:#92400e; font-size:11.5px;">Si cambia cliente, proyecto o forma de pago, la O/S pasará a Revisión (v<?= (int)($os['version'] ?? 1) + 1 ?>). Si solo cambia período o activa/desactiva productos, mantiene su estado aprobado.</small>
             </div>
             <?php endif; ?>
         </div>
@@ -303,59 +304,77 @@ $listaClientes = $clientes ?? [];
             </table>
         </div>
 
-        <!-- TABLA DE ENSAYOS INCLUIDOS (REFERENCIA Y HABILITACIÓN PARA APROBAR) -->
+        <!-- TABLA DE ENSAYOS INCLUIDOS (ACTIVAR / DESACTIVAR) -->
         <div class="cycsa-card">
-            <div class="cycsa-card-title" style="justify-content: space-between;">
-                <span><i class="fa-solid fa-vial"></i> 2. Ensayos y Servicios Contratados (Heredados de Cotización)</span>
-                <?php if ($mostrarAprobacionEnEdicion): ?>
-                    <span style="font-size: 12px; font-weight: 600; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 4px 10px; border-radius: 6px;">
-                        <i class="fa-solid fa-check-double"></i> Marque los ensayos a habilitar al aprobar
+            <input type="hidden" name="ensayos_edit_presente" value="1">
+
+            <div class="cycsa-card-title" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <span><i class="fa-solid fa-vial"></i> 2. Productos y Ensayos de la Orden de Servicio (Activar / Desactivar)</span>
+                <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span id="os_edit_prods_contador" style="font-size: 12px; font-weight: 700; color: #1F3864; background: #eff6ff; border: 1px solid #bfdbfe; padding: 4px 10px; border-radius: 999px;">
+                        0 activo(s)
                     </span>
-                <?php endif; ?>
+                    <button type="button" class="btn-cycsa btn-cycsa-secondary" style="min-height: 30px; padding: 4px 10px; font-size: 12px;" onclick="marcarTodosEnsayosEditOS(true)">
+                        <i class="fa-solid fa-check-double"></i> Activar todos
+                    </button>
+                </div>
+            </div>
+
+            <div style="font-size: 12.5px; color: #475569; margin-bottom: 10px;">
+                Desmarca un producto para <strong>desactivarlo</strong> sin borrar su historial (puedes reactivarlo cuando sea necesario).
             </div>
             
-            <table class="tabla-cycsa">
+            <table class="tabla-cycsa" id="tabla-ensayos-edit-os">
                 <thead>
                     <tr>
-                        <?php if ($mostrarAprobacionEnEdicion): ?>
-                            <th style="width: 75px; text-align: center;">Habilitar</th>
-                        <?php endif; ?>
-                        <th style="width: 70px; text-align: center;">Línea</th>
-                        <th>Código y Descripción del Ensayo / Servicio</th>
-                        <th style="width: 120px; text-align: center;">Cantidad</th>
+                        <th style="width: 82px; text-align: center;">Activo</th>
+                        <th style="width: 64px; text-align: center;">Línea</th>
+                        <th>Código y Descripción del Producto / Ensayo</th>
+                        <th style="width: 110px; text-align: center;">Cantidad</th>
+                        <th style="width: 120px; text-align: center;">Estado</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="tbody-ensayos-edit-os">
                     <?php if (!empty($detalles)): ?>
                         <?php foreach ($detalles as $index => $det):
                             $idDetRow = (int)($det['id'] ?? 0);
                             $marcadoDet = empty($ensayosPermitidosSet) || isset($ensayosPermitidosSet[$idDetRow]);
                         ?>
-                            <tr>
-                                <?php if ($mostrarAprobacionEnEdicion): ?>
-                                    <td style="text-align: center;">
-                                        <input type="checkbox" name="ensayos_permitidos[]" value="<?= $idDetRow ?>" <?= $marcadoDet ? 'checked' : '' ?> style="width: 18px; height: 18px; accent-color: #059669; cursor: pointer;">
-                                    </td>
-                                <?php endif; ?>
-                                <td style="text-align: center; font-weight: 700; color: #64748b;"><?= $index + 1 ?></td>
-                                <td>
+                            <tr class="fila-ensayo-existente" style="background: <?= $marcadoDet ? '#ffffff' : '#f8fafc' ?>;">
+                                <td style="text-align: center;">
+                                    <input type="checkbox" class="chk-ensayo-edit-os" name="ensayos_permitidos[]" value="<?= $idDetRow ?>" <?= $marcadoDet ? 'checked' : '' ?> onchange="actualizarEstadoFilaEnsayoEditOS(this)" style="width: 18px; height: 18px; accent-color: #059669; cursor: pointer;">
+                                </td>
+                                <td style="text-align: center; font-weight: 700; color: #64748b;" class="col-linea-edit-os"><?= $index + 1 ?></td>
+                                <td class="col-desc-edit-os" style="<?= $marcadoDet ? '' : 'text-decoration: line-through; color: #64748b; opacity: 0.8;' ?>">
                                     <?= htmlspecialchars($det['descripcion_ensayo'] ?? $det['nombre_ensayo'] ?? '') ?>
                                     <?php if (!empty($det['norma_astm'])): ?>
                                         <span style="background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-left: 8px; border: 1px solid #7dd3fc;"><?= htmlspecialchars($det['norma_astm']) ?></span>
                                     <?php endif; ?>
                                 </td>
-                                <td style="text-align: center; font-weight: 700; color: #0f172a;">
-                                    <?= number_format($det['cantidad'], 1) ?>
+                                <td style="text-align: center; font-weight: 700; color: #0f172a;" class="col-cant-edit-os" data-cant-num="<?= htmlspecialchars(number_format((float)($det['cantidad'] ?? 1), 1), ENT_QUOTES, 'UTF-8') ?>">
+                                    <?php if ($esServicioMensualEditOs || $esMultimes || (!empty($det['es_incluido_anexo_mensual']) && (int)$det['es_incluido_anexo_mensual'] === 1)): ?>
+                                        <span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 19px; font-weight: 700; color: #1F3864; line-height: 1;">&infin;</span>
+                                    <?php else: ?>
+                                        <?= number_format((float)($det['cantidad'] ?? 1), 1) ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="text-align: center;" class="col-estado-edit-os">
+                                    <?php if ($marcadoDet): ?>
+                                        <span style="display:inline-block; background:#dcfce7; color:#166534; border:1px solid #bbf7d0; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700;">Activo</span>
+                                    <?php else: ?>
+                                        <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700;">Desactivado</span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
-                        <tr>
-                            <td colspan="<?= $mostrarAprobacionEnEdicion ? '4' : '3' ?>" style="text-align: center; color: #64748b; padding: 20px;">No hay ensayos registrados en la cotización.</td>
+                        <tr class="fila-vacia-edit-os">
+                            <td colspan="5" style="text-align: center; color: #64748b; padding: 20px;">No hay ensayos registrados en esta Orden de Servicio.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
             </table>
+            <div id="os_edit_prods_feedback" style="display:none; margin-top:10px; font-size:12px; font-weight:600; padding:6px 10px; border-radius:6px;"></div>
         </div>
 
         <div class="cy-os-form-footer">
@@ -399,6 +418,21 @@ $listaClientes = $clientes ?? [];
         tbody.appendChild(tr);
     }
 
+    function esModalidadMensualEditOS() {
+        const chkM = document.getElementById('chk_es_multimes');
+        return !!(OS_EDIT_ES_MENSUAL || (chkM && chkM.checked));
+    }
+
+    function actualizarSimbolosCantidadEditOS() {
+        const esMens = esModalidadMensualEditOS();
+        document.querySelectorAll('#tbody-ensayos-edit-os .col-cant-edit-os').forEach(td => {
+            const cantNum = td.getAttribute('data-cant-num') || '1.0';
+            td.innerHTML = esMens
+                ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 19px; font-weight: 700; color: #1F3864; line-height: 1;">&infin;</span>'
+                : escOsEditHtml(cantNum);
+        });
+    }
+
     function toggleMultiMes(activo) {
         const contenedor = document.getElementById('seccion_multimes_campos');
         const badge = document.getElementById('multimes_badge');
@@ -409,5 +443,93 @@ $listaClientes = $clientes ?? [];
             contenedor.style.display = 'none';
             if (badge) badge.style.display = 'none';
         }
+        actualizarSimbolosCantidadEditOS();
     }
+
+    // Gestión de Productos (Activar / Desactivar) en Editar / Aprobar O/S
+    const OS_EDIT_ES_MENSUAL = <?= $esServicioMensualEditOs ? 'true' : 'false' ?>;
+
+    function escOsEditHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function mostrarFeedbackProductosEditOS(msg, tipo = 'ok') {
+        const el = document.getElementById('os_edit_prods_feedback');
+        if (!el) return;
+        el.style.display = 'block';
+        if (tipo === 'warn') {
+            el.style.background = '#fef3c7';
+            el.style.border = '1px solid #fde68a';
+            el.style.color = '#92400e';
+        } else {
+            el.style.background = '#dcfce7';
+            el.style.border = '1px solid #86efac';
+            el.style.color = '#166534';
+        }
+        el.innerHTML = msg;
+    }
+
+    function actualizarEstadoFilaEnsayoEditOS(chk) {
+        const tr = chk.closest('tr');
+        if (!tr) return;
+        const activo = !!chk.checked;
+        tr.style.background = activo ? '#ffffff' : '#f8fafc';
+        const tdDesc = tr.querySelector('.col-desc-edit-os');
+        const tdEst = tr.querySelector('.col-estado-edit-os');
+        if (tdDesc) {
+            tdDesc.style.textDecoration = activo ? '' : 'line-through';
+            tdDesc.style.color = activo ? '' : '#64748b';
+            tdDesc.style.opacity = activo ? '1' : '0.8';
+        }
+        if (tdEst) {
+            tdEst.innerHTML = activo
+                ? '<span style="display:inline-block; background:#dcfce7; color:#166534; border:1px solid #bbf7d0; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700;">Activo</span>'
+                : '<span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700;">Desactivado</span>';
+        }
+        actualizarContadoresProductosEditOS();
+    }
+
+    function marcarTodosEnsayosEditOS(estado) {
+        document.querySelectorAll('#tbody-ensayos-edit-os .chk-ensayo-edit-os').forEach(chk => {
+            chk.checked = !!estado;
+            actualizarEstadoFilaEnsayoEditOS(chk);
+        });
+    }
+
+    function actualizarContadoresProductosEditOS() {
+        const cntEl = document.getElementById('os_edit_prods_contador');
+        const chks = Array.from(document.querySelectorAll('#tbody-ensayos-edit-os .chk-ensayo-edit-os'));
+        const activosExist = chks.filter(c => c.checked).length;
+        const desactExist = chks.length - activosExist;
+        if (cntEl) {
+            cntEl.textContent = `${activosExist} activo(s)`
+                + (desactExist > 0 ? ` · ${desactExist} desactivado(s)` : '');
+        }
+        // Renumerar líneas visibles
+        let num = 1;
+        document.querySelectorAll('#tbody-ensayos-edit-os tr:not(.fila-vacia-edit-os)').forEach(tr => {
+            const colL = tr.querySelector('.col-linea-edit-os');
+            if (colL) colL.textContent = String(num++);
+        });
+    }
+
+    function validarProductosAntesDeGuardarOS() {
+        actualizarContadoresProductosEditOS();
+        const activosExist = document.querySelectorAll('#tbody-ensayos-edit-os .chk-ensayo-edit-os:checked').length;
+        if (activosExist <= 0) {
+            mostrarFeedbackProductosEditOS('<i class="fa-solid fa-triangle-exclamation"></i> Debe mantener al menos un producto/ensayo activo para guardar o aprobar la Orden de Servicio.', 'warn');
+            const tabla = document.getElementById('tabla-ensayos-edit-os');
+            if (tabla) tabla.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return false;
+        }
+        return true;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        actualizarContadoresProductosEditOS();
+    });
 </script>

@@ -67,8 +67,8 @@ if ($nextMes > 12) {
     
     <div class="header-flex" style="margin-bottom: 20px;">
         <div>
-            <h2 style="margin: 0; color: #0f172a; font-family: 'Outfit', sans-serif; font-size: 22px; font-weight: 700;">Calendario de Operaciones (Muestreos y Rupturas)</h2>
-            <p style="color: #64748b; margin-top: 5px; font-size: 14px;">Muestra las rupturas de cilindros y programaciones de muestreos en campo para la fecha indicada.</p>
+            <h2 style="margin: 0; color: #0f172a; font-family: 'Outfit', sans-serif; font-size: 22px; font-weight: 700;">Calendario de Operaciones (Muestreos y Ensayos)</h2>
+            <p style="color: #64748b; margin-top: 5px; font-size: 14px;">Muestra los ensayos programados en laboratorio y los muestreos en campo para la fecha indicada.</p>
         </div>
     </div>
 
@@ -81,16 +81,16 @@ if ($nextMes > 12) {
         </li>
         <li class="nav-item">
             <a class="nav-link active fw-bold" href="/Cycsa/publico/operaciones/calendario" style="background-color: var(--cycsa-azul, #103487); font-size: 13.5px; padding: 9px 18px;">
-                <i class="fa-solid fa-calendar-days me-1"></i> Calendario de Rupturas y Muestreos
+                <i class="fa-solid fa-calendar-days me-1"></i> Calendario de Ensayos y Muestreos
             </a>
         </li>
     </ul>
 
     <!-- Leyenda de colores y estados agrupada -->
     <div class="calendario-legend d-flex flex-wrap align-items-center justify-content-between p-3 mb-4 rounded border bg-light" style="font-size: 13px; gap: 16px;">
-        <!-- GRUPO RUPTURAS -->
+        <!-- GRUPO ENSAYOS -->
         <div class="d-flex align-items-center gap-3">
-            <span class="text-uppercase fw-bold text-secondary" style="font-size: 11.5px; letter-spacing: 0.5px;">Rupturas en Lab:</span>
+            <span class="text-uppercase fw-bold text-secondary" style="font-size: 11.5px; letter-spacing: 0.5px;">Ensayos en Lab:</span>
             <div class="legend-item d-flex align-items-center gap-2">
                 <span style="display: inline-block; width: 14px; height: 14px; background-color: #fef2f2; border: 1.5px solid #fecaca; border-left: 4px solid #ef4444; border-radius: 3px;"></span>
                 <span class="fw-semibold text-dark">Programada</span>

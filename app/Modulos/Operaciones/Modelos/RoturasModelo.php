@@ -811,11 +811,13 @@ class RoturasModelo {
 
             // Obtener edad programada y fecha de moldeo
             $stmtAge = $this->db->prepare("
-                SELECT pre.*, lm.fecha_moldeo, lm.diseno_resistencia
+                SELECT pre.*,
+                       COALESCE(lm.fecha_moldeo, (SELECT MIN(esp_f.fecha_moldeo) FROM especimenes esp_f WHERE esp_f.muestra_id = rm.id)) AS fecha_moldeo,
+                       lm.diseno_resistencia
                 FROM plan_rotura_edades pre
                 JOIN planes_rotura pr ON pre.plan_rotura_id = pr.id
                 JOIN recepcion_muestras rm ON pr.muestra_id = rm.id
-                JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
                 WHERE pre.id = :id
             ");
             $stmtAge->execute(['id' => $planEdadId]);
@@ -876,8 +878,9 @@ class RoturasModelo {
             $toleranciaHoras = (float)$edadData['tolerancia_horas'];
 
             $fueraTolerancia = ($diferenciaHoras > $toleranciaHoras) ? 1 : 0;
+            $permitirFueraTolerancia = !empty($datos['permitir_fuera_tolerancia']);
 
-            if ($fueraTolerancia && empty($justificacion)) {
+            if ($fueraTolerancia && empty($justificacion) && !$permitirFueraTolerancia) {
                 return [
                     'exito' => false,
                     'requiere_justificacion' => true,
@@ -963,6 +966,7 @@ class RoturasModelo {
                 'esfuerzo_kgcm2' => $esfuerzoKgCm2,
                 'divisor_kgcm2' => $resCalc['divisor_kgcm2'],
                 'porcentaje_fc' => $porcentajeFc,
+                'fuera_tolerancia' => $fueraTolerancia,
                 'datos_crudos' => $datosCrudos,
                 'evaluacion_hc' => null
             ];
@@ -1017,11 +1021,13 @@ class RoturasModelo {
 
             // Obtener edad programada y fecha de moldeo
             $stmtAge = $this->db->prepare("
-                SELECT pre.*, lm.fecha_moldeo, lm.diseno_resistencia
+                SELECT pre.*,
+                       COALESCE(lm.fecha_moldeo, (SELECT MIN(esp_f.fecha_moldeo) FROM especimenes esp_f WHERE esp_f.muestra_id = rm.id)) AS fecha_moldeo,
+                       lm.diseno_resistencia
                 FROM plan_rotura_edades pre
                 JOIN planes_rotura pr ON pre.plan_rotura_id = pr.id
                 JOIN recepcion_muestras rm ON pr.muestra_id = rm.id
-                JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
                 WHERE pre.id = :id
             ");
             $stmtAge->execute(['id' => $planEdadId]);
@@ -1151,8 +1157,9 @@ class RoturasModelo {
             $toleranciaHoras = (float)$edadData['tolerancia_horas'];
 
             $fueraTolerancia = ($diferenciaHoras > $toleranciaHoras) ? 1 : 0;
+            $permitirFueraTolerancia = !empty($datos['permitir_fuera_tolerancia']);
 
-            if ($fueraTolerancia && empty($justificacion)) {
+            if ($fueraTolerancia && empty($justificacion) && !$permitirFueraTolerancia) {
                 return [
                     'exito' => false,
                     'requiere_justificacion' => true,
@@ -1236,6 +1243,7 @@ class RoturasModelo {
                 'esfuerzo_psi' => $esfuerzoPsi,
                 'esfuerzo_kgcm2' => $esfuerzoKgCm2,
                 'porcentaje_fc' => $porcentajeFc,
+                'fuera_tolerancia' => $fueraTolerancia,
                 'datos_crudos' => $datosCrudos,
                 'evaluacion_hc' => $evalHc
             ];
@@ -1932,7 +1940,12 @@ class RoturasModelo {
                 );
             }
 
-            // 6. Registrar bitácora de auditoría
+            // 6. Sincronizar versionado MX-XXXX-26-X en las filas de la matriz del lote
+            if ($nuevaVersion > 1) {
+                $this->sincronizarVersionadoMuestrasEnMatriz($muestraId, $nuevaVersion, $nuevoNumero, (string)($informeActual['numero'] ?? ''), $motivo);
+            }
+
+            // 7. Registrar bitácora de auditoría
             registrarBitacora(
                 'laboratorio',
                 'reemitir_informe',
@@ -1957,6 +1970,71 @@ class RoturasModelo {
             }
             error_log('RoturasModelo::reemitirInforme error: ' . $e->getMessage());
             return ['exito' => false, 'mensaje' => 'Error interno al reemitir informe: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Propaga el sufijo de versión MX-XXXX-26-X a todas las muestras de la matriz del lote
+     * cuando se reemite un informe en Laboratorio (ej. cambio solicitado por cliente).
+     */
+    private function sincronizarVersionadoMuestrasEnMatriz(int $muestraId, int $nuevaVersion, string $nuevoNumero, string $numeroAnterior, string $motivo): void {
+        if ($muestraId <= 0 || $nuevaVersion <= 1 || !function_exists('aplicarVersionadoACodigosMuestrasFilas')) {
+            return;
+        }
+        try {
+            $stRm = $this->db->prepare("SELECT id_os, id_hoja, id_detalle_cotizacion FROM recepcion_muestras WHERE id = :id LIMIT 1");
+            $stRm->execute(['id' => $muestraId]);
+            $rm = $stRm->fetch(PDO::FETCH_ASSOC);
+            if (!$rm) {
+                return;
+            }
+            $idOs = (int)($rm['id_os'] ?? 0);
+            $idHoja = (int)($rm['id_hoja'] ?? 0);
+            $idDetalle = (int)($rm['id_detalle_cotizacion'] ?? 0);
+            if ($idDetalle <= 0 && $idHoja > 0) {
+                $stH = $this->db->prepare("SELECT id_detalle_cotizacion FROM hojas_solicitud WHERE id = :hid LIMIT 1");
+                $stH->execute(['hid' => $idHoja]);
+                $idDetalle = (int)$stH->fetchColumn();
+            }
+            if ($idDetalle <= 0) {
+                return;
+            }
+
+            $stCd = $this->db->prepare("SELECT resultados_json FROM cotizacion_detalles WHERE id = :id LIMIT 1");
+            $stCd->execute(['id' => $idDetalle]);
+            $rawCd = $stCd->fetchColumn();
+            $jsonActual = function_exists('obtenerResultadosJsonMatriz')
+                ? obtenerResultadosJsonMatriz($this->db, $idDetalle, $idHoja, is_string($rawCd) ? $rawCd : null)
+                : (is_string($rawCd) ? $rawCd : null);
+            if (!$jsonActual) {
+                return;
+            }
+
+            $dec = json_decode($jsonActual, true);
+            if (!is_array($dec) || empty($dec['filas']) || !is_array($dec['filas'])) {
+                return;
+            }
+
+            $dec['version_actual'] = max((int)($dec['version_actual'] ?? 1), $nuevaVersion);
+            $dec['filas'] = aplicarVersionadoACodigosMuestrasFilas($dec['filas'], (int)$dec['version_actual']);
+            $dec['reemision'] = [
+                'version' => (int)$dec['version_actual'],
+                'codigo_version' => $nuevoNumero,
+                'sustituye_a' => $numeroAnterior,
+                'tipo_correccion' => 'tecnica',
+                'motivo' => $motivo,
+                'fecha' => date('Y-m-d H:i:s'),
+            ];
+
+            $jsonNuevo = json_encode($dec, JSON_UNESCAPED_UNICODE);
+            if (function_exists('guardarResultadosJsonMatriz') && $idOs > 0) {
+                guardarResultadosJsonMatriz($this->db, $idOs, $idDetalle, $idHoja, $jsonNuevo);
+            } else {
+                $this->db->prepare("UPDATE cotizacion_detalles SET resultados_json = :j WHERE id = :id")
+                    ->execute(['j' => $jsonNuevo, 'id' => $idDetalle]);
+            }
+        } catch (\Throwable $e) {
+            error_log('sincronizarVersionadoMuestrasEnMatriz: ' . $e->getMessage());
         }
     }
 

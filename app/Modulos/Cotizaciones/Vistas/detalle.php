@@ -159,8 +159,13 @@ $pillCotDetClase = match ($estCotDet) {
     <?php
     $anexoRenderizado = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::renderDesdeCotizacion($cotizacion, false);
     $incluirAnexo = ($anexoRenderizado !== '');
-    $esAnexoMensualDet = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null)
-        || (!empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1 && !empty($cotizacion['incluir_anexo_tecnico']));
+    $esAnexoPuntualDet = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoPuntualJson($cotizacion['anexo_tecnico'] ?? null)
+        || (empty($cotizacion['es_mensual']) && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null));
+    $esAnexoMensualDet = !$esAnexoPuntualDet && (\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null)
+        || (!empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1 && !empty($cotizacion['incluir_anexo_tecnico'])));
+    $tituloCardAnexoDet = $esAnexoPuntualDet
+        ? 'Anexo Técnico – Alcance del Servicio Puntual'
+        : ($esAnexoMensualDet ? 'Anexo Técnico – Alcance del Servicio Mensual' : 'Anexo Técnico Oficial Incluido');
     ?>
 
     <!-- DOCUMENTO DIGITAL ADJUNTO (SI EXISTE) -->
@@ -180,7 +185,7 @@ $pillCotDetClase = match ($estCotDet) {
     <?php if ($incluirAnexo): ?>
         <div class="cy-cot-card">
             <div class="cy-cot-card-head">
-                <span><i class="fa-solid fa-file-shield me-1"></i> <?= $esAnexoMensualDet ? 'Anexo Técnico – Alcance del Servicio Mensual' : 'Anexo Técnico Oficial Incluido' ?></span>
+                <span><i class="fa-solid fa-file-shield me-1"></i> <?= htmlspecialchars($tituloCardAnexoDet, ENT_QUOTES, 'UTF-8') ?></span>
                 <span class="cy-pill cy-pill-ok">Incluido en PDF</span>
             </div>
             <div class="cy-cot-card-body">

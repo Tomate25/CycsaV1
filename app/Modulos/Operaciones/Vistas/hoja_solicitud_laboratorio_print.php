@@ -3,7 +3,16 @@
 $numRegFm60 = !empty($hoja['numero_registro'])
     ? trim((string)$hoja['numero_registro'])
     : (!empty($hoja['id']) ? ('#' . (int)$hoja['id']) : 'S/N');
-$codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
+$loteProximoActivo = $loteProximoActivo ?? null;
+$lotesProximosHoja = $lotesProximosHoja ?? [];
+$modoLoteProximo = !empty($modoLoteProximo);
+$sufijoLoteFm60 = '';
+if (!empty($loteProximoActivo)) {
+    $idxH = (int)($loteProximoActivo['lote_indice_hoja'] ?? 1);
+    $totH = (int)($loteProximoActivo['total_lotes_hoja'] ?? 1);
+    $sufijoLoteFm60 = ' · Lote ' . $idxH . '/' . $totH;
+}
+$codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60 . $sufijoLoteFm60;
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -239,14 +248,38 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
 </head>
 <body>
 
-    <div class="no-print">
+    <div class="no-print" style="flex-wrap: wrap; gap: 10px;">
         <a href="/Cycsa/publico/laboratorio" class="btn-volver">
             <i class="fa-solid fa-arrow-left"></i> Volver a Laboratorio
         </a>
-        <button onclick="window.print()" class="btn-imprimir">
-            <i class="fa-solid fa-print"></i> Imprimir Hoja de Solicitud
-        </button>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <a href="/Cycsa/publico/operaciones?vista=proximos" class="btn-volver">
+                <i class="fa-solid fa-calendar-check"></i> Próximos en Operaciones
+            </a>
+            <button onclick="window.print()" class="btn-imprimir">
+                <i class="fa-solid fa-print"></i> Imprimir Hoja de Solicitud
+            </button>
+        </div>
     </div>
+
+    <?php if (!empty($lotesProximosHoja) && count($lotesProximosHoja) > 1): ?>
+    <div class="no-print" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; flex-wrap:wrap; gap:8px; justify-content:flex-start;">
+        <span style="font-size:12px; font-weight:700; color:#1e293b; margin-right:6px;">
+            <i class="fa-solid fa-layer-group" style="color:#103487;"></i> Lotes individuales RT-FM-60 (<?= count($lotesProximosHoja) ?>):
+        </span>
+        <?php foreach ($lotesProximosHoja as $ltNav):
+            $esActivoNav = !empty($loteProximoActivo) && ($ltNav['lote_key'] ?? '') === ($loteProximoActivo['lote_key'] ?? '');
+            $lblNav = 'Lote ' . (int)$ltNav['lote_indice_hoja'] . '/' . (int)$ltNav['total_lotes_hoja']
+                . ' · ' . ($ltNav['edad_dias'] > 0 ? ((int)$ltNav['edad_dias'] . 'd') : date('d/m', strtotime((string)$ltNav['fecha_ensayo'])))
+                . ' (' . (int)$ltNav['cantidad_muestras'] . ')';
+        ?>
+            <a href="<?= htmlspecialchars((string)$ltNav['url_fm60'], ENT_QUOTES, 'UTF-8') ?>"
+               style="padding:5px 10px; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; border:1px solid <?= $esActivoNav ? '#103487' : '#cbd5e1' ?>; background:<?= $esActivoNav ? '#103487' : '#f8fafc' ?>; color:<?= $esActivoNav ? '#ffffff' : '#334155' ?>;">
+                <?= htmlspecialchars($lblNav, ENT_QUOTES, 'UTF-8') ?>
+            </a>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
 
     <div class="hoja-papel">
         <!-- ENCABEZADO FORMAL (CYCSA-RT-FM-60) -->
@@ -316,11 +349,26 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
                 </td>
             </tr>
             <tr>
-                <td class="etiqueta-col">Cantidad de muestras totales del lote:</td>
+                <td class="etiqueta-col">Cantidad de muestras en este lote:</td>
                 <td class="valor-col" style="font-weight: 700;">
-                    <?= count($muestrasLote) > 0 ? count($muestrasLote) : 1 ?>
+                    <?= count($muestrasLote) ?>
+                    <?php if (!empty($loteProximoActivo) && (int)($loteProximoActivo['total_muestras_hoja'] ?? 0) > count($muestrasLote)): ?>
+                        <span style="font-weight: 500; color: #475569;">(Lote <?= (int)$loteProximoActivo['lote_indice_hoja'] ?> de <?= (int)$loteProximoActivo['total_lotes_hoja'] ?> · Total solicitud: <?= (int)$loteProximoActivo['total_muestras_hoja'] ?>)</span>
+                    <?php endif; ?>
                 </td>
             </tr>
+            <?php if (!empty($loteProximoActivo)): ?>
+            <tr>
+                <td class="etiqueta-col">Programación del lote (Próximo a ensayar):</td>
+                <td class="valor-col" style="font-weight: 700;">
+                    <?= !empty($loteProximoActivo['edad_dias']) ? ('Edad: ' . (int)$loteProximoActivo['edad_dias'] . ' días · ') : '' ?>
+                    Fecha programada de ensayo: <?= htmlspecialchars(date('Y-m-d', strtotime((string)$loteProximoActivo['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?>
+                    <?php if ((int)($loteProximoActivo['total_partes'] ?? 1) > 1): ?>
+                        · Parte <?= (int)$loteProximoActivo['lote_parte'] ?>/<?= (int)$loteProximoActivo['total_partes'] ?>
+                    <?php endif; ?>
+                </td>
+            </tr>
+            <?php endif; ?>
         </table>
 
         <!-- TABLA DESCRIPCIÓN DE ANÁLISIS -->
@@ -328,9 +376,12 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
         <table class="tabla-analisis">
             <thead>
                 <tr>
-                    <th style="width: 45%;">Ensayo a Realizar</th>
-                    <th style="width: 25%;">Fecha de Elaboración</th>
-                    <th style="width: 30%;">Código de la muestra</th>
+                    <th style="width: <?= $modoLoteProximo ? '38%' : '45%' ?>;">Ensayo a Realizar</th>
+                    <th style="width: <?= $modoLoteProximo ? '20%' : '25%' ?>;">Fecha de Elaboración</th>
+                    <?php if ($modoLoteProximo): ?>
+                        <th style="width: 18%;">Edad / Fecha Ensayo</th>
+                    <?php endif; ?>
+                    <th style="width: <?= $modoLoteProximo ? '24%' : '30%' ?>;">Código de la muestra</th>
                 </tr>
             </thead>
             <tbody>
@@ -343,11 +394,22 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60;
                             <td>
                                 <?= !empty($m['fecha_elaboracion']) ? date('Y-m-d', strtotime($m['fecha_elaboracion'])) : date('Y-m-d') ?>
                             </td>
+                            <?php if ($modoLoteProximo): ?>
+                                <td style="font-weight: 600;">
+                                    <?= !empty($m['edad_dias']) ? ((int)$m['edad_dias'] . 'd · ') : '' ?><?= !empty($m['fecha_ensayo']) ? htmlspecialchars(date('Y-m-d', strtotime((string)$m['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') : '--' ?>
+                                </td>
+                            <?php endif; ?>
                             <td style="font-family: monospace; font-weight: 800; font-size: 13.5px; color: #0f172a;">
                                 <?= htmlspecialchars($m['codigo_muestra'] ?? 'MS-0001-26') ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
+                <?php elseif ($modoLoteProximo): ?>
+                    <tr>
+                        <td colspan="4" style="text-align: center; padding: 22px; color: #475569; font-style: italic;">
+                            No hay muestras próximas a ensayar programadas para este lote / período.
+                        </td>
+                    </tr>
                 <?php else: ?>
                     <tr>
                         <td style="text-align: left; font-weight: 600; padding-left: 15px;">

@@ -652,8 +652,12 @@ if ($esTecnicoCiego) {
                         <span class="cy-pill <?= htmlspecialchars($pillEns['clase'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($pillEns['texto'], ENT_QUOTES, 'UTF-8') ?></span>
                         <span class="cy-meta"><?= $avanceX ?>/<?= $avanceY ?></span>
 
-                        <?php if ($esTecnicoCiego): ?>
+                        <?php if ($esTecnicoCiego && $esCompactacion): ?>
+                            <span class="cy-meta" style="font-size:12px;">No aplica captura (Compactación)</span>
+                        <?php elseif ($esTecnicoCiego): ?>
                             <a href="/Cycsa/publico/captura-tecnica/llenar?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm"><?= $estadoRevIt === 'aprobada' ? 'Ver captura' : 'Llenar datos' ?></a>
+                        <?php elseif ($esCompactacion): ?>
+                            <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm">Visualizar matriz</a>
                         <?php elseif ($estadoRevIt === 'aprobada'): ?>
                             <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm">Ver documento</a>
                         <?php elseif (!$tieneHojaServicio && !$tieneResIt && !$esSoloCompactacion): ?>

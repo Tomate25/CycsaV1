@@ -72,7 +72,6 @@ if (!function_exists('ejecutarMigracion047')) {
                 'formato_de_granulometria_de_suelo.md',
                 'formato_de_resistencia_de_a_la_flexion.md',
                 'formato_de_resistencia_de_a_la_flexión.md',
-                'formato_de_resistencia_de_bloques.md',
                 'formato_de_reveniemiento_y_temperatura.md',
                 'formato_ge_absorcion_agregado_fino.md',
                 'formato_ge_absorcion_agregado_grueso.md',

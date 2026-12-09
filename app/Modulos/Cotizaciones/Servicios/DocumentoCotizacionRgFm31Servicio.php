@@ -265,10 +265,11 @@ class DocumentoCotizacionRgFm31Servicio
             }
         }
 
-        // Si es servicio mensual con Anexo de Alcance incluido, mostrar referencia "-Ver el alcance" (formato oficial CYCSA)
+        // Si tiene Anexo de Alcance incluido (Mensual o Puntual), mostrar referencia "-Ver el alcance" (formato oficial CYCSA)
         $esMensualNota = !empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1;
+        $esAnexoEstructuradoNota = AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null);
         $tieneAnexoNota = !empty($cotizacion['incluir_anexo_tecnico']) && (!empty(trim((string)($cotizacion['anexo_tecnico'] ?? ''))) || $esMensualNota);
-        if ($esMensualNota && $tieneAnexoNota) {
+        if (($esMensualNota || $esAnexoEstructuradoNota) && $tieneAnexoNota) {
             $yaVerAlcance = false;
             foreach ($notasFinales as $nf) {
                 if (stripos($nf, 'ver el alcance') !== false) {

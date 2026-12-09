@@ -1009,10 +1009,15 @@ function generarCotizacionPDF(array $cotizacion, array $detalles): string {
         ? \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::renderDesdeCotizacion($cotizacion, true)
         : ((!empty($cotizacion['incluir_anexo_tecnico']) && !empty(trim((string)($cotizacion['anexo_tecnico'] ?? '')))) ? trim((string)$cotizacion['anexo_tecnico']) : '');
     if ($anexoContenidoPdf !== '') {
-        $esAnxMensualPdf = class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
+        $esAnxPuntualPdf = class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
+            && (\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoPuntualJson($cotizacion['anexo_tecnico'] ?? null)
+                || (empty($cotizacion['es_mensual']) && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null)));
+        $esAnxMensualPdf = !$esAnxPuntualPdf && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
             && (\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null)
                 || (!empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1));
-        $tituloAnexoPdf = $esAnxMensualPdf ? 'Anexo Técnico – Alcance Mensual' : 'Anexo Técnico Oficial';
+        $tituloAnexoPdf = $esAnxPuntualPdf
+            ? 'Anexo Técnico – Alcance Puntual'
+            : ($esAnxMensualPdf ? 'Anexo Técnico – Alcance Mensual' : 'Anexo Técnico Oficial');
         $anexoTecnicoSeccion = "
         <div style=\"page-break-before: always; background: transparent;\">
             <div style=\"margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1.5px solid #1F3864; font-size: 8.2px; color: #334155;\">
@@ -2080,17 +2085,16 @@ function generarReporteEnsayoPDF(array $cotizacion, array $detalle, array $colum
             <tr>
                 <td style=\"width: 50%; text-align: center; vertical-align: bottom;\">
                     <div style=\"height: 28px;\"></div>
-                    <div style=\"border-top: 1px solid #334155; width: 60%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
-                        <strong>Ing. Noel Quintana Lira</strong><br>
-                        Gerente General<br>
-                        CYCSA Laboratorio
+                    <div style=\"border-top: 1px solid #334155; width: 65%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
+                        <strong>" . htmlspecialchars((string)(resolverFirmantesInforme($detalle)['revisado_nombre']), ENT_QUOTES, 'UTF-8') . "</strong><br>
+                        " . htmlspecialchars((string)(resolverFirmantesInforme($detalle)['revisado_cargo']), ENT_QUOTES, 'UTF-8') . "
                     </div>
                 </td>
                 <td style=\"width: 50%; text-align: center; vertical-align: bottom;\">
                     <div style=\"height: 28px;\"></div>
-                    <div style=\"border-top: 1px solid #334155; width: 60%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
-                        <strong>Técnico / Supervisor de Calidad</strong><br>
-                        Realizado / Revisado por Firma
+                    <div style=\"border-top: 1px solid #334155; width: 65%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
+                        <strong>" . htmlspecialchars((string)(resolverFirmantesInforme($detalle)['aprobado_nombre']), ENT_QUOTES, 'UTF-8') . "</strong><br>
+                        " . htmlspecialchars((string)(resolverFirmantesInforme($detalle)['aprobado_cargo']), ENT_QUOTES, 'UTF-8') . "
                     </div>
                 </td>
             </tr>
@@ -2296,7 +2300,8 @@ function obtenerLogoAcreditacionOficialUrl(): string {
 }
 
 /**
- * Listado oficial de archivos de formatos de ensayo acreditados ante PJLA (# 134013) en CYCSA.
+ * Listado oficial de los 11 archivos de formatos de ensayo acreditados ante PJLA (# 134013) en CYCSA
+ * (sincronizado 1:1 con los 11 PDFs oficiales acreditados CYCSA-PE-02/06/07/09/16/18/25/30/32).
  *
  * @return string[]
  */
@@ -2305,7 +2310,6 @@ function obtenerArchivosFormatosAcreditadosOficiales(): array {
         'compactacion_densimetro_nuclear.md',
         'formato_de_granulometria_de_suelo.md',
         'formato_de_resistencia_de_a_la_flexion.md',
-        'formato_de_resistencia_de_bloques.md',
         'formato_de_reveniemiento_y_temperatura.md',
         'formato_ge_absorcion_agregado_fino.md',
         'formato_ge_absorcion_agregado_grueso.md',
@@ -2318,11 +2322,29 @@ function obtenerArchivosFormatosAcreditadosOficiales(): array {
 }
 
 /**
- * Determina si un ensayo / formato es acreditado por defecto (PJLA # 134013)
- * revisando la configuración de plantilla (`es_acreditado`), el estatus del producto
- * (`productos.estatus = 'Acreditado'`) y el listado oficial de matrices acreditadas.
+ * Determina si un ensayo / formato es acreditado por defecto (PJLA # 134013).
+ * Cuando el archivo de formato (.md) está identificado, prevalece estrictamente
+ * el catálogo oficial de los 11 formatos acreditados (evitando mostrar el logo
+ * PJLA en formatos no acreditados como Bloques, Mortero, Cono de Arena, etc.).
  */
 function esEnsayoAcreditadoPorDefecto(array $detalle, array $schemaInfo = []): bool {
+    $archivoMd = basename(trim((string)($detalle['archivo_markdown'] ?? ($schemaInfo['archivo_markdown'] ?? ''))));
+    if ($archivoMd !== '') {
+        $norm = strtolower(strtr($archivoMd, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
+        $esOficialAcred = in_array($norm, obtenerArchivosFormatosAcreditadosOficiales(), true);
+        if (!$esOficialAcred) {
+            return false;
+        }
+        if (array_key_exists('es_acreditado', $schemaInfo) && $schemaInfo['es_acreditado'] !== null && $schemaInfo['es_acreditado'] !== '') {
+            $v = $schemaInfo['es_acreditado'];
+            if (is_bool($v)) return $v;
+            if (is_numeric($v)) return ((int)$v) === 1;
+            $s = mb_strtolower(trim((string)$v), 'UTF-8');
+            return in_array($s, ['1', 'true', 'si', 'sí', 'acreditado', 'yes'], true);
+        }
+        return true;
+    }
+
     if (array_key_exists('es_acreditado', $schemaInfo) && $schemaInfo['es_acreditado'] !== null && $schemaInfo['es_acreditado'] !== '') {
         $v = $schemaInfo['es_acreditado'];
         if (is_bool($v)) return $v;
@@ -2332,19 +2354,83 @@ function esEnsayoAcreditadoPorDefecto(array $detalle, array $schemaInfo = []): b
     }
 
     $estatusProd = mb_strtolower(trim((string)($detalle['producto_estatus'] ?? ($detalle['prod_estatus'] ?? ($detalle['estatus_producto'] ?? ($detalle['estatus'] ?? ''))))), 'UTF-8');
-    if ($estatusProd === 'acreditado') {
-        return true;
-    }
+    return ($estatusProd === 'acreditado');
+}
 
-    $archivoMd = basename(trim((string)($detalle['archivo_markdown'] ?? ($schemaInfo['archivo_markdown'] ?? ''))));
-    if ($archivoMd !== '') {
-        $norm = strtolower(strtr($archivoMd, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
-        if (in_array($norm, obtenerArchivosFormatosAcreditadosOficiales(), true)) {
-            return true;
+/**
+ * Resuelve dinámicamente las dos firmas oficiales del informe de ensayo
+ * (izquierda: Revisado por; derecha: Aprobado por) capturando directamente
+ * los nombres de los usuarios reales que revisaron y aprobaron.
+ *
+ * @return array{revisado_nombre: string, revisado_cargo: string, aprobado_nombre: string, aprobado_cargo: string}
+ */
+function resolverFirmantesInforme(array $detalle = [], array $decMatriz = []): array {
+    $revision = (isset($decMatriz['revision']) && is_array($decMatriz['revision']))
+        ? $decMatriz['revision']
+        : [];
+    if (empty($revision) && !empty($detalle['resultados_json']) && is_string($detalle['resultados_json'])) {
+        $decTmp = json_decode($detalle['resultados_json'], true);
+        if (is_array($decTmp) && isset($decTmp['revision']) && is_array($decTmp['revision'])) {
+            $revision = $decTmp['revision'];
         }
     }
 
-    return false;
+    $usuarioSesion = trim((string)($_SESSION['usuario_nombre'] ?? ''));
+
+    $revCandidatos = [
+        trim((string)($revision['usuario_revisor'] ?? '')),
+        trim((string)($detalle['revisado_nombre'] ?? '')),
+        trim((string)($detalle['usuario_revisor'] ?? '')),
+        trim((string)($detalle['aprobado_recepcion_nombre'] ?? '')),
+    ];
+    $revisadoNombre = '';
+    foreach ($revCandidatos as $c) {
+        if ($c !== '') {
+            $revisadoNombre = $c;
+            break;
+        }
+    }
+
+    $aprCandidatos = [
+        trim((string)($revision['usuario_aprobador'] ?? '')),
+        trim((string)($detalle['aprobado_nombre'] ?? '')),
+        trim((string)($detalle['usuario_aprobador'] ?? '')),
+    ];
+    $aprobadoNombre = '';
+    foreach ($aprCandidatos as $c) {
+        if ($c !== '') {
+            $aprobadoNombre = $c;
+            break;
+        }
+    }
+
+    // Si solo existe uno de los dos (ej. el mismo supervisor revisó y aprobó), propagarlo;
+    // si aún está en vista previa antes de aprobarse, capturar del usuario autenticado en sesión.
+    if ($revisadoNombre === '' && $aprobadoNombre !== '') {
+        $revisadoNombre = $aprobadoNombre;
+    }
+    if ($aprobadoNombre === '' && $revisadoNombre !== '') {
+        $aprobadoNombre = $revisadoNombre;
+    }
+    if ($revisadoNombre === '' && $usuarioSesion !== '') {
+        $revisadoNombre = $usuarioSesion;
+    }
+    if ($aprobadoNombre === '' && $usuarioSesion !== '') {
+        $aprobadoNombre = $usuarioSesion;
+    }
+
+    $cargoRevRaw = trim((string)($revision['cargo_revisor'] ?? ($detalle['revisado_cargo'] ?? '')));
+    $cargoAprRaw = trim((string)($revision['cargo_aprobador'] ?? ($detalle['aprobado_cargo'] ?? '')));
+
+    $revisadoCargo = $cargoRevRaw !== '' ? ('Revisado por · ' . $cargoRevRaw) : 'Revisado por';
+    $aprobadoCargo = $cargoAprRaw !== '' ? ('Aprobado por · ' . $cargoAprRaw) : 'Aprobado por';
+
+    return [
+        'revisado_nombre' => $revisadoNombre !== '' ? $revisadoNombre : 'Pendiente de Revisión',
+        'revisado_cargo' => $revisadoCargo,
+        'aprobado_nombre' => $aprobadoNombre !== '' ? $aprobadoNombre : 'Pendiente de Aprobación',
+        'aprobado_cargo' => $aprobadoCargo,
+    ];
 }
 
 function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $metadatosGuardados = []): array {
@@ -2518,12 +2604,84 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
 
     $logoAcreditacionOficial = obtenerLogoAcreditacionOficialUrl();
     $esAcreditadoPorDefecto = esEnsayoAcreditadoPorDefecto($detalle, $schemaInfo);
+    $idDetalleActual = (int)($detalle['id_detalle'] ?? $detalle['id'] ?? 0);
+    $hojaEsAcreditado = null;
+    $mapaAcredProductos = null;
+
+    if (array_key_exists('hoja_acreditacion_productos', $detalle) && is_array($detalle['hoja_acreditacion_productos'])) {
+        $mapaAcredProductos = $detalle['hoja_acreditacion_productos'];
+    } elseif (!empty($detalle['hoja_acreditacion_productos_json']) && is_string($detalle['hoja_acreditacion_productos_json'])) {
+        $decMapaAcred = json_decode($detalle['hoja_acreditacion_productos_json'], true);
+        if (is_array($decMapaAcred)) {
+            $mapaAcredProductos = $decMapaAcred;
+        }
+    } elseif (!empty($detalle['acreditacion_productos_json']) && is_string($detalle['acreditacion_productos_json'])) {
+        $decMapaAcred = json_decode($detalle['acreditacion_productos_json'], true);
+        if (is_array($decMapaAcred)) {
+            $mapaAcredProductos = $decMapaAcred;
+        }
+    }
+
+    if (array_key_exists('hoja_es_acreditado', $detalle) && $detalle['hoja_es_acreditado'] !== null && $detalle['hoja_es_acreditado'] !== '') {
+        $hojaEsAcreditado = ((int)$detalle['hoja_es_acreditado'] === 1) ? 1 : 0;
+    } elseif (array_key_exists('es_acreditado', $detalle) && $detalle['es_acreditado'] !== null && $detalle['es_acreditado'] !== '') {
+        $hojaEsAcreditado = ((int)$detalle['es_acreditado'] === 1) ? 1 : 0;
+    }
+
+    // Fallback desde BD cuando no se hidrató explícitamente la decisión de RT-FM-13 en $detalle
+    $necesitaConsultaHojaAcred = !empty($detalle['id_hoja'])
+        && $mapaAcredProductos === null
+        && !array_key_exists('hoja_acreditacion_productos_json', $detalle)
+        && !array_key_exists('hoja_acreditacion_productos', $detalle)
+        && ($hojaEsAcreditado === null || $idDetalleActual > 0);
+    if ($necesitaConsultaHojaAcred && class_exists('App\\Nucleo\\Conexion')) {
+        try {
+            $dbAcred = \App\Nucleo\Conexion::obtenerInstancia();
+            $stAcred = $dbAcred->prepare("SELECT es_acreditado, acreditacion_productos_json FROM hojas_solicitud WHERE id = ? LIMIT 1");
+            $stAcred->execute([(int)$detalle['id_hoja']]);
+            $rowAcredDb = $stAcred->fetch(\PDO::FETCH_ASSOC);
+            if (is_array($rowAcredDb)) {
+                if (!empty($rowAcredDb['acreditacion_productos_json'])) {
+                    $decDbMapa = json_decode((string)$rowAcredDb['acreditacion_productos_json'], true);
+                    if (is_array($decDbMapa)) {
+                        $mapaAcredProductos = $decDbMapa;
+                    }
+                }
+                if ($hojaEsAcreditado === null && array_key_exists('es_acreditado', $rowAcredDb) && $rowAcredDb['es_acreditado'] !== null && $rowAcredDb['es_acreditado'] !== '') {
+                    $hojaEsAcreditado = ((int)$rowAcredDb['es_acreditado'] === 1) ? 1 : 0;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Fallback silencioso si la tabla/columna no existe en un entorno de prueba mínimo
+        }
+    }
+
+    // Prioridad 1: Decisión individual por producto/ensayo (id_detalle) elegida en RT-FM-13
+    if ($idDetalleActual > 0 && is_array($mapaAcredProductos)) {
+        $keyStr = (string)$idDetalleActual;
+        if (array_key_exists($keyStr, $mapaAcredProductos)) {
+            $hojaEsAcreditado = ((int)$mapaAcredProductos[$keyStr] === 1) ? 1 : 0;
+        } elseif (array_key_exists($idDetalleActual, $mapaAcredProductos)) {
+            $hojaEsAcreditado = ((int)$mapaAcredProductos[$idDetalleActual] === 1) ? 1 : 0;
+        }
+    }
+
     $acreditacionDesactivadaExplicitamente = (
         (array_key_exists('acreditacion_activa', $metadatosGuardados) && ($metadatosGuardados['acreditacion_activa'] === false || $metadatosGuardados['acreditacion_activa'] === 0 || $metadatosGuardados['acreditacion_activa'] === '0'))
         || (array_key_exists('logo_acreditacion', $metadatosGuardados) && trim((string)$metadatosGuardados['logo_acreditacion']) === '')
     );
 
-    if (!empty($metadatosGuardados['logo_acreditacion'])) {
+    // Regla operativa CYCSA: la decisión tomada en la Hoja de Solicitud (RT-FM-13) define
+    // si el informe sale en formato Acreditado (con sello PJLA #134013) o en formato clásico No Acreditado (sin sello).
+    if ($hojaEsAcreditado === 1) {
+        $esAcreditadoPorDefecto = true;
+        $logoAcreditacion = !empty($metadatosGuardados['logo_acreditacion'])
+            ? trim((string)$metadatosGuardados['logo_acreditacion'])
+            : $logoAcreditacionOficial;
+    } elseif ($hojaEsAcreditado === 0) {
+        $esAcreditadoPorDefecto = false;
+        $logoAcreditacion = '';
+    } elseif (!empty($metadatosGuardados['logo_acreditacion'])) {
         $logoAcreditacion = trim((string)$metadatosGuardados['logo_acreditacion']);
     } elseif ($acreditacionDesactivadaExplicitamente) {
         $logoAcreditacion = '';
@@ -2596,6 +2754,7 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
         'logo_acreditacion' => $logoAcreditacion,
         'logo_acreditacion_oficial' => $logoAcreditacionOficial,
         'acreditado_por_defecto' => $esAcreditadoPorDefecto,
+        'hoja_es_acreditado' => $hojaEsAcreditado,
         'acreditacion_activa' => ($logoAcreditacion !== ''),
         'muestra_tomada_con_equipo' => $muestraTomadaConEquipo,
         'equipo_marca' => $equipoMarca,
@@ -2761,6 +2920,93 @@ function generarCodigoInformeEnsayo($datosMuestrasOFilas = [], ?string $fechaRef
  * @param string $formatosSchemaJson Contenido JSON de esquemas normativos (opcional)
  * @return string Bytes binarios del PDF generado
  */
+/**
+ * Divide las filas de resultados de un informe oficial RT-FM-22 en páginas limpias
+ * respetando membrete, tabla de metadatos en página 1, notas/disclaimer + última línea
+ * y zona de firmas al cierre, sin recortar ni encimar muestras.
+ *
+ * @param array<int, array<string, mixed>> $filas
+ * @param bool $esVertical
+ * @param int $cantidadNotas
+ * @return array<int, array{pagina: int, total_paginas: int, offset_inicio: int, filas: array<int, array<string, mixed>>, es_primera: bool, es_ultima: bool}>
+ */
+function paginarFilasInformeOficial(array $filas, bool $esVertical = false, int $cantidadNotas = 0): array {
+    $filas = array_values($filas);
+    $total = count($filas);
+
+    $ajusteNotas = (int)floor(max(0, $cantidadNotas - 3) / 2);
+    $capUnica = $esVertical ? max(12, 18 - $ajusteNotas) : max(7, 10 - $ajusteNotas);
+    $capPrimera = $esVertical ? 20 : 12;
+    $capMedia = $esVertical ? 26 : 16;
+    $capUltima = $esVertical ? max(14, 20 - $ajusteNotas) : max(8, 12 - $ajusteNotas);
+
+    if ($total <= $capUnica) {
+        return [[
+            'pagina' => 1,
+            'total_paginas' => 1,
+            'offset_inicio' => 0,
+            'filas' => $filas,
+            'es_primera' => true,
+            'es_ultima' => true,
+        ]];
+    }
+
+    $chunks = [];
+    $cursor = 0;
+
+    // Página 1 (lleva metadatos completos + thead, sin notas/firmas al cierre)
+    $tomarP1 = min($capPrimera, $total);
+    $chunks[] = [
+        'offset_inicio' => 0,
+        'filas' => array_slice($filas, 0, $tomarP1),
+    ];
+    $cursor = $tomarP1;
+
+    // Páginas siguientes (continuación compacta + thead repetido)
+    while ($cursor < $total) {
+        $restantes = $total - $cursor;
+        if ($restantes <= $capUltima) {
+            $chunks[] = [
+                'offset_inicio' => $cursor,
+                'filas' => array_slice($filas, $cursor, $restantes),
+            ];
+            $cursor = $total;
+            break;
+        }
+        // Si cabe en una página intermedia pero excede el espacio de última página (con notas/firmas),
+        // repartir de manera equilibrada en 2 hojas finales para evitar una última hoja con 1 sola fila huérfana.
+        if ($restantes <= $capMedia) {
+            $mitad = (int)ceil($restantes / 2);
+            $chunks[] = [
+                'offset_inicio' => $cursor,
+                'filas' => array_slice($filas, $cursor, $mitad),
+            ];
+            $cursor += $mitad;
+            continue;
+        }
+        $chunks[] = [
+            'offset_inicio' => $cursor,
+            'filas' => array_slice($filas, $cursor, $capMedia),
+        ];
+        $cursor += $capMedia;
+    }
+
+    $totalPaginas = count($chunks);
+    $paginas = [];
+    foreach ($chunks as $idx => $ch) {
+        $numPag = $idx + 1;
+        $paginas[] = [
+            'pagina' => $numPag,
+            'total_paginas' => $totalPaginas,
+            'offset_inicio' => (int)$ch['offset_inicio'],
+            'filas' => $ch['filas'],
+            'es_primera' => ($numPag === 1),
+            'es_ultima' => ($numPag === $totalPaginas),
+        ];
+    }
+    return $paginas;
+}
+
 function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], array $columnas = [], string $formatosSchemaJson = '', array $opcionesPdf = []): string {
     $sinLogo = !empty($opcionesPdf['sin_logo']);
     $sinLogoAcreditacion = !empty($opcionesPdf['sin_logo_acreditacion']);
@@ -2894,8 +3140,6 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $codigoFormatoOficial = htmlspecialchars($codigoFormatoOficial, ENT_QUOTES, 'UTF-8');
     $tituloInforme = htmlspecialchars($schemaInfo['titulo_informe'] ?? 'INFORME DE ENSAYO', ENT_QUOTES, 'UTF-8');
     $subtituloLaboratorio = htmlspecialchars($schemaInfo['subtitulo_laboratorio'] ?? 'Laboratorio de Ensayos y Control de Calidad', ENT_QUOTES, 'UTF-8');
-    $firmanteNombre = htmlspecialchars($schemaInfo['firmante_nombre'] ?? 'Ing. Noel Quintana Lira', ENT_QUOTES, 'UTF-8');
-    $firmanteCargo = htmlspecialchars($schemaInfo['firmante_cargo'] ?? 'Gerente General', ENT_QUOTES, 'UTF-8');
     $normaOficial = htmlspecialchars($schemaInfo['norma'] ?? ($detalle['norma_astm'] ?? ''), ENT_QUOTES, 'UTF-8');
     $ensayoTituloOficial = $metaOficial['ensayo_realizado'];
     $metodoMuestreoOficial = $metaOficial['metodo_muestreo'];
@@ -2922,8 +3166,10 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $decMatriz = json_decode($detalle['resultados_json'] ?? '', true) ?: [];
     $reemision = $decMatriz['reemision'] ?? [];
     $versionActual = (int)($decMatriz['version_actual'] ?? 1);
-    $sustituyeA = $reemision['sustituye_a'] ?? null;
-    $motivoReemision = $reemision['motivo'] ?? null;
+    $versionOpcionPdf = isset($opcionesPdf['version']) ? (int)$opcionesPdf['version'] : 0;
+    $versionEfectivaPdf = $versionOpcionPdf > 0 ? $versionOpcionPdf : $versionActual;
+    $sustituyeA = !empty($opcionesPdf['sustituye_a']) ? (string)$opcionesPdf['sustituye_a'] : ($reemision['sustituye_a'] ?? null);
+    $motivoReemision = !empty($opcionesPdf['motivo_reemision']) ? (string)$opcionesPdf['motivo_reemision'] : ($reemision['motivo'] ?? null);
 
     if (!empty($opcionesPdf['codigo_informe'])) {
         $codigoInformeConsecutivo = htmlspecialchars((string)$opcionesPdf['codigo_informe'], ENT_QUOTES, 'UTF-8');
@@ -2934,14 +3180,14 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
             $metaOficial['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
             $detalle['codigo_os'] ?? null
         ), ENT_QUOTES, 'UTF-8');
-        if ($versionActual > 1 && !empty($sustituyeA)) {
-            $codigoInformeConsecutivo .= '-' . ($versionActual - 1);
+        if ($versionEfectivaPdf > 1 && !empty($sustituyeA)) {
+            $codigoInformeConsecutivo .= '-' . ($versionEfectivaPdf - 1);
         }
     }
 
     $bannerSustituyeHtml = '';
-    if ($versionActual > 1 && !empty($sustituyeA)) {
-        $bannerSustituyeHtml = '<div style="font-size: 8px; font-weight: bold; color: #b91c1c; background: #fee2e2; border: 1px solid #f87171; padding: 2px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">SUSTITUYE AL INFORME: ' . htmlspecialchars($sustituyeA, ENT_QUOTES, 'UTF-8') . ' (Motivo: ' . htmlspecialchars($motivoReemision, ENT_QUOTES, 'UTF-8') . ')</div>';
+    if ($versionEfectivaPdf > 1 && !empty($sustituyeA)) {
+        $bannerSustituyeHtml = '<div style="font-size: 8px; font-weight: bold; color: #b91c1c; background: #fee2e2; border: 1px solid #f87171; padding: 2px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">SUSTITUYE AL INFORME: ' . htmlspecialchars($sustituyeA, ENT_QUOTES, 'UTF-8') . ' (Motivo: ' . htmlspecialchars((string)$motivoReemision, ENT_QUOTES, 'UTF-8') . ')</div>';
     }
 
     if (empty($resultados) && !empty($muestrasSeteadas)) {
@@ -2991,24 +3237,24 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $schemaMethods = $schemaInfo['column_methods'] ?? [];
     $colMethods = array_merge($defaultColMethods, is_array($schemaMethods) ? $schemaMethods : []);
 
-    $fontSizeTh = (count($columnas) >= 11) ? '6.0px' : '7.2px';
-    $fontSizeMetodo = (count($columnas) >= 11) ? '5.2px' : '6.5px';
+    $fontSizeTh = (count($columnas) >= 12) ? '6.6px' : '7.6px';
+    $fontSizeMetodo = (count($columnas) >= 12) ? '5.6px' : '6.6px';
 
     // Fila 1: Encabezado superior con Métodos de Ensayo oficiales (ASTM)
     $trMetodos = '<tr class="tr-metodos">';
-    $trMetodos .= '<th rowspan="2" style="width: 18px; border: 1px solid #000; background: transparent; padding: 2px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . ';">#</th>';
+    $trMetodos .= '<th rowspan="2" style="width: 18px; border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . ';">#</th>';
 
     $hasSampleCols = count($columnas) >= 2 && (stripos($columnas[0], 'código') !== false || stripos($columnas[0], 'codigo') !== false || stripos($columnas[0], 'lab') !== false);
     $startColIdx = $hasSampleCols ? 2 : 1;
     $spanMetodo = $hasSampleCols ? 2 : 1;
 
-    $trMetodos .= '<th colspan="' . $spanMetodo . '" style="border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; white-space: nowrap;">Método de ensayo</th>';
+    $trMetodos .= '<th colspan="' . $spanMetodo . '" style="border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; white-space: normal; word-wrap: break-word;">Método de ensayo</th>';
 
     for ($ci = $startColIdx; $ci < count($columnas); $ci++) {
         $cCol = $columnas[$ci];
         $cColLabel = (stripos($cCol, 'P.V.S') !== false || stripos($cCol, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $cCol) : $cCol;
         $cMetodo = $colMethods[$cCol] ?? ($colMethods[$cColLabel] ?? '');
-        $trMetodos .= '<th style="border: 1px solid #000; background: transparent; padding: 2px 1px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeMetodo . '; white-space: nowrap; line-height: 1.0;">' . htmlspecialchars($cMetodo, ENT_QUOTES, 'UTF-8') . '</th>';
+        $trMetodos .= '<th style="border: 1px solid #000; background: transparent; padding: 2.5px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeMetodo . '; white-space: normal; word-wrap: break-word; line-height: 1.1;">' . htmlspecialchars($cMetodo, ENT_QUOTES, 'UTF-8') . '</th>';
     }
     $trMetodos .= '</tr>';
 
@@ -3033,45 +3279,60 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         } elseif (str_starts_with(trim($colLabel), '*') && !str_starts_with(trim($colLabel), '**')) {
             $tieneAsteriscoSimple = true;
         }
-        $trColumnas .= '<th style="border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; line-height: 1.1;">' . htmlspecialchars($colLabel, ENT_QUOTES, 'UTF-8') . '</th>';
+        $trColumnas .= '<th style="border: 1px solid #000; background: transparent; padding: 3.5px 2.5px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; line-height: 1.15; white-space: normal; word-wrap: break-word;">' . htmlspecialchars($colLabel, ENT_QUOTES, 'UTF-8') . '</th>';
     }
     $trColumnas .= '</tr>';
 
     $theadHtml = $trMetodos . $trColumnas;
     $theadThs = $theadHtml;
+    $fontSizeTd = (count($columnas) >= 12) ? '7.2px' : '8.0px';
 
-    $tbodyTrs = '';
+    // Escaneo previo de asteriscos (*) en todas las filas antes de construir notas y paginación
     if (!empty($resultados)) {
-        $numFila = 0;
-        foreach ($resultados as $fila) {
-            $numFila++;
-            $tbodyTrs .= '<tr>';
-            $tbodyTrs .= '<td style="border: 1px solid #000; padding: 2.5px 2px; text-align: center; font-weight: bold;">' . $numFila . '</td>';
-            foreach ($columnas as $col) {
-                $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
-                $valTrim = trim((string)$val);
-                if ($valTrim !== '' && str_starts_with($valTrim, '*') && !str_starts_with($valTrim, '**')) {
+        foreach ($resultados as $filaScan) {
+            if (!is_array($filaScan)) continue;
+            foreach ($columnas as $colScan) {
+                $valScan = trim((string)buscarValorEnFilaPHP($filaScan, $colScan, $schemaInfo['column_aliases'][$colScan] ?? null));
+                if ($valScan !== '' && str_starts_with($valScan, '*') && !str_starts_with($valScan, '**')) {
                     $tieneAsteriscoSimple = true;
+                    break 2;
                 }
-                $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
-                $isNum = is_numeric(str_replace(['%', ',', ' ', '*'], '', (string)$val)) && !empty($val);
-                $align = $isNum ? 'right' : ($col === 'Nombre muestra' ? 'left' : 'center');
-                $fontW = $isCode ? 'bold' : 'normal';
-                $fontSizeTd = (count($columnas) >= 12) ? '6.8px' : '7.2px';
-                $tbodyTrs .= '<td style="border: 1px solid #000; padding: 2.5px 2px; font-size: ' . $fontSizeTd . '; text-align: ' . $align . '; font-weight: ' . $fontW . ';">' . htmlspecialchars((string)$val, ENT_QUOTES, 'UTF-8') . '</td>';
             }
-            $tbodyTrs .= '</tr>';
-        }
-    } else {
-        for ($k = 1; $k <= 4; $k++) {
-            $tbodyTrs .= '<tr>';
-            $tbodyTrs .= '<td style="border: 1px solid #000; padding: 2.5px 2px; text-align: center;">' . $k . '</td>';
-            foreach ($columnas as $col) {
-                $tbodyTrs .= '<td style="border: 1px solid #000; padding: 2.5px 3px; text-align: center; color: #777;">&mdash;</td>';
-            }
-            $tbodyTrs .= '</tr>';
         }
     }
+
+    $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf): string {
+        $htmlTrs = '';
+        if (!empty($filasPagina)) {
+            $numFila = $offsetInicio;
+            foreach ($filasPagina as $fila) {
+                $numFila++;
+                $htmlTrs .= '<tr>';
+                $htmlTrs .= '<td style="border: 1px solid #000; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTd . ';">' . $numFila . '</td>';
+                foreach ($columnas as $col) {
+                    $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
+                    $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
+                    if ($isCode && $versionEfectivaPdf > 1 && trim((string)$val) !== '') {
+                        $val = formatearCodigoMuestraVersionado((string)$val, $versionEfectivaPdf);
+                    }
+                    $align = 'center';
+                    $fontW = $isCode ? 'bold' : 'normal';
+                    $htmlTrs .= '<td style="border: 1px solid #000; padding: 3px 2.5px; font-size: ' . $fontSizeTd . '; text-align: ' . $align . '; vertical-align: middle; font-weight: ' . $fontW . '; white-space: normal; word-wrap: break-word; line-height: 1.18;">' . htmlspecialchars((string)$val, ENT_QUOTES, 'UTF-8') . '</td>';
+                }
+                $htmlTrs .= '</tr>';
+            }
+        } else {
+            for ($k = 1; $k <= 4; $k++) {
+                $htmlTrs .= '<tr>';
+                $htmlTrs .= '<td style="border: 1px solid #000; padding: 2.5px 2px; text-align: center;">' . $k . '</td>';
+                foreach ($columnas as $col) {
+                    $htmlTrs .= '<td style="border: 1px solid #000; padding: 2.5px 3px; text-align: center; color: #777;">&mdash;</td>';
+                }
+                $htmlTrs .= '</tr>';
+            }
+        }
+        return $htmlTrs;
+    };
 
     // B.5 / 1.13: Si es formato RT-FM-22 B (compactación), incluir Nota 1 SOLO si hay equipo explícito
     if (strpos($codigoFormatoOficial, 'RT-FM-22 B') !== false || strpos($archivoMd, 'compactacion') !== false || strpos($archivoMd, 'densimetro') !== false) {
@@ -3140,8 +3401,10 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $disclaimerEsc = htmlspecialchars($disclaimerOficial, ENT_QUOTES, 'UTF-8');
 
     $logoAcredHtml = '';
-    $leftZonaCabecera = $sinLogo ? '14mm' : '56mm';
-    if (!$sinLogoAcreditacion && !empty($metaOficial['logo_acreditacion'])) {
+    $esFormatoAcreditadoPdf = (!$sinLogoAcreditacion && !empty($metaOficial['logo_acreditacion']));
+    $leftZonaCabecera = $sinLogo ? '8mm' : ($esFormatoAcreditadoPdf ? '46mm' : '47mm');
+    $rightZonaCabecera = '8mm';
+    if ($esFormatoAcreditadoPdf) {
         $urlAcred = $metaOficial['logo_acreditacion'];
         $cleanPath = preg_replace('#^/Cycsa/publico/#', '', $urlAcred);
         $cleanPath = preg_replace('#^/publico/#', '', $cleanPath);
@@ -3151,20 +3414,54 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
             $extImg = strtolower(pathinfo($rutaAcredAbs, PATHINFO_EXTENSION));
             $mimeImg = ($extImg === 'svg') ? 'image/svg+xml' : (($extImg === 'png') ? 'image/png' : (($extImg === 'webp') ? 'image/webp' : 'image/jpeg'));
             $base64Acred = 'data:' . $mimeImg . ';base64,' . base64_encode((string)file_get_contents($rutaAcredAbs));
-            $leftAcred = $sinLogo ? '14mm' : '47mm';
-            $logoAcredHtml = '<div style="position: absolute; top: 6mm; left: ' . $leftAcred . '; height: 26mm; width: 34mm; text-align: center;"><img src="' . $base64Acred . '" style="max-height: 24mm; max-width: 34mm; object-fit: contain;"></div>';
-            $leftZonaCabecera = $sinLogo ? '50mm' : '83mm';
+            // Posición oficial de los 11 formatos acreditados PJLA #134013: esquina superior derecha
+            $logoAcredHtml = '<div style="position: absolute; top: 3mm; right: 12mm; height: 22mm; width: 34mm; text-align: right;"><img src="' . $base64Acred . '" style="max-height: 21mm; max-width: 34mm; object-fit: contain;"></div>';
+            $rightZonaCabecera = '48mm';
+        } else {
+            $esFormatoAcreditadoPdf = false;
+            $leftZonaCabecera = $sinLogo ? '8mm' : '47mm';
         }
     }
 
-    // 2.2 y 2.7: Nombres reales de Revisado por / Aprobado por + Observaciones Pendientes (nunca bitácora interna)
+    if ($esFormatoAcreditadoPdf) {
+        $cabeceraHtml = <<<CAB_ACRED
+    <table style="width: 100%; height: 20mm; border-collapse: collapse;">
+        <tr>
+            <td style="text-align: center; vertical-align: middle;">
+                <div style="font-size: 13.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: #000000;">{$tituloInforme}</div>
+                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11px; font-weight: 700; color: #000000; letter-spacing: 0.3px; margin-top: 2px;">{$codigoInformeConsecutivo}</div>
+                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 8px; font-weight: 600; color: #1f2937; margin-top: 2px;">{$codigoFormatoOficial}</div>
+                {$bannerSustituyeHtml}
+            </td>
+        </tr>
+    </table>
+CAB_ACRED;
+    } else {
+        // Formato clásico anterior (No Acreditado): sin sello PJLA, consecutivo azul y recuadro de código a la derecha
+        $cabeceraHtml = <<<CAB_CLASICO
+    <table style="width: 100%; height: 20mm; border-collapse: collapse;">
+        <tr>
+            <td style="width: 72%; text-align: center; vertical-align: middle;">
+                <div style="font-size: 13.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #000000;">{$tituloInforme}</div>
+                <div style="font-family: monospace; font-size: 11px; font-weight: bold; color: #103487; letter-spacing: 0.5px; margin-top: 2px;">{$codigoInformeConsecutivo}</div>
+                {$bannerSustituyeHtml}
+            </td>
+            <td style="width: 28%; text-align: right; vertical-align: middle;">
+                <div style="border: 1.5px solid #000000; padding: 3px 7px; font-weight: bold; font-size: 9.5px; display: inline-block; font-family: monospace; color: #000000;">{$codigoFormatoOficial}</div>
+                <div style="font-size: 7.5px; font-weight: bold; color: #333333; margin-top: 2px;">ISO/IEC 17025:2017</div>
+            </td>
+        </tr>
+    </table>
+CAB_CLASICO;
+    }
+
+    // Firmas dinámicas oficiales: Izquierda = Revisado por, Derecha = Aprobado por (capturado directo del usuario)
     $revisionData = isset($decMatriz['revision']) && is_array($decMatriz['revision']) ? $decMatriz['revision'] : [];
-    $revisadoPorReal = trim((string)($revisionData['usuario_revisor'] ?? ($detalle['revisado_nombre'] ?? '')));
-    $aprobadoPorReal = trim((string)($revisionData['usuario_aprobador'] ?? ($detalle['aprobado_nombre'] ?? '')));
-    $revisadoMostrarPdf = $revisadoPorReal !== '' ? htmlspecialchars($revisadoPorReal, ENT_QUOTES, 'UTF-8') : 'Supervisión de Ensayos';
-    $aprobadoMostrarPdf = $aprobadoPorReal !== ''
-        ? htmlspecialchars($aprobadoPorReal, ENT_QUOTES, 'UTF-8')
-        : ($revisadoPorReal !== '' ? htmlspecialchars($revisadoPorReal, ENT_QUOTES, 'UTF-8') : $firmanteNombre);
+    $firmantesPdf = resolverFirmantesInforme($detalle, $decMatriz);
+    $revisadoMostrarPdf = htmlspecialchars($firmantesPdf['revisado_nombre'], ENT_QUOTES, 'UTF-8');
+    $revisadoCargoPdf = htmlspecialchars($firmantesPdf['revisado_cargo'], ENT_QUOTES, 'UTF-8');
+    $aprobadoMostrarPdf = htmlspecialchars($firmantesPdf['aprobado_nombre'], ENT_QUOTES, 'UTF-8');
+    $aprobadoCargoPdf = htmlspecialchars($firmantesPdf['aprobado_cargo'], ENT_QUOTES, 'UTF-8');
 
     $obsPendientesTexto = trim((string)($metaOficial['observaciones_pendientes'] ?? ($revisionData['observaciones_pendientes'] ?? ($detalle['observaciones_pendientes'] ?? ''))));
     $obsPendientesHtml = '';
@@ -3172,80 +3469,34 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         $obsPendientesHtml = '<div style="border: 1px solid #000; padding: 3px 6px; margin-bottom: 3px; font-size: 7px; background: transparent;"><strong>OBSERVACIONES PENDIENTES:</strong> ' . nl2br(htmlspecialchars($obsPendientesTexto, ENT_QUOTES, 'UTF-8')) . '</div>';
     }
 
-    $incluirFirmaAdicional = !empty($detalle['incluir_firma_adicional']) || !empty($metaOficial['incluir_firma_adicional']);
-    $firmaAdicionalNombreRaw = trim((string)($detalle['firma_adicional_nombre'] ?? ($metaOficial['firma_adicional_nombre'] ?? '')));
-    $firmaAdicionalCargoRaw = trim((string)($detalle['firma_adicional_cargo'] ?? ($metaOficial['firma_adicional_cargo'] ?? '')));
-    $firmaIzqNombreSchemaRaw = trim((string)($schemaInfo['firmante_izq_nombre'] ?? ''));
-    $firmaIzqCargoSchemaRaw = trim((string)($schemaInfo['firmante_izq_cargo'] ?? ''));
-
-    $firmaIzqNombrePdf = ($incluirFirmaAdicional && $firmaAdicionalNombreRaw !== '')
-        ? htmlspecialchars($firmaAdicionalNombreRaw, ENT_QUOTES, 'UTF-8')
-        : ($firmaIzqNombreSchemaRaw !== '' ? htmlspecialchars($firmaIzqNombreSchemaRaw, ENT_QUOTES, 'UTF-8') : '&nbsp;');
-    $firmaIzqCargoPdf = ($incluirFirmaAdicional && $firmaAdicionalCargoRaw !== '')
-        ? htmlspecialchars($firmaAdicionalCargoRaw, ENT_QUOTES, 'UTF-8')
-        : ($firmaIzqCargoSchemaRaw !== '' ? htmlspecialchars($firmaIzqCargoSchemaRaw, ENT_QUOTES, 'UTF-8') : ($incluirFirmaAdicional ? 'Firma' : '&nbsp;'));
     // La barra inferior del membrete oficial inicia en 28.7mm (horizontal) / 27.94mm (vertical);
-    // colocamos las firmas limpiamente arriba (38mm / 39mm) respetando amplio espacio de firma.
-    $zonaFirmasBottom = ($orientacion === 'vertical') ? '39mm' : '38mm';
-    $zonaCuerpoBottomAjustado = ($orientacion === 'vertical') ? '61mm' : '59mm';
+    // ubicamos las firmas limpiamente arriba (31mm) aprovechando mejor el área útil de la hoja.
+    $zonaFirmasBottom = '31mm';
+    $zonaCuerpoBottomAjustado = ($orientacion === 'vertical') ? '48mm' : '47mm';
+    $topZonaCuerpoPdf = $sinLogo ? '24mm' : '25mm';
+    $metaWidthConLogoMm = ($orientacion === 'vertical') ? '161mm' : '225mm';
+    $metaOffsetLeftCss = $sinLogo ? 'width: 100%; margin-left: 0;' : "width: {$metaWidthConLogoMm}; margin-left: 38mm;";
+    $marginBottomContMetaPdf = $sinLogo ? '5px' : '15px';
 
-    $numFirmas = (int)($schemaInfo['num_firmas'] ?? 1);
-    if ($numFirmas === 3) {
-        $firmasHtml = <<<FIRMAS
-<div class="zona-firmas-pie">
-    <table class="firmas-tbl">
-        <tr>
-            <td style="width: 33.33%; text-align: left; vertical-align: top;">
-                <div style="display: inline-block; width: 200px; text-align: center;">
-                    <div style="height: 30px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8px;">{$tecnicoNom}</div>
-                        <div style="color: #444; font-size: 7px; text-transform: uppercase;">Ejecutado por (Técnico Responsable)</div>
-                    </div>
-                </div>
-            </td>
-            <td style="width: 33.33%; text-align: center; vertical-align: top;">
-                <div style="display: inline-block; width: 200px; text-align: center;">
-                    <div style="height: 30px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8px;">{$revisadoMostrarPdf}</div>
-                        <div style="color: #444; font-size: 7px; text-transform: uppercase;">Revisado por</div>
-                    </div>
-                </div>
-            </td>
-            <td style="width: 33.33%; text-align: right; vertical-align: top;">
-                <div style="display: inline-block; width: 200px; text-align: center;">
-                    <div style="height: 30px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8px;">{$firmanteNombre}</div>
-                        <div style="color: #444; font-size: 7px; text-transform: uppercase;">{$firmanteCargo}</div>
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
-</div>
-FIRMAS;
-    } else {
-        $firmasHtml = <<<FIRMAS
+    $firmasHtml = <<<FIRMAS
 <div class="zona-firmas-pie">
     <table class="firmas-tbl">
         <tr>
             <td style="width: 50%; text-align: left; vertical-align: top; padding: 0;">
-                <div style="display: inline-block; width: 220px; text-align: center;">
-                    <div style="height: 30px;"></div>
+                <div style="display: inline-block; width: 225px; text-align: center;">
+                    <div style="height: 28px;"></div>
                     <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$firmaIzqNombrePdf}</div>
-                        <div style="color: #444; font-size: 7.5px; text-transform: uppercase;">{$firmaIzqCargoPdf}</div>
+                        <div style="font-weight: bold; font-size: 8.5px;">{$revisadoMostrarPdf}</div>
+                        <div style="color: #333; font-size: 7.5px;">{$revisadoCargoPdf}</div>
                     </div>
                 </div>
             </td>
             <td style="width: 50%; text-align: right; vertical-align: top; padding: 0;">
-                <div style="display: inline-block; width: 220px; text-align: center;">
-                    <div style="height: 30px;"></div>
+                <div style="display: inline-block; width: 225px; text-align: center;">
+                    <div style="height: 28px;"></div>
                     <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$firmanteNombre}</div>
-                        <div style="color: #444; font-size: 7.5px; text-transform: uppercase;">{$firmanteCargo}</div>
+                        <div style="font-weight: bold; font-size: 8.5px;">{$aprobadoMostrarPdf}</div>
+                        <div style="color: #333; font-size: 7.5px;">{$aprobadoCargoPdf}</div>
                     </div>
                 </div>
             </td>
@@ -3253,6 +3504,115 @@ FIRMAS;
     </table>
 </div>
 FIRMAS;
+
+    $esVerticalPdf = ($orientacion === 'vertical');
+    $pdfW = $esVerticalPdf ? '215.9mm' : '279.4mm';
+    $pdfH = $esVerticalPdf ? '279.0mm' : '215.5mm';
+    $paginasPdf = paginarFilasInformeOficial($resultados, $esVerticalPdf, count($notasOficiales));
+    $totalPaginasPdf = count($paginasPdf);
+    $totalFilasPdf = count($resultados);
+
+    $metaCompletaPdfHtml = <<<META_PDF
+    <table class="meta-informe-tbl">
+        <tr>
+            <td class="lbl-col" style="width: 17%;">** Nombre del cliente:</td>
+            <td class="val-col" style="width: 33%;">{$clienteNom}</td>
+            <td class="lbl-col" style="width: 17%;">** Proyecto:</td>
+            <td class="val-col" style="width: 33%;">{$proyNom}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">** Dirección:</td>
+            <td class="val-col">{$clienteDir}</td>
+            <td class="lbl-col">** Fecha muestreo:</td>
+            <td class="val-col">{$fechaMuestreo}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">Fecha  recepción ítems de ensayo:</td>
+            <td class="val-col">{$fechaIngreso}</td>
+            <td class="lbl-col">Fecha de ejecución:</td>
+            <td class="val-col">{$fechaEjecucion}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">Tipo de muestra:</td>
+            <td class="val-col">{$tipoMuestraOficial}</td>
+            <td class="lbl-col">Fecha de emisión del informe:</td>
+            <td class="val-col">{$fechaEmision}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">** Procedimiento de muestreo:</td>
+            <td class="val-col">{$procedimientoMuestreo}</td>
+            <td class="lbl-col">Muestra tomada por:</td>
+            <td class="val-col">{$muestraTomadaPor}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col" rowspan="3" style="vertical-align: top;">Ensayo realizado:</td>
+            <td class="val-col" rowspan="3" style="vertical-align: top; line-height: 1.25;">{$ensayoRealizado}</td>
+            <td class="lbl-col">Ensayado por:</td>
+            <td class="val-col">{$ensayadoPor}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">** Ubicación:</td>
+            <td class="val-col">{$ubicacion}</td>
+        </tr>
+        <tr>
+            <td class="lbl-col">Método de muestreo:</td>
+            <td class="val-col" style="font-weight: bold; font-family: monospace;">{$metodoMuestreo}</td>
+        </tr>
+        {$aditivosCabeceraHtml}
+    </table>
+META_PDF;
+
+    $paginasBodyHtml = '';
+    foreach ($paginasPdf as $pagInfo) {
+        $numPag = (int)$pagInfo['pagina'];
+        $esPrimera = !empty($pagInfo['es_primera']);
+        $esUltima = !empty($pagInfo['es_ultima']);
+        $offsetIni = (int)$pagInfo['offset_inicio'];
+        $filasPag = $pagInfo['filas'];
+        $rangoIni = $offsetIni + 1;
+        $rangoFin = $offsetIni + count($filasPag);
+        $tbodyPaginaHtml = $construirTbodyPdf($filasPag, $offsetIni);
+        $breakCss = $esUltima ? 'page-break-after: auto;' : 'page-break-after: always;';
+        $bottomCuerpoPag = $esUltima ? $zonaCuerpoBottomAjustado : '31mm';
+
+        $cabeceraMetaPag = $esPrimera
+            ? $metaCompletaPdfHtml
+            : '<table class="meta-informe-tbl" style="border-bottom: 1px solid #cbd5e1; margin-bottom: ' . $marginBottomContMetaPdf . ';"><tr>'
+              . '<td class="lbl-col" style="width: 14%;">** Cliente:</td><td class="val-col" style="width: 36%;">' . $clienteNom . '</td>'
+              . '<td class="lbl-col" style="width: 14%;">** Proyecto:</td><td class="val-col" style="width: 36%;">' . $proyNom . '</td>'
+              . '</tr><tr>'
+              . '<td class="lbl-col">Informe:</td><td class="val-col" style="font-weight:bold;">' . $codigoInformeConsecutivo . ' · Continuación (Muestras #' . $rangoIni . ' a #' . $rangoFin . ' de ' . $totalFilasPdf . ')</td>'
+              . '<td class="lbl-col">Página:</td><td class="val-col">Página ' . $numPag . ' de ' . $totalPaginasPdf . '</td>'
+              . '</tr></table>';
+
+        $cierrePagHtml = $esUltima
+            ? '<div class="bloque-normativo" style="margin-top: 4px; margin-bottom: 3px;">'
+              . '<div class="disclaimer-normativo">' . $disclaimerEsc . '</div>'
+              . $notasHtml
+              . '</div>'
+              . $obsPendientesHtml
+              . '<div class="linea-cierre-doc">-------------------------------- Última Línea ---------------------------------</div>'
+            : '<div class="linea-cierre-doc" style="margin-top: 6px; font-style: italic;">Continúa en la página ' . ($numPag + 1) . ' de ' . $totalPaginasPdf . '...</div>';
+
+        $firmasPagHtml = $esUltima ? $firmasHtml : '';
+
+        $paginasBodyHtml .= <<<PAG_PDF
+<div class="pagina-pdf" style="{$breakCss}">
+    {$logoAcredHtml}
+    <div class="zona-cabecera">
+        {$cabeceraHtml}
+    </div>
+    <div class="zona-cuerpo" style="bottom: {$bottomCuerpoPag};">
+        {$cabeceraMetaPag}
+        <table class="matriz-tbl">
+            <thead>{$theadHtml}</thead>
+            <tbody>{$tbodyPaginaHtml}</tbody>
+        </table>
+        {$cierrePagHtml}
+    </div>
+    {$firmasPagHtml}
+</div>
+PAG_PDF;
     }
 
     $html = <<<HTML
@@ -3270,6 +3630,12 @@ FIRMAS;
         padding: 0;
         font-family: Arial, Helvetica, sans-serif;
         color: #000000;
+    }
+    .pagina-pdf {
+        width: {$pdfW};
+        height: {$pdfH};
+        position: relative;
+        overflow: hidden;
         {$bgCss}
     }
     table, thead, tbody, tr, th, td {
@@ -3278,34 +3644,34 @@ FIRMAS;
     }
     .zona-cabecera {
         position: absolute;
-        top: 8mm;
+        top: 3mm;
         left: {$leftZonaCabecera};
-        right: 14mm;
-        height: 28mm;
+        right: {$rightZonaCabecera};
+        height: 21mm;
     }
     .zona-cuerpo {
         position: absolute;
-        top: 40mm;
-        left: 14mm;
-        right: 14mm;
+        top: {$topZonaCuerpoPdf};
+        left: 8mm;
+        right: 8mm;
         bottom: {$zonaCuerpoBottomAjustado};
     }
     .zona-firmas-pie {
         position: absolute;
         bottom: {$zonaFirmasBottom};
-        left: 14mm;
-        right: 14mm;
+        left: 8mm;
+        right: 8mm;
     }
     table.meta-informe-tbl {
-        width: 100%;
+        {$metaOffsetLeftCss}
         border-collapse: collapse;
-        font-size: 7.5px;
-        margin-bottom: 4px;
+        font-size: 7.8px;
+        margin-bottom: 5px;
     }
     table.meta-informe-tbl td {
-        padding: 1.2px 3px;
+        padding: 1.3px 3px;
         vertical-align: top;
-        font-size: 7.5px;
+        font-size: 7.8px;
         color: #000000;
         line-height: 1.2;
     }
@@ -3319,10 +3685,17 @@ FIRMAS;
     }
     table.matriz-tbl {
         width: 100%;
+        table-layout: auto;
         border-collapse: collapse;
-        font-size: 7.2px;
+        font-size: {$fontSizeTd};
         border: 1px solid #000;
         margin-bottom: 3px;
+    }
+    table.matriz-tbl th,
+    table.matriz-tbl td {
+        text-align: center;
+        vertical-align: middle;
+        word-wrap: break-word;
     }
     .bloque-normativo {
         margin-top: 2px;
@@ -3376,97 +3749,13 @@ FIRMAS;
 </style>
 </head>
 <body>
-
-{$logoAcredHtml}
-
-<div class="zona-cabecera">
-    <table style="width: 100%; height: 18mm; border-collapse: collapse;">
-        <tr>
-            <td style="text-align: center; vertical-align: middle;">
-                <div style="font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">{$tituloInforme}</div>
-                <div style="font-family: 'Courier New', Courier, monospace; font-size: 11px; font-weight: bold; color: #103487; letter-spacing: 0.5px; margin-top: 2px; margin-bottom: 2px;">{$codigoInformeConsecutivo}</div>
-                {$bannerSustituyeHtml}
-            </td>
-            <td style="width: 50mm; text-align: right; vertical-align: middle;">
-                <div style="border: 1.5px solid #000; padding: 2px 7px; font-weight: bold; font-size: 10px; display: inline-block; font-family: monospace;">{$codigoFormatoOficial}</div>
-                <div style="font-size: 7.5px; font-weight: bold; color: #475569; margin-top: 2px;">ISO/IEC 17025:2017</div>
-            </td>
-        </tr>
-    </table>
-</div>
-
-<div class="zona-cuerpo">
-    <table class="meta-informe-tbl">
-        <tr>
-            <td class="lbl-col" style="width: 17%;">** Nombre del cliente:</td>
-            <td class="val-col" style="width: 33%;">{$clienteNom}</td>
-            <td class="lbl-col" style="width: 17%;">** Proyecto:</td>
-            <td class="val-col" style="width: 33%;">{$proyNom}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">** Dirección:</td>
-            <td class="val-col">{$clienteDir}</td>
-            <td class="lbl-col">** Fecha muestreo:</td>
-            <td class="val-col">{$fechaMuestreo}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">Fecha  recepción ítems de ensayo:</td>
-            <td class="val-col">{$fechaIngreso}</td>
-            <td class="lbl-col">Fecha de ejecución:</td>
-            <td class="val-col">{$fechaEjecucion}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">Tipo de muestra:</td>
-            <td class="val-col">{$tipoMuestraOficial}</td>
-            <td class="lbl-col">Fecha de emisión del informe:</td>
-            <td class="val-col">{$fechaEmision}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">** Procedimiento de muestreo:</td>
-            <td class="val-col">{$procedimientoMuestreo}</td>
-            <td class="lbl-col">Muestra tomada por:</td>
-            <td class="val-col">{$muestraTomadaPor}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col" rowspan="3" style="vertical-align: top;">Ensayo realizado:</td>
-            <td class="val-col" rowspan="3" style="vertical-align: top; line-height: 1.25;">{$ensayoRealizado}</td>
-            <td class="lbl-col">Ensayado por:</td>
-            <td class="val-col">{$ensayadoPor}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">** Ubicación:</td>
-            <td class="val-col">{$ubicacion}</td>
-        </tr>
-        <tr>
-            <td class="lbl-col">Método de muestreo:</td>
-            <td class="val-col" style="font-weight: bold; font-family: monospace;">{$metodoMuestreo}</td>
-        </tr>
-        {$aditivosCabeceraHtml}
-    </table>
-
-    <table class="matriz-tbl">
-        <thead>{$theadHtml}</thead>
-        <tbody>{$tbodyTrs}</tbody>
-    </table>
-
-    <div class="bloque-normativo" style="margin-top: 5px; margin-bottom: 4px;">
-        <div class="disclaimer-normativo">{$disclaimerEsc}</div>
-        {$notasHtml}
-    </div>
-
-    {$obsPendientesHtml}
-
-    <div class="linea-cierre-doc">-------------------------------- Última Línea ---------------------------------</div>
-</div>
-
-{$firmasHtml}
-
+{$paginasBodyHtml}
 </body>
 </html>
 HTML;
 
     $dompdf->loadHtml($html);
-    $dompdf->setPaper([0, 0, 792.0, 612.0], 'landscape');
+    $dompdf->setPaper($esVerticalPdf ? [0, 0, 612.0, 792.0] : [0, 0, 792.0, 612.0], $esVerticalPdf ? 'portrait' : 'landscape');
     $dompdf->render();
 
     agregarNumeracionPaginasDompdf($dompdf, 'Página {PAGE_NUM} de {PAGE_COUNT}', 22, 40, 8.5, [0.06, 0.20, 0.53], true);
@@ -3942,17 +4231,16 @@ function generarCotizacionCompletaPDF(array $cotizacion, array $detalles): strin
                     <tr>
                         <td style=\"width: 50%; text-align: center; vertical-align: bottom;\">
                             <div style=\"height: 28px;\"></div>
-                            <div style=\"border-top: 1px solid #334155; width: 60%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
-                                <strong>Ing. Noel Quintana Lira</strong><br>
-                                Gerente General<br>
-                                CYCSA Laboratorio
+                            <div style=\"border-top: 1px solid #334155; width: 65%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
+                                <strong>" . htmlspecialchars((string)(resolverFirmantesInforme($det)['revisado_nombre']), ENT_QUOTES, 'UTF-8') . "</strong><br>
+                                " . htmlspecialchars((string)(resolverFirmantesInforme($det)['revisado_cargo']), ENT_QUOTES, 'UTF-8') . "
                             </div>
                         </td>
                         <td style=\"width: 50%; text-align: center; vertical-align: bottom;\">
                             <div style=\"height: 28px;\"></div>
-                            <div style=\"border-top: 1px solid #334155; width: 60%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
-                                <strong>Técnico de Calidad</strong><br>
-                                Realizado por / Firma
+                            <div style=\"border-top: 1px solid #334155; width: 65%; margin: 0 auto; padding-top: 4px; font-size: 9px;\">
+                                <strong>" . htmlspecialchars((string)(resolverFirmantesInforme($det)['aprobado_nombre']), ENT_QUOTES, 'UTF-8') . "</strong><br>
+                                " . htmlspecialchars((string)(resolverFirmantesInforme($det)['aprobado_cargo']), ENT_QUOTES, 'UTF-8') . "
                             </div>
                         </td>
                     </tr>
@@ -5205,8 +5493,74 @@ function esFilaReplicaMatriz(array $fila): bool {
  */
 function filtrarFilasPublicasMatriz(array $filas): array {
     return array_values(array_filter($filas, static function ($fila): bool {
-        return is_array($fila) && !esFilaReplicaMatriz($fila);
+        if (!is_array($fila) || esFilaReplicaMatriz($fila)) {
+            return false;
+        }
+        if (!empty($fila['_anulada']) || strtolower(trim((string)($fila['estado'] ?? ''))) === 'anulada') {
+            return false;
+        }
+        return true;
     }));
+}
+
+/**
+ * Extrae el código base de muestra sin sufijo de versión ni réplica (ej. MC-0001-26-1 -> MC-0001-26).
+ */
+function normalizarCodigoMuestraBasePHP(string $codigo): string {
+    $cod = strtoupper(trim($codigo));
+    if ($cod === '') {
+        return '';
+    }
+    if (preg_match('/^([A-Z]{2,3}-\d+-\d{2,4})(?:-\d+)?(?:-CR)?$/i', $cod, $m)) {
+        return strtoupper($m[1]);
+    }
+    return $cod;
+}
+
+/**
+ * Aplica el versionado oficial al final de un código de muestra (MX-XXXX-26-X) cuando el formato
+ * ha sido devuelto/regresado o reemitido por cambio del cliente ($versionDocumento > 1).
+ * - v1 (primera emisión): sin sufijo (ej. MC-0001-26)
+ * - v2 (1ª versión/devolución): sufijo -1 (ej. MC-0001-26-1)
+ * - v3 (2ª versión/devolución): sufijo -2 (ej. MC-0001-26-2)
+ */
+function formatearCodigoMuestraVersionado(string $codigoMuestra, int $versionDocumento): string {
+    $cod = trim($codigoMuestra);
+    if ($cod === '' || $versionDocumento <= 1) {
+        return $cod;
+    }
+    $sufijo = $versionDocumento - 1;
+    if (preg_match('/^([A-Z]{2,3}-\d+-\d{2,4})(?:-\d+)?(-CR)?$/i', $cod, $m)) {
+        $base = strtoupper($m[1]);
+        $cr = !empty($m[2]) ? '-CR' : '';
+        return "{$base}-{$sufijo}{$cr}";
+    }
+    return $cod;
+}
+
+/**
+ * Aplica el sufijo de versión MX-XXXX-26-X a los códigos de muestra de todas las filas de una matriz.
+ *
+ * @param array<int, mixed> $filas
+ * @return array<int, mixed>
+ */
+function aplicarVersionadoACodigosMuestrasFilas(array $filas, int $versionDocumento): array {
+    if ($versionDocumento <= 1) {
+        return $filas;
+    }
+    $clavesCodigo = ['Código laboratorio', 'Codigo laboratorio', 'Codigo Lab', 'codigo_lab', 'codigo_muestra'];
+    foreach ($filas as &$fila) {
+        if (!is_array($fila)) {
+            continue;
+        }
+        foreach ($clavesCodigo as $k) {
+            if (isset($fila[$k]) && is_string($fila[$k]) && trim($fila[$k]) !== '') {
+                $fila[$k] = formatearCodigoMuestraVersionado($fila[$k], $versionDocumento);
+            }
+        }
+    }
+    unset($fila);
+    return $filas;
 }
 
 /**
@@ -5636,6 +5990,8 @@ function obtenerDatosMuestraDesdeMatriz(array $filasMatriz, string $codigoMuestr
         return $resultado;
     }
 
+    $codigoBuscadoBase = normalizarCodigoMuestraBasePHP($codigoBuscado);
+    $buscadoEsCr = str_ends_with($codigoBuscado, '-CR');
     $filaEncontrada = null;
     foreach ($filasMatriz as $fila) {
         if (!is_array($fila)) continue;
@@ -5648,6 +6004,10 @@ function obtenerDatosMuestraDesdeMatriz(array $filasMatriz, string $codigoMuestr
             $codFila = strtoupper(trim((string)$fila['codigo_lab']));
         }
         if ($codFila === $codigoBuscado) {
+            $filaEncontrada = $fila;
+            break;
+        }
+        if ($codFila !== '' && $buscadoEsCr === str_ends_with($codFila, '-CR') && normalizarCodigoMuestraBasePHP($codFila) === $codigoBuscadoBase) {
             $filaEncontrada = $fila;
             break;
         }
@@ -5893,15 +6253,27 @@ function sincronizarEspecimenYPlanFila(PDO $db, int $muestraId, string $codigoLa
         }
     }
 
-    // 2. Sincronizar plan de roturas si la fila de matriz tiene edad o fecha programada
+    // 2. Asegurar registro base en planes_rotura (para trazabilidad de estado activo/cerrado)
+    //    y sincronizar plan_rotura_edades únicamente si hay edad/fecha programada real.
+    $stmtPlanBase = $db->prepare("SELECT id, estado FROM planes_rotura WHERE muestra_id = :mid ORDER BY id DESC LIMIT 1");
+    $stmtPlanBase->execute(['mid' => $muestraId]);
+    $planBase = $stmtPlanBase->fetch(PDO::FETCH_ASSOC);
+    if (!$planBase) {
+        try {
+            $db->prepare("INSERT INTO planes_rotura (muestra_id, estado, creado_por) VALUES (:mid, 'activo', 1)")
+               ->execute(['mid' => $muestraId]);
+            $planBase = ['id' => (int)$db->lastInsertId(), 'estado' => 'activo'];
+        } catch (\Throwable $e) {
+            $planBase = false;
+        }
+    }
+
     if ($edadDias !== null && $edadDias > 0 && !empty($fechaProg)) {
         $toleranciaHoras = class_exists(\Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::class)
             ? \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::obtenerToleranciaHorasAstmC39((int)$edadDias)
             : 20.0;
 
-        $stmtPlan = $db->prepare("SELECT id, estado FROM planes_rotura WHERE muestra_id = :mid ORDER BY id DESC LIMIT 1");
-        $stmtPlan->execute(['mid' => $muestraId]);
-        $plan = $stmtPlan->fetch(PDO::FETCH_ASSOC);
+        $plan = $planBase;
 
         if ($plan) {
             $planId = (int)$plan['id'];
@@ -6745,10 +7117,21 @@ if (!function_exists('validarCamposObligatoriosRecepcionHoja')) {
         }
 
         if (empty($muestrasLista)) {
-            return ['completo' => false, 'faltantes' => ['La hoja RT-FM-13 no tiene muestras declaradas'], 'total_muestras' => 0];
+            return [
+                'completo' => false,
+                'completo_parcial' => false,
+                'faltantes' => ['La hoja RT-FM-13 no tiene muestras declaradas'],
+                'faltantes_empezadas' => ['La hoja RT-FM-13 no tiene muestras declaradas'],
+                'muestras_completas' => [],
+                'muestras_en_blanco' => [],
+                'total_muestras' => 0,
+            ];
         }
 
         $faltantes = [];
+        $faltantesEmpezadas = [];
+        $muestrasCompletas = [];
+        $muestrasEnBlanco = [];
         foreach ($muestrasLista as $mRow) {
             $cod = trim((string)($mRow['codigo_muestra'] ?? ''));
             if ($cod === '') continue;
@@ -6770,22 +7153,62 @@ if (!function_exists('validarCamposObligatoriosRecepcionHoja')) {
             }
             $esConcretoMuestra = str_contains($archivoMdMuestra, 'resistencia_de_concreto') && !str_contains($archivoMdMuestra, 'compactacion');
 
-            $nomMuestra = trim((string)(buscarValorEnFilaPHP($datosM, 'Nombre muestra') ?: ($mRow['descripcion_ubicacion'] ?? '')));
-            if ($nomMuestra === '') {
-                $faltantes[] = "{$cod}: Nombre muestra";
+            // Determinar si el usuario ya comenzó a llenar campos técnicos de recepción en esta fila (más allá del Nombre muestra prellenado)
+            $tieneDatosTecnicosRec = false;
+            if (is_array($datosM)) {
+                foreach ($datosM as $kDato => $vDato) {
+                    if (is_array($vDato)) continue;
+                    $valTrim = trim((string)$vDato);
+                    if ($valTrim === '') continue;
+                    $kNorm = normalizarTextoClavePHP((string)$kDato);
+                    if ($kNorm === '' || in_array($kNorm, ['nombremuestra', 'identificacion', 'ubicacion', 'codigolaboratorio', 'codigomuestra'], true)) {
+                        continue;
+                    }
+                    $tieneDatosTecnicosRec = true;
+                    break;
+                }
             }
 
-            if ($esConcretoMuestra) {
-                $fFab = trim((string)buscarValorEnFilaPHP($datosM, 'Fecha de Fabricación'));
-                if ($fFab === '') {
-                    $faltantes[] = "{$cod}: Fecha de Fabricación";
+            $nomMuestra = trim((string)(buscarValorEnFilaPHP($datosM, 'Nombre muestra') ?: ($mRow['descripcion_ubicacion'] ?? '')));
+            $fFab = $esConcretoMuestra ? trim((string)buscarValorEnFilaPHP($datosM, 'Fecha de Fabricación')) : '';
+
+            $faltantesFila = [];
+            if ($nomMuestra === '') {
+                $faltantesFila[] = "{$cod}: Nombre muestra";
+            }
+            if ($esConcretoMuestra && $fFab === '') {
+                $faltantesFila[] = "{$cod}: Fecha de Fabricación";
+            }
+
+            if (empty($faltantesFila)) {
+                $muestrasCompletas[] = $cod;
+                continue;
+            }
+
+            foreach ($faltantesFila as $ff) {
+                $faltantes[] = $ff;
+            }
+
+            $esFilaEnBlanco = $esConcretoMuestra
+                ? (!$tieneDatosTecnicosRec && $fFab === '')
+                : (!$tieneDatosTecnicosRec && $nomMuestra === '');
+
+            if ($esFilaEnBlanco) {
+                $muestrasEnBlanco[] = $cod;
+            } else {
+                foreach ($faltantesFila as $ff) {
+                    $faltantesEmpezadas[] = $ff;
                 }
             }
         }
 
         return [
             'completo' => empty($faltantes),
+            'completo_parcial' => !empty($muestrasCompletas) && empty($faltantesEmpezadas),
             'faltantes' => $faltantes,
+            'faltantes_empezadas' => $faltantesEmpezadas,
+            'muestras_completas' => $muestrasCompletas,
+            'muestras_en_blanco' => $muestrasEnBlanco,
             'total_muestras' => count($muestrasLista),
         ];
     }
@@ -7319,9 +7742,14 @@ if (!function_exists('sincronizarDatosRecepcionEnMatriz')) {
             }
         }
 
-        // Sincronizar con lotes_muestras / especimenes si ya fueron recibidos en Laboratorio
+        // Sincronizar con lotes_muestras / especimenes / plan_rotura_edades si ya fueron recibidos en Laboratorio
         try {
-            $stmtRm = $db->prepare("SELECT id, codigo_muestra FROM recepcion_muestras WHERE id_hoja = :hid");
+            $stmtRm = $db->prepare("
+                SELECT rm.id, rm.codigo_muestra, lm.fecha_moldeo
+                FROM recepcion_muestras rm
+                LEFT JOIN lotes_muestras lm ON lm.id_recepcion = rm.id
+                WHERE rm.id_hoja = :hid
+            ");
             $stmtRm->execute(['hid' => $idHoja]);
             $recepciones = $stmtRm->fetchAll(PDO::FETCH_ASSOC);
             $tieneColRevCm = false;
@@ -7332,7 +7760,8 @@ if (!function_exists('sincronizarDatosRecepcionEnMatriz')) {
                 $tieneColRevCm = false;
             }
             foreach ($recepciones as $rm) {
-                $cod = strtoupper(trim((string)($rm['codigo_muestra'] ?? '')));
+                $codOrigRm = trim((string)($rm['codigo_muestra'] ?? ''));
+                $cod = strtoupper($codOrigRm);
                 if ($cod === '' || empty($datosPorCodigo[$cod])) {
                     continue;
                 }
@@ -7343,17 +7772,29 @@ if (!function_exists('sincronizarDatosRecepcionEnMatriz')) {
                 $diseno = null;
                 $fMoldeo = null;
                 $edadDias = null;
+                $fEnsayoRec = null;
 
                 foreach ($dr as $k => $v) {
                     $kn = normalizarTextoClavePHP((string)$k);
-                    if ($revIn === null && in_array($kn, ['revenin', 'revenimientoin'], true) && is_numeric($v)) $revIn = (float)$v;
-                    if ($revCm === null && in_array($kn, ['revencm', 'revenimientocm'], true) && is_numeric($v)) $revCm = (float)$v;
-                    if ($tempC === null && in_array($kn, ['tempc', 'temperaturac', 'temperatura', 'temp'], true) && is_numeric($v)) $tempC = (float)$v;
-                    if ($diseno === null && str_starts_with($kn, 'diseno') && $v !== '') $diseno = (string)$v;
-                    if ($fMoldeo === null && in_array($kn, ['fechadefabricacion', 'fechafabricacion', 'fechademoldeo', 'fechamoldeo', 'fechadecolado', 'fechacolado'], true) && strtotime((string)$v) !== false) {
-                        $fMoldeo = date('Y-m-d', strtotime((string)$v));
+                    $vStr = trim((string)$v);
+                    if ($vStr === '') {
+                        continue;
                     }
-                    if ($edadDias === null && in_array($kn, ['edaddias', 'edad'], true) && is_numeric($v)) $edadDias = (int)$v;
+                    if ($revIn === null && in_array($kn, ['revenin', 'revenimientoin'], true) && is_numeric($vStr)) $revIn = (float)$vStr;
+                    if ($revCm === null && in_array($kn, ['revencm', 'revenimientocm'], true) && is_numeric($vStr)) $revCm = (float)$vStr;
+                    if ($tempC === null && in_array($kn, ['tempc', 'temperaturac', 'temperatura', 'temp'], true) && is_numeric($vStr)) $tempC = (float)$vStr;
+                    if ($diseno === null && str_starts_with($kn, 'diseno')) $diseno = $vStr;
+                    if ($fMoldeo === null && in_array($kn, ['fechadefabricacion', 'fechafabricacion', 'fechademoldeo', 'fechamoldeo', 'fechadecolado', 'fechacolado'], true) && strtotime($vStr) !== false) {
+                        $fMoldeo = date('Y-m-d', strtotime($vStr));
+                    }
+                    if ($edadDias === null && in_array($kn, ['edaddias', 'edad', 'dias', 'diasensayo'], true)) {
+                        if (preg_match('/(\d+)/', $vStr, $mEd) && (int)$mEd[1] > 0) {
+                            $edadDias = (int)$mEd[1];
+                        }
+                    }
+                    if ($fEnsayoRec === null && in_array($kn, ['fechadeensayo', 'fechaensayo', 'fechaderotura', 'fecharotura'], true) && strtotime($vStr) !== false) {
+                        $fEnsayoRec = date('Y-m-d', strtotime($vStr));
+                    }
                 }
 
                 if ($revIn !== null && $revCm === null) {
@@ -7374,6 +7815,26 @@ if (!function_exists('sincronizarDatosRecepcionEnMatriz')) {
                         $db->prepare("UPDATE lotes_muestras SET " . implode(', ', $sets) . " WHERE id_recepcion = :id_rec")
                            ->execute($paramsLm);
                     }
+                }
+
+                // Sincronizar días (Edad en Días) y Fecha de Ensayo puestos por Recepción hacia el plan de Laboratorio
+                $fMolBase = $fMoldeo ?? (!empty($rm['fecha_moldeo']) ? date('Y-m-d', strtotime((string)$rm['fecha_moldeo'])) : date('Y-m-d'));
+                $fProgLab = null;
+                if ($edadDias !== null && $edadDias > 0) {
+                    $fProgLab = date('Y-m-d', strtotime($fMolBase . " + {$edadDias} days"));
+                } elseif ($fEnsayoRec !== null) {
+                    $fProgLab = $fEnsayoRec;
+                    $diffCalc = (int)round((strtotime($fProgLab) - strtotime($fMolBase)) / 86400);
+                    if ($diffCalc > 0) {
+                        $edadDias = $diffCalc;
+                    }
+                }
+                if ($edadDias !== null && $edadDias > 0 && $fProgLab !== null && function_exists('sincronizarEspecimenYPlanFila')) {
+                    sincronizarEspecimenYPlanFila($db, (int)$rm['id'], $codOrigRm, [
+                        'edad_dias' => $edadDias,
+                        'fecha_rotura_programada' => $fProgLab,
+                        'fecha_fabricacion' => $fMolBase,
+                    ]);
                 }
             }
         } catch (\Throwable $e) {
@@ -7551,6 +8012,171 @@ if (!function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
             return $operativos;
         }
         return $siempreExcluirComercial ? [] : array_values($detalles);
+    }
+}
+
+if (!function_exists('obtenerEstadoRevisionRecepcionHoja')) {
+    /**
+     * Devuelve el estado normalizado de revisión de Recepción de una hoja RT-FM-13:
+     * 'borrador' | 'en_revision' | 'devuelta' | 'aprobada'.
+     */
+    function obtenerEstadoRevisionRecepcionHoja(array $hoja): string {
+        $raw = strtolower(trim((string)($hoja['estado_revision_recepcion'] ?? '')));
+        if (in_array($raw, ['borrador', 'en_revision', 'devuelta', 'aprobada'], true)) {
+            if ($raw === 'borrador' && (int)($hoja['recepcion_completa'] ?? 0) === 1 && empty($hoja['fecha_envio_revision_recepcion'])) {
+                return 'aprobada';
+            }
+            return $raw;
+        }
+        return ((int)($hoja['recepcion_completa'] ?? 0) === 1) ? 'aprobada' : 'borrador';
+    }
+}
+
+if (!function_exists('verificarAprobacionCompletaParaInformes')) {
+    /**
+     * Valida el candado unificado de Operaciones:
+     * Para emitir un informe oficial, tanto los datos de Recepción (RT-FM-13) como los
+     * resultados de Captura Técnica deben haber sido revisados y aprobados en Operaciones.
+     *
+     * @return array{
+     *   aprobado: bool,
+     *   recepcion_aprobada: bool,
+     *   captura_aprobada: bool,
+     *   estado_recepcion: string,
+     *   estado_captura: string,
+     *   motivo_bloqueo: string
+     * }
+     */
+    function verificarAprobacionCompletaParaInformes(PDO $db, int $idHoja, int $idDetalle = 0): array {
+        if ($idHoja <= 0) {
+            return [
+                'aprobado' => true,
+                'recepcion_aprobada' => true,
+                'captura_aprobada' => true,
+                'estado_recepcion' => 'aprobada',
+                'estado_captura' => 'aprobada',
+                'motivo_bloqueo' => '',
+            ];
+        }
+
+        if (class_exists(\Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::class)) {
+            \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        }
+
+        $stmtH = $db->prepare("SELECT * FROM hojas_solicitud WHERE id = :id LIMIT 1");
+        $stmtH->execute(['id' => $idHoja]);
+        $hoja = $stmtH->fetch(PDO::FETCH_ASSOC);
+        if (!$hoja) {
+            return [
+                'aprobado' => true,
+                'recepcion_aprobada' => true,
+                'captura_aprobada' => true,
+                'estado_recepcion' => 'aprobada',
+                'estado_captura' => 'aprobada',
+                'motivo_bloqueo' => '',
+            ];
+        }
+
+        $estadoRec = obtenerEstadoRevisionRecepcionHoja($hoja);
+        $recepcionAprobada = ($estadoRec === 'aprobada');
+
+        // Determinar detalles técnicos asociados a la hoja
+        $detIds = [];
+        if ($idDetalle > 0) {
+            $detIds[$idDetalle] = true;
+        } else {
+            if (!empty($hoja['id_detalle_cotizacion'])) {
+                $detIds[(int)$hoja['id_detalle_cotizacion']] = true;
+            }
+            try {
+                $stD = $db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = :hid AND id_detalle_cotizacion > 0");
+                $stD->execute(['hid' => $idHoja]);
+                foreach ($stD->fetchAll(PDO::FETCH_COLUMN) as $did) {
+                    if ((int)$did > 0) {
+                        $detIds[(int)$did] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
+        $capturaAprobada = true;
+        $estadoCaptura = 'aprobada';
+        $totalEval = 0;
+        $aprobEval = 0;
+        $enRevEval = 0;
+        $devEval = 0;
+
+        foreach (array_keys($detIds) as $did) {
+            $stCd = $db->prepare("SELECT id, id_producto, descripcion_ensayo, resultados_json, observaciones FROM cotizacion_detalles WHERE id = :id LIMIT 1");
+            $stCd->execute(['id' => (int)$did]);
+            $cdRow = $stCd->fetch(PDO::FETCH_ASSOC);
+            if (!$cdRow || esLineaComercialServicioMensual($cdRow)) {
+                continue;
+            }
+            $totalEval++;
+            $resJson = function_exists('obtenerResultadosJsonMatriz')
+                ? obtenerResultadosJsonMatriz($db, (int)$did, $idHoja, isset($cdRow['resultados_json']) ? (string)$cdRow['resultados_json'] : null)
+                : (string)($cdRow['resultados_json'] ?? '');
+            $revInfo = function_exists('obtenerEstadoRevisionMatriz')
+                ? obtenerEstadoRevisionMatriz($resJson)
+                : ['estado' => 'pendiente'];
+            $estM = (string)($revInfo['estado'] ?? 'pendiente');
+            if ($estM === 'aprobada') {
+                $aprobEval++;
+            } elseif ($estM === 'en_revision') {
+                $enRevEval++;
+            } elseif ($estM === 'devuelta') {
+                $devEval++;
+            }
+        }
+
+        if ($totalEval > 0) {
+            $capturaAprobada = ($aprobEval >= $totalEval);
+            if ($capturaAprobada) {
+                $estadoCaptura = 'aprobada';
+            } elseif ($devEval > 0) {
+                $estadoCaptura = 'devuelta';
+            } elseif ($enRevEval > 0) {
+                $estadoCaptura = 'en_revision';
+            } else {
+                $estadoCaptura = 'pendiente';
+            }
+        }
+
+        $etqRec = [
+            'borrador' => 'Recepción en borrador (sin enviar a revisión)',
+            'en_revision' => 'Recepción pendiente de revisión en Operaciones',
+            'devuelta' => 'Recepción devuelta con observaciones',
+            'aprobada' => 'Recepción aprobada',
+        ][$estadoRec] ?? $estadoRec;
+
+        $etqCap = [
+            'pendiente' => 'Captura Técnica pendiente de captura/envío',
+            'borrador' => 'Captura Técnica en borrador (sin enviar a revisión)',
+            'en_revision' => 'Captura Técnica pendiente de revisión en Operaciones',
+            'devuelta' => 'Captura Técnica devuelta con observaciones',
+            'aprobada' => 'Captura Técnica aprobada',
+        ][$estadoCaptura] ?? $estadoCaptura;
+
+        $motivos = [];
+        if (!$recepcionAprobada) {
+            $motivos[] = $etqRec;
+        }
+        if (!$capturaAprobada) {
+            $motivos[] = $etqCap;
+        }
+
+        return [
+            'aprobado' => ($recepcionAprobada && $capturaAprobada),
+            'recepcion_aprobada' => $recepcionAprobada,
+            'captura_aprobada' => $capturaAprobada,
+            'estado_recepcion' => $estadoRec,
+            'estado_captura' => $estadoCaptura,
+            'motivo_bloqueo' => !empty($motivos)
+                ? 'Aprobación pendiente en Operaciones antes de emitir el informe oficial: ' . implode(' · ', $motivos) . '.'
+                : '',
+        ];
     }
 }
 

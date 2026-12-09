@@ -571,6 +571,69 @@ class MigradorServicio {
             }
 
             // =========================================================================
+            // FASE 27C: Migración 048 - Revisión y Aprobación de Recepción en Operaciones
+            // =========================================================================
+            $ruta048 = dirname(__DIR__, 4) . '/database/migrations/048_revision_recepcion_operaciones.php';
+            if (file_exists($ruta048)) {
+                ob_start();
+                try {
+                    require_once $ruta048;
+                    if (function_exists('ejecutarMigracion048')) {
+                        ejecutarMigracion048($db);
+                    }
+                    $resultados['048_revision_recepcion_operaciones'] = ob_get_clean();
+                } catch (Throwable $e048) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 048: ' . $e048->getMessage());
+                    $resultados['048_revision_recepcion_operaciones'] = '[048 WARN] ' . $e048->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27D: Migración 049 - Normalizar acreditación estricta a 11 formatos oficiales
+            // =========================================================================
+            $ruta049 = dirname(__DIR__, 4) . '/database/migrations/049_normalizar_acreditacion_11_formatos.php';
+            if (file_exists($ruta049)) {
+                ob_start();
+                try {
+                    require_once $ruta049;
+                    if (function_exists('ejecutarMigracion049')) {
+                        ejecutarMigracion049($db);
+                    }
+                    $resultados['049_normalizar_acreditacion_11_formatos'] = ob_get_clean();
+                } catch (Throwable $e049) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 049: ' . $e049->getMessage());
+                    $resultados['049_normalizar_acreditacion_11_formatos'] = '[049 WARN] ' . $e049->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27E: Migración 050 - Anulación formal e irreversible de muestras (ISO 17025)
+            // =========================================================================
+            $ruta050 = dirname(__DIR__, 4) . '/database/migrations/050_anulacion_muestras_irreversible.php';
+            if (file_exists($ruta050)) {
+                ob_start();
+                try {
+                    require_once $ruta050;
+                    if (function_exists('ejecutarMigracion050')) {
+                        ejecutarMigracion050($db);
+                    }
+                    $resultados['050_anulacion_muestras_irreversible'] = ob_get_clean();
+                } catch (Throwable $e050) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 050: ' . $e050->getMessage());
+                    $resultados['050_anulacion_muestras_irreversible'] = '[050 WARN] ' . $e050->getMessage();
+                }
+            }
+
+            // =========================================================================
             // FASE 28: Migración 037 - Auto-ingreso a Laboratorio de RT-FM-13 pendientes
             // =========================================================================
             if (!defined('PHPUNIT_RUNNING')) {

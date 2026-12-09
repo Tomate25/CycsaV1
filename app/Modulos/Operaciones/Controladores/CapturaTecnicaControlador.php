@@ -7,6 +7,7 @@ use Cycsa\Nucleo\Peticion;
 use Cycsa\Nucleo\Respuesta;
 use Cycsa\Nucleo\Conexion;
 use Cycsa\Modulos\Operaciones\Modelos\OperacionModelo;
+use Cycsa\Modulos\Operaciones\Servicios\LotesProximosEnsayoServicio;
 
 /**
  * Módulo independiente "Captura Técnica" (/captura-tecnica).
@@ -50,6 +51,41 @@ class CapturaTecnicaControlador extends ControladorBase {
 
         $modelo = new OperacionModelo();
         $db = Conexion::obtenerInstancia();
+
+        // Lotes próximos a capturar separados por fecha/edad (7, 14, 28, 56 días) — 100% ciego ISO/IEC 17025
+        $periodoParamCT = strtolower(trim((string)($_GET['periodo'] ?? '')));
+        $periodoSolicitadoCT = in_array($periodoParamCT, ['vencidas', '7', '14', '28', '56', 'todos'], true)
+            ? $periodoParamCT
+            : '7';
+        $resLotesCT = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+            'periodo' => $periodoSolicitadoCT,
+            'busqueda' => $busqueda,
+            'incluir_ensayados' => ($filtro !== 'pendientes'),
+            'modo_ciego' => true,
+        ]);
+        if ($periodoParamCT === '' && empty($resLotesCT['lotes'])) {
+            foreach (['14', '28', '56', 'todos'] as $pFbCT) {
+                if ((int)($resLotesCT['conteos_periodos'][$pFbCT] ?? 0) > 0) {
+                    $resLotesCT = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+                        'periodo' => $pFbCT,
+                        'busqueda' => $busqueda,
+                        'incluir_ensayados' => ($filtro !== 'pendientes'),
+                        'modo_ciego' => true,
+                    ]);
+                    break;
+                }
+            }
+        }
+        $lotesProximosCT = $resLotesCT['lotes'] ?? [];
+        $todosLotesProximosCT = $resLotesCT['todos_lotes'] ?? [];
+        $lotesProximosPorHojaCT = [];
+        foreach ($todosLotesProximosCT as $ltCt) {
+            $hidCt = (int)($ltCt['id_hoja'] ?? 0);
+            if ($hidCt > 0) {
+                $lotesProximosPorHojaCT[$hidCt][] = $ltCt;
+            }
+        }
+
         // Cargar órdenes activas sin filtrar por código comercial para poder buscar por RT-FM-60, Reg. XX o códigos de muestra
         $ordenesRaw = $modelo->obtenerOSActivas('', 'activas');
 
@@ -70,8 +106,8 @@ class CapturaTecnicaControlador extends ControladorBase {
                 if (array_key_exists('permitido', $it) && (int)$it['permitido'] !== 1) {
                     return false;
                 }
-                // Los ensayos de compactación (Densímetro, Cono de Arena, Reemplazo de Agua)
-                // se llenan directamente en Órdenes de Servicio; no los llenan los técnicos.
+                // Regla CYCSA: en Compactación el técnico no rellena datos en Captura Técnica;
+                // los datos provienen de Recepción/Campo y en Operaciones únicamente se visualizan.
                 if (function_exists('esItemCompactacion') && esItemCompactacion($it)) {
                     return false;
                 }
@@ -326,6 +362,12 @@ class CapturaTecnicaControlador extends ControladorBase {
         $this->renderizar('operaciones/vistas/captura_tecnica_index', [
             'titulo' => 'Captura Técnica - Cycsa',
             'ordenes' => $ordenesCiegas,
+            'lotesProximosCT' => $lotesProximosCT,
+            'todosLotesProximosCT' => $todosLotesProximosCT,
+            'lotesProximosPorHojaCT' => $lotesProximosPorHojaCT,
+            'conteosPeriodosCT' => $resLotesCT['conteos_periodos'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'muestrasPorPeriodoCT' => $resLotesCT['muestras_por_periodo'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'periodoActivoCT' => (string)($resLotesCT['periodo_activo'] ?? '7'),
             'filtroActivo' => $filtro,
             'conteos' => $conteos,
             'busqueda' => $busqueda,
@@ -337,26 +379,25 @@ class CapturaTecnicaControlador extends ControladorBase {
 
     /**
      * Pantalla dedicada exclusivamente a llenar datos técnicos del ensayo (100% ciego ISO/IEC 17025).
+     * Los ensayos de Compactación no se rellenan aquí; únicamente se visualizan/revisan en Operaciones.
      */
     public function llenar(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarAccesoCaptura($respuesta);
-        $idDetalle = (int)($_GET['id_detalle'] ?? 0);
-        if ($idDetalle > 0) {
+        $idDetalle = (int)($_GET['id_detalle'] ?? $_GET['id'] ?? 0);
+        if ($idDetalle > 0 && function_exists('esItemCompactacion')) {
             try {
                 $db = Conexion::obtenerInstancia();
-                $stmtC = $db->prepare("
-                    SELECT cd.id, cd.descripcion_ensayo, cd.norma_astm,
-                           p.formato_id, p.nombre_comercial, p.ensayo_servicio,
-                           fe.nombre AS formato_nombre, fe.archivo_markdown
+                $stComp = $db->prepare("
+                    SELECT cd.descripcion_ensayo, cd.norma_astm, p.nombre_comercial, p.ensayo_servicio, fe.archivo_markdown
                     FROM cotizacion_detalles cd
-                    LEFT JOIN productos p ON cd.id_producto = p.id
-                    LEFT JOIN formatos_ensayos fe ON p.formato_id = fe.id
+                    LEFT JOIN productos p ON p.id = cd.id_producto
+                    LEFT JOIN formatos_ensayos fe ON fe.id = p.formato_id
                     WHERE cd.id = :id LIMIT 1
                 ");
-                $stmtC->execute(['id' => $idDetalle]);
-                $detRow = $stmtC->fetch(\PDO::FETCH_ASSOC);
-                if ($detRow && function_exists('esItemCompactacion') && esItemCompactacion($detRow)) {
-                    $_SESSION['error'] = 'Los ensayos de compactación se capturan directamente en Órdenes de Servicio (Recepción), no en Captura Técnica.';
+                $stComp->execute(['id' => $idDetalle]);
+                $rowComp = $stComp->fetch(\PDO::FETCH_ASSOC);
+                if ($rowComp && esItemCompactacion($rowComp)) {
+                    $_SESSION['error'] = 'En Compactación el técnico no rellena datos en Captura Técnica; los datos se visualizan y revisan directamente en Operaciones.';
                     $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
                     return;
                 }

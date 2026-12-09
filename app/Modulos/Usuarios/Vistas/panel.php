@@ -688,6 +688,233 @@
         .cajon-search-wrap { width: 100%; }
         .cajon-modal-controls { width: 100%; }
     }
+
+    /* BARRA Y MODAL ORGANIZADOR DEL CAJÓN DE APLICACIONES */
+    .cajon-toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        width: 100%;
+        padding: 0 6px 6px;
+        border-bottom: 1px solid #f1f5f9;
+        margin-bottom: 6px;
+    }
+    .cajon-toolbar-info {
+        font-size: 13px;
+        color: #64748b;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .btn-ordenar-cajon {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 14px;
+        border-radius: 10px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #1F3864;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        font-family: 'Inter', sans-serif;
+    }
+    .btn-ordenar-cajon:hover {
+        background: #f1f5f9;
+        border-color: #103487;
+        color: #103487;
+    }
+    .orden-lista {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .orden-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        transition: border-color 0.15s, background-color 0.15s, transform 0.15s, box-shadow 0.15s;
+        user-select: none;
+    }
+    .orden-item:hover {
+        border-color: #cbd5e1;
+        background: #fafcff;
+    }
+    .orden-item.is-principal {
+        border-left: 3px solid #103487;
+    }
+    .orden-item.dragging {
+        opacity: 0.45;
+        border-style: dashed;
+        border-color: #103487;
+    }
+    .orden-item.drag-over {
+        border-color: #103487;
+        box-shadow: 0 0 0 2px rgba(16, 52, 135, 0.16);
+        background: #eff6ff;
+    }
+    .orden-drag-handle {
+        color: #94a3b8;
+        cursor: grab;
+        padding: 4px 6px;
+        font-size: 15px;
+        flex-shrink: 0;
+    }
+    .orden-drag-handle:active { cursor: grabbing; }
+    .orden-pos-badge {
+        min-width: 30px;
+        height: 26px;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+        background: #f1f5f9;
+        color: #475569;
+        flex-shrink: 0;
+    }
+    .orden-item.is-principal .orden-pos-badge {
+        background: #eef2ff;
+        color: #103487;
+    }
+    .orden-mini-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #ffffff;
+        font-size: 15px;
+        flex-shrink: 0;
+    }
+    .orden-item-info {
+        flex: 1;
+        min-width: 0;
+    }
+    .orden-item-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #0f172a;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .orden-zone-pill {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 999px;
+    }
+    .orden-zone-pill.principal {
+        background: #dbeafe;
+        color: #1e40af;
+    }
+    .orden-zone-pill.extra {
+        background: #f1f5f9;
+        color: #64748b;
+    }
+    .orden-item-desc {
+        font-size: 12px;
+        color: #64748b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .orden-item-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+    }
+    .orden-move-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        transition: all 0.15s;
+    }
+    .orden-move-btn:hover:not(:disabled) {
+        background: #eff6ff;
+        border-color: #103487;
+        color: #103487;
+    }
+    .orden-move-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+    }
+    .orden-divider {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 6px 0;
+        color: #64748b;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    .orden-divider::before,
+    .orden-divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #cbd5e1;
+    }
+    .cajon-modal-footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 24px;
+        border-top: 1px solid #e2e8f0;
+        background: #f8fafc;
+    }
+    .btn-cajon-primary {
+        padding: 8px 18px;
+        border-radius: 9px;
+        border: 1px solid #103487;
+        background: #103487;
+        color: #ffffff;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+    }
+    .btn-cajon-primary:hover:not(:disabled) { background: #0c2766; }
+    .btn-cajon-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-cajon-secondary {
+        padding: 8px 14px;
+        border-radius: 9px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .btn-cajon-secondary:hover { background: #f1f5f9; }
 </style>
 
 <div class="dashboard-container">
@@ -718,6 +945,13 @@
 
     <!-- 📱 APP DRAWER SECTION -->
     <?php
+        $resolverClaveApp = static function (array $app, int $idx): string {
+            if (!empty($app['key']) && is_string($app['key'])) {
+                return strtolower(trim($app['key']));
+            }
+            $slug = strtolower(trim((string)preg_replace('/[^a-zA-Z0-9]+/', '_', (string)($app['nombre'] ?? ('app_' . $idx))), '_'));
+            return $slug !== '' ? $slug : ('app_' . $idx);
+        };
         $totalAppsCajon = count($cajon_aplicaciones);
         $tieneCajonExtra = ($totalAppsCajon > 5);
         $appsPrincipales = $tieneCajonExtra ? array_slice($cajon_aplicaciones, 0, 5) : $cajon_aplicaciones;
@@ -726,11 +960,36 @@
             ? implode(', ', array_slice(array_map(static fn($a) => (string)$a['nombre'], $appsRestantes), 0, 3))
               . (count($appsRestantes) > 3 ? '...' : '')
             : '';
+        $csrfPanelToken = (string)($csrf_token ?? ($_SESSION['csrf_token'] ?? ''));
     ?>
     <div id="app-drawer-section" class="app-drawer-section">
-        <div class="app-grid">
-            <?php foreach ($appsPrincipales as $app): ?>
-                <a href="<?= $app['link'] ?>" class="app-card" style="--app-color: <?= $app['color'] ?>;">
+        <?php if ($totalAppsCajon > 1): ?>
+        <div class="cajon-toolbar">
+            <div class="cajon-toolbar-info">
+                <i class="fa-solid fa-cubes" style="color: #103487;"></i>
+                <span>
+                    <strong><?= $totalAppsCajon ?></strong> módulos disponibles
+                    <?php if ($tieneCajonExtra): ?>
+                        · Los primeros 5 se muestran aquí
+                    <?php endif; ?>
+                </span>
+            </div>
+            <button type="button" id="btnOrdenarCajonApps" class="btn-ordenar-cajon" title="Arrastra o mueve los módulos para elegir su orden en el panel">
+                <i class="fa-solid fa-arrow-up-wide-short"></i> Ordenar módulos
+            </button>
+        </div>
+        <?php endif; ?>
+        <div class="app-grid" id="gridAppsPrincipales">
+            <?php foreach ($appsPrincipales as $idxAppP => $app):
+                $appKey = $resolverClaveApp($app, $idxAppP);
+            ?>
+                <a href="<?= $app['link'] ?>"
+                   class="app-card js-cajon-modulo"
+                   data-app-key="<?= htmlspecialchars($appKey, ENT_QUOTES, 'UTF-8') ?>"
+                   data-app-icon="<?= htmlspecialchars((string)$app['icon'], ENT_QUOTES, 'UTF-8') ?>"
+                   data-app-color="<?= htmlspecialchars((string)$app['color'], ENT_QUOTES, 'UTF-8') ?>"
+                   data-search="<?= htmlspecialchars(mb_strtolower($app['nombre'] . ' ' . $app['desc'], 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>"
+                   style="--app-color: <?= $app['color'] ?>;">
                     <div class="app-icon-container">
                         <i class="<?= $app['icon'] ?>"></i>
                     </div>
@@ -746,7 +1005,7 @@
 
             <?php if ($tieneCajonExtra): ?>
                 <button type="button" id="btnAbrirCajonApps" class="app-card app-folder-trigger" style="--app-color: linear-gradient(135deg, #103487, #2563eb);" aria-haspopup="dialog" aria-controls="modalCajonApps">
-                    <div class="app-folder-icon" aria-hidden="true">
+                    <div class="app-folder-icon" id="folderMiniTiles" aria-hidden="true">
                         <?php foreach (array_slice($appsRestantes, 0, 4) as $miniApp): ?>
                             <span class="app-folder-mini-tile" style="background: <?= $miniApp['color'] ?>;">
                                 <i class="<?= $miniApp['icon'] ?>"></i>
@@ -756,9 +1015,9 @@
                     <div class="app-details">
                         <span class="app-name-title">
                             Más Aplicaciones
-                            <span class="app-folder-badge">+<?= count($appsRestantes) ?></span>
+                            <span class="app-folder-badge" id="badgeMasApps">+<?= count($appsRestantes) ?></span>
                         </span>
-                        <p class="app-desc"><?= htmlspecialchars($previewRestantesNombres, ENT_QUOTES, 'UTF-8') ?></p>
+                        <p class="app-desc" id="previewMasApps"><?= htmlspecialchars($previewRestantesNombres, ENT_QUOTES, 'UTF-8') ?></p>
                     </div>
                     <div class="app-arrow">
                         <i class="fa-solid fa-grip"></i>
@@ -779,7 +1038,7 @@
                     </div>
                     <div>
                         <h3 id="tituloCajonApps" class="cajon-modal-title">Cajón de Aplicaciones</h3>
-                        <p class="cajon-modal-sub"><?= count($appsRestantes) ?> módulos adicionales disponibles</p>
+                        <p class="cajon-modal-sub" id="subtituloCajonApps"><?= count($appsRestantes) ?> módulos adicionales disponibles</p>
                     </div>
                 </div>
                 <div class="cajon-modal-controls">
@@ -787,6 +1046,9 @@
                         <i class="fa-solid fa-magnifying-glass"></i>
                         <input type="text" id="buscarModuloCajon" class="cajon-search-input" placeholder="Buscar módulo..." autocomplete="off">
                     </div>
+                    <button type="button" id="btnOrdenarDesdeModal" class="btn-ordenar-cajon" title="Cambiar orden de módulos">
+                        <i class="fa-solid fa-arrow-up-wide-short"></i> Ordenar
+                    </button>
                     <button type="button" id="btnCerrarCajonApps" class="cajon-close-btn" aria-label="Cerrar cajón de aplicaciones">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
@@ -794,9 +1056,14 @@
             </div>
             <div class="cajon-modal-body">
                 <div class="app-grid" id="gridAppsRestantes">
-                    <?php foreach ($appsRestantes as $app): ?>
+                    <?php foreach ($appsRestantes as $idxAppR => $app):
+                        $appKey = $resolverClaveApp($app, 5 + $idxAppR);
+                    ?>
                         <a href="<?= $app['link'] ?>"
-                           class="app-card cajon-app-item"
+                           class="app-card cajon-app-item js-cajon-modulo"
+                           data-app-key="<?= htmlspecialchars($appKey, ENT_QUOTES, 'UTF-8') ?>"
+                           data-app-icon="<?= htmlspecialchars((string)$app['icon'], ENT_QUOTES, 'UTF-8') ?>"
+                           data-app-color="<?= htmlspecialchars((string)$app['color'], ENT_QUOTES, 'UTF-8') ?>"
                            data-search="<?= htmlspecialchars(mb_strtolower($app['nombre'] . ' ' . $app['desc'], 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>"
                            style="--app-color: <?= $app['color'] ?>;">
                             <div class="app-icon-container">
@@ -815,6 +1082,51 @@
                 <div id="cajonSinResultados" class="cajon-empty-search">
                     <i class="fa-solid fa-magnifying-glass" style="font-size: 24px; opacity: 0.35; display: block; margin-bottom: 8px;"></i>
                     No se encontraron módulos con ese criterio.
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($totalAppsCajon > 1): ?>
+    <!-- ↕️ MODAL ORGANIZAR ORDEN DEL CAJÓN DE APLICACIONES -->
+    <div id="modalOrdenarCajon" class="cajon-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloOrdenarCajon" data-csrf="<?= htmlspecialchars($csrfPanelToken, ENT_QUOTES, 'UTF-8') ?>">
+        <div class="cajon-modal-dialog" style="width: min(760px, 95vw);">
+            <div class="cajon-modal-header">
+                <div class="cajon-modal-title-group">
+                    <div class="cajon-modal-title-icon">
+                        <i class="fa-solid fa-arrow-up-wide-short"></i>
+                    </div>
+                    <div>
+                        <h3 id="tituloOrdenarCajon" class="cajon-modal-title">Ordenar Módulos del Cajón</h3>
+                        <p class="cajon-modal-sub">Arrastra las filas o usa las flechas. Los primeros 5 se fijan directamente en el Panel principal.</p>
+                    </div>
+                </div>
+                <button type="button" id="btnCerrarOrdenarCajon" class="cajon-close-btn" aria-label="Cerrar organizador">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="cajon-modal-body" style="padding: 18px 22px;">
+                <div id="ordenCajonFeedback" style="display: none; margin-bottom: 12px; padding: 10px 14px; border-radius: 9px; font-size: 13px; font-weight: 600;"></div>
+                <div id="listaOrdenCajon" class="orden-lista"></div>
+            </div>
+            <div class="cajon-modal-footer">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <?php if ($esAdmin): ?>
+                    <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #1e293b; cursor: pointer; margin: 0;">
+                        <input type="checkbox" id="chkOrdenGlobalCajon" style="width: 16px; height: 16px; accent-color: #103487; cursor: pointer;">
+                        <span>Aplicar también como orden predeterminado para todos los usuarios</span>
+                    </label>
+                    <?php endif; ?>
+                    <button type="button" id="btnRestablecerOrdenCajon" class="btn-cajon-secondary" style="width: fit-content; padding: 5px 11px; font-size: 12px;">
+                        <i class="fa-solid fa-rotate-left"></i> Restablecer orden original
+                    </button>
+                </div>
+                <div style="display: inline-flex; align-items: center; gap: 8px;">
+                    <button type="button" id="btnCancelarOrdenCajon" class="btn-cajon-secondary">Cancelar</button>
+                    <button type="button" id="btnGuardarOrdenCajon" class="btn-cajon-primary">
+                        <i class="fa-solid fa-floppy-disk"></i> Guardar orden
+                    </button>
                 </div>
             </div>
         </div>
@@ -1071,8 +1383,9 @@ document.addEventListener("DOMContentLoaded", function() {
 
     function filtrarCajonApps(query) {
         const q = normalizarTexto(query).trim();
+        const itemsActuales = modalCajon ? Array.from(modalCajon.querySelectorAll('.cajon-app-item')) : [];
         let visibles = 0;
-        itemsCajon.forEach(item => {
+        itemsActuales.forEach(item => {
             const hay = normalizarTexto(item.getAttribute('data-search') || item.textContent);
             const match = (!q || hay.includes(q));
             item.style.display = match ? '' : 'none';
@@ -1099,6 +1412,279 @@ document.addEventListener("DOMContentLoaded", function() {
         if (inputBuscarCajon) {
             inputBuscarCajon.addEventListener('input', (e) => filtrarCajonApps(e.target.value));
         }
+    }
+
+    // ↕️ ORGANIZADOR DE ORDEN DEL CAJÓN DE APLICACIONES (Drag & Drop + Flechas + Guardado BD)
+    const modalOrdenar = document.getElementById('modalOrdenarCajon');
+    const btnOrdenar = document.getElementById('btnOrdenarCajonApps');
+    const btnOrdenarModal = document.getElementById('btnOrdenarDesdeModal');
+    const btnCerrarOrdenar = document.getElementById('btnCerrarOrdenarCajon');
+    const btnCancelarOrdenar = document.getElementById('btnCancelarOrdenCajon');
+    const btnGuardarOrden = document.getElementById('btnGuardarOrdenCajon');
+    const btnRestablecerOrden = document.getElementById('btnRestablecerOrdenCajon');
+    const listaOrdenEl = document.getElementById('listaOrdenCajon');
+    const feedbackOrdenEl = document.getElementById('ordenCajonFeedback');
+    const gridPrincipales = document.getElementById('gridAppsPrincipales');
+    const gridRestantes = document.getElementById('gridAppsRestantes');
+
+    let ordenTemporalApps = [];
+    let dragSourceIndex = null;
+
+    function escOrdenHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function leerModulosActualesDom() {
+        const cards = [];
+        if (gridPrincipales) {
+            gridPrincipales.querySelectorAll('a.js-cajon-modulo').forEach(el => cards.push(el));
+        }
+        if (gridRestantes) {
+            gridRestantes.querySelectorAll('a.js-cajon-modulo').forEach(el => cards.push(el));
+        }
+        return cards.map(el => ({
+            key: el.getAttribute('data-app-key') || '',
+            nombre: (el.querySelector('.app-name-title')?.textContent || '').trim(),
+            desc: (el.querySelector('.app-desc')?.textContent || '').trim(),
+            icon: el.getAttribute('data-app-icon') || 'fa-solid fa-cube',
+            color: el.getAttribute('data-app-color') || 'linear-gradient(135deg, #103487, #1e40af)',
+            el
+        })).filter(it => it.key !== '');
+    }
+
+    function mostrarFeedbackOrden(msg, tipo = 'ok') {
+        if (!feedbackOrdenEl) return;
+        feedbackOrdenEl.style.display = 'block';
+        if (tipo === 'err') {
+            feedbackOrdenEl.style.background = '#fef2f2';
+            feedbackOrdenEl.style.border = '1px solid #fecaca';
+            feedbackOrdenEl.style.color = '#b91c1c';
+        } else {
+            feedbackOrdenEl.style.background = '#ecfdf5';
+            feedbackOrdenEl.style.border = '1px solid #a7f3d0';
+            feedbackOrdenEl.style.color = '#15803d';
+        }
+        feedbackOrdenEl.textContent = msg;
+    }
+
+    function moverItemOrden(fromIdx, toIdx) {
+        if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= ordenTemporalApps.length || toIdx >= ordenTemporalApps.length) {
+            return;
+        }
+        const [moved] = ordenTemporalApps.splice(fromIdx, 1);
+        ordenTemporalApps.splice(toIdx, 0, moved);
+        renderizarListaOrden();
+    }
+
+    function renderizarListaOrden() {
+        if (!listaOrdenEl) return;
+        const tieneExtra = ordenTemporalApps.length > 5;
+        listaOrdenEl.innerHTML = '';
+
+        ordenTemporalApps.forEach((app, idx) => {
+            if (tieneExtra && idx === 5) {
+                const div = document.createElement('div');
+                div.className = 'orden-divider';
+                div.textContent = '▲ Visibles directamente en el Panel (1–5) · ▼ Dentro de Más Aplicaciones (6+)';
+                listaOrdenEl.appendChild(div);
+            }
+
+            const esPrincipal = !tieneExtra || idx < 5;
+            const row = document.createElement('div');
+            row.className = 'orden-item' + (esPrincipal ? ' is-principal' : '');
+            row.setAttribute('draggable', 'true');
+            row.setAttribute('data-idx', String(idx));
+            row.innerHTML = `
+                <span class="orden-drag-handle" title="Arrastrar para reordenar"><i class="fa-solid fa-grip-vertical"></i></span>
+                <span class="orden-pos-badge">#${idx + 1}</span>
+                <span class="orden-mini-icon" style="background: ${escOrdenHtml(app.color)};"><i class="${escOrdenHtml(app.icon)}"></i></span>
+                <div class="orden-item-info">
+                    <div class="orden-item-title">
+                        <span>${escOrdenHtml(app.nombre)}</span>
+                        <span class="orden-zone-pill ${esPrincipal ? 'principal' : 'extra'}">${esPrincipal ? 'Principal' : 'Más Apps'}</span>
+                    </div>
+                    <div class="orden-item-desc">${escOrdenHtml(app.desc)}</div>
+                </div>
+                <div class="orden-item-actions">
+                    <button type="button" class="orden-move-btn js-move-top" title="Fijar en posición #1" ${idx === 0 ? 'disabled' : ''}><i class="fa-solid fa-angles-up"></i></button>
+                    <button type="button" class="orden-move-btn js-move-up" title="Subir una posición" ${idx === 0 ? 'disabled' : ''}><i class="fa-solid fa-chevron-up"></i></button>
+                    <button type="button" class="orden-move-btn js-move-down" title="Bajar una posición" ${idx === ordenTemporalApps.length - 1 ? 'disabled' : ''}><i class="fa-solid fa-chevron-down"></i></button>
+                </div>
+            `;
+
+            row.querySelector('.js-move-top')?.addEventListener('click', () => moverItemOrden(idx, 0));
+            row.querySelector('.js-move-up')?.addEventListener('click', () => moverItemOrden(idx, idx - 1));
+            row.querySelector('.js-move-down')?.addEventListener('click', () => moverItemOrden(idx, idx + 1));
+
+            row.addEventListener('dragstart', (e) => {
+                dragSourceIndex = idx;
+                row.classList.add('dragging');
+                if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(idx));
+                }
+            });
+            row.addEventListener('dragend', () => {
+                row.classList.remove('dragging');
+                listaOrdenEl.querySelectorAll('.orden-item.drag-over').forEach(el => el.classList.remove('drag-over'));
+                dragSourceIndex = null;
+            });
+            row.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                if (dragSourceIndex !== null && dragSourceIndex !== idx) {
+                    row.classList.add('drag-over');
+                }
+            });
+            row.addEventListener('dragleave', () => {
+                row.classList.remove('drag-over');
+            });
+            row.addEventListener('drop', (e) => {
+                e.preventDefault();
+                row.classList.remove('drag-over');
+                const fromIdx = dragSourceIndex !== null ? dragSourceIndex : parseInt(e.dataTransfer?.getData('text/plain') || '-1', 10);
+                if (!isNaN(fromIdx) && fromIdx >= 0 && fromIdx !== idx) {
+                    moverItemOrden(fromIdx, idx);
+                }
+            });
+
+            listaOrdenEl.appendChild(row);
+        });
+    }
+
+    function aplicarOrdenEnDom(listaOrdenada) {
+        if (!gridPrincipales) return;
+        const tieneExtra = listaOrdenada.length > 5 && !!gridRestantes;
+        const principales = tieneExtra ? listaOrdenada.slice(0, 5) : listaOrdenada;
+        const restantes = tieneExtra ? listaOrdenada.slice(5) : [];
+
+        principales.forEach(item => {
+            item.el.classList.remove('cajon-app-item');
+            item.el.style.display = '';
+            if (btnAbrirCajon && btnAbrirCajon.parentNode === gridPrincipales) {
+                gridPrincipales.insertBefore(item.el, btnAbrirCajon);
+            } else {
+                gridPrincipales.appendChild(item.el);
+            }
+        });
+
+        if (tieneExtra && gridRestantes) {
+            restantes.forEach(item => {
+                item.el.classList.add('cajon-app-item');
+                item.el.style.display = '';
+                gridRestantes.appendChild(item.el);
+            });
+
+            const tilesEl = document.getElementById('folderMiniTiles');
+            if (tilesEl) {
+                tilesEl.innerHTML = restantes.slice(0, 4).map(m => (
+                    `<span class="app-folder-mini-tile" style="background: ${escOrdenHtml(m.color)};"><i class="${escOrdenHtml(m.icon)}"></i></span>`
+                )).join('');
+            }
+            const badgeEl = document.getElementById('badgeMasApps');
+            if (badgeEl) badgeEl.textContent = '+' + restantes.length;
+            const prevEl = document.getElementById('previewMasApps');
+            if (prevEl) {
+                prevEl.textContent = restantes.slice(0, 3).map(m => m.nombre).join(', ') + (restantes.length > 3 ? '...' : '');
+            }
+            const subEl = document.getElementById('subtituloCajonApps');
+            if (subEl) subEl.textContent = `${restantes.length} módulos adicionales disponibles`;
+        }
+    }
+
+    function abrirModalOrdenar() {
+        if (!modalOrdenar) return;
+        if (modalCajon && modalCajon.classList.contains('abierto')) {
+            cerrarCajonApps();
+        }
+        ordenTemporalApps = leerModulosActualesDom();
+        if (feedbackOrdenEl) feedbackOrdenEl.style.display = 'none';
+        renderizarListaOrden();
+        modalOrdenar.classList.add('abierto');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function cerrarModalOrdenar() {
+        if (!modalOrdenar) return;
+        modalOrdenar.classList.remove('abierto');
+        document.body.style.overflow = '';
+    }
+
+    if (modalOrdenar) {
+        btnOrdenar?.addEventListener('click', abrirModalOrdenar);
+        btnOrdenarModal?.addEventListener('click', abrirModalOrdenar);
+        btnCerrarOrdenar?.addEventListener('click', cerrarModalOrdenar);
+        btnCancelarOrdenar?.addEventListener('click', cerrarModalOrdenar);
+        modalOrdenar.addEventListener('click', (e) => {
+            if (e.target === modalOrdenar) cerrarModalOrdenar();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && modalOrdenar.classList.contains('abierto')) {
+                cerrarModalOrdenar();
+            }
+        });
+
+        btnGuardarOrden?.addEventListener('click', async () => {
+            const csrf = modalOrdenar.getAttribute('data-csrf') || '';
+            const aplicarGlobal = document.getElementById('chkOrdenGlobalCajon')?.checked ? '1' : '0';
+            const claves = ordenTemporalApps.map(a => a.key);
+            btnGuardarOrden.disabled = true;
+            try {
+                const fd = new FormData();
+                fd.append('csrf_token', csrf);
+                fd.append('accion', 'guardar');
+                fd.append('orden', JSON.stringify(claves));
+                fd.append('aplicar_global', aplicarGlobal);
+                const resp = await fetch('/Cycsa/publico/panel/guardar-orden-cajon', {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await resp.json();
+                if (!resp.ok || data.status !== 'success') {
+                    mostrarFeedbackOrden(data.message || 'No se pudo guardar el orden.', 'err');
+                } else {
+                    aplicarOrdenEnDom(ordenTemporalApps);
+                    mostrarFeedbackOrden(data.message || 'Orden guardado correctamente.', 'ok');
+                    setTimeout(() => cerrarModalOrdenar(), 650);
+                }
+            } catch (err) {
+                mostrarFeedbackOrden('Error de conexión al guardar el orden.', 'err');
+            } finally {
+                btnGuardarOrden.disabled = false;
+            }
+        });
+
+        btnRestablecerOrden?.addEventListener('click', async () => {
+            const csrf = modalOrdenar.getAttribute('data-csrf') || '';
+            const aplicarGlobal = document.getElementById('chkOrdenGlobalCajon')?.checked ? '1' : '0';
+            btnRestablecerOrden.disabled = true;
+            try {
+                const fd = new FormData();
+                fd.append('csrf_token', csrf);
+                fd.append('accion', 'restablecer');
+                fd.append('aplicar_global', aplicarGlobal);
+                const resp = await fetch('/Cycsa/publico/panel/guardar-orden-cajon', {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await resp.json();
+                if (!resp.ok || data.status !== 'success') {
+                    mostrarFeedbackOrden(data.message || 'No se pudo restablecer el orden.', 'err');
+                } else {
+                    window.location.reload();
+                }
+            } catch (err) {
+                mostrarFeedbackOrden('Error de conexión al restablecer el orden.', 'err');
+            } finally {
+                btnRestablecerOrden.disabled = false;
+            }
+        });
     }
 
     // 🔀 LOGICA DE CAMBIO DE PESTAÑAS (Solo Administradores)

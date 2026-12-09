@@ -113,6 +113,18 @@ if (isset($datosMatriz) && is_array($datosMatriz)) {
             </a>
         <?php endif; ?>
         <a href="/Cycsa/publico/laboratorio" class="btn-accion btn-secondary-lab"><i class="fa-solid fa-arrow-left"></i> Volver a Bandeja</a>
+        <?php
+            $muestraEsAnuladaDet = (strcasecmp((string)($muestra['estado_recepcion'] ?? ($muestra['estado'] ?? '')), 'Anulada') === 0);
+        ?>
+        <?php if (!$muestraEsAnuladaDet && in_array((int)($rolUsuario ?? 0), [1, 2, 3], true)): ?>
+            <button type="button" class="btn-accion" style="background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;" onclick="abrirModalAnularMuestraDet()">
+                <i class="fa-solid fa-ban"></i> Anular Muestra
+            </button>
+        <?php elseif ($muestraEsAnuladaDet): ?>
+            <span class="badge-lab" style="background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; padding: 6px 12px;">
+                <i class="fa-solid fa-ban"></i> Muestra Anulada (Código Bloqueado)
+            </span>
+        <?php endif; ?>
         <?php if ($puedeReidentificar): ?>
             <button type="button" class="btn-accion btn-warning-lab" onclick="abrirModalReidentificar('<?= htmlspecialchars($muestra['codigo_lab']) ?>', <?= (int)$muestra['muestra_id'] ?>)">
                 <i class="fa-solid fa-shield-halved"></i> Reidentificar (AuditorÃ­a)
@@ -211,11 +223,11 @@ if (isset($datosMatriz) && is_array($datosMatriz)) {
         <div>
             <?php if (!$planActivo): ?>
                 <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalConfigurarPlan()">
-                    <i class="fa-solid fa-plus-circle"></i> Configurar Plan de Roturas
+                    <i class="fa-solid fa-plus-circle"></i> Configurar Plan de Ensayos
                 </button>
             <?php elseif ($puedeEditarPlan): ?>
                 <button type="button" class="btn-accion btn-secondary-lab" onclick="abrirModalConfigurarPlan()">
-                    <i class="fa-solid fa-pen-to-square"></i> Editar Plan (0 roturas)
+                    <i class="fa-solid fa-pen-to-square"></i> Editar Plan (0 ensayos)
                 </button>
             <?php elseif ($rolUsuario === 1 || $rolUsuario === 3): ?>
                 <button type="button" class="btn-accion btn-warning-lab" onclick="abrirModalModificarPlanAutorizado()">
@@ -406,11 +418,11 @@ if (isset($datosMatriz) && is_array($datosMatriz)) {
                     <?php endif; ?>
                 </td>
                 <td style="text-align: right; white-space: nowrap;">
-                    <?php if (!$ensayado && !empty($esp['plan_edad_id'])):
+                    <?php if (!$ensayado && !empty($esp['id'])):
                         $tolEspDetalle = $resolverToleranciaAstmRealDet((int)($esp['edad_dias'] ?: 28), $esp['tolerancia_horas'] ?? null);
                     ?>
-                        <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalRegistrarRotura(<?= (int)$esp['id'] ?>, '<?= htmlspecialchars($esp['codigo_lab']) ?>', <?= (int)$esp['plan_edad_id'] ?>, <?= (int)$esp['edad_dias'] ?>, '<?= $esp['fecha_programada'] ?>', <?= $tolEspDetalle ?>)">
-                            <i class="fa-solid fa-hammer"></i> Ensayar
+                        <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalRegistrarRotura(<?= (int)$esp['id'] ?>, '<?= htmlspecialchars($esp['codigo_lab']) ?>', <?= (int)($esp['plan_edad_id'] ?? 0) ?>, <?= (int)($esp['edad_dias'] ?: 28) ?>, '<?= htmlspecialchars((string)($esp['fecha_programada'] ?? ''), ENT_QUOTES, 'UTF-8') ?>', <?= $tolEspDetalle ?>)">
+                            <i class="fa-solid fa-flask-vial"></i> Ensayar
                         </button>
                     <?php endif; ?>
                     <a href="/Cycsa/publico/laboratorio/etiqueta-probeta?id=<?= (int)$esp['id'] ?>" target="_blank" class="btn-accion btn-secondary-lab" title="Imprimir etiqueta oficial con QR">
@@ -631,7 +643,12 @@ if (isset($datosMatriz) && is_array($datosMatriz)) {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 14px;">
                 <div>
-                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: block; margin-bottom: 4px;">Fecha y Hora Real de Ensayo:</label>
+                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                        <span>Fecha y Hora Real de Ensayo:</span>
+                        <button type="button" onclick="establecerFechaActualRoturaDetalle()" style="border: 1px solid #cbd5e1; background: #f8fafc; color: #103487; border-radius: 5px; padding: 1px 8px; font-size: 10.5px; font-weight: 700; cursor: pointer;" title="Colocar fecha y hora actual">
+                            <i class="fa-regular fa-clock"></i> Ahora
+                        </button>
+                    </label>
                     <input type="datetime-local" id="rot_fecha_real" name="fecha_real" class="form-control" style="width: 100%; box-sizing: border-box; height: 38px; font-size: 13px;" value="<?= date('Y-m-d\TH:i') ?>" onchange="verificarToleranciaTiempo(); calcularEsfuerzoEnVivo();" required>
                 </div>
                 <div>
@@ -743,21 +760,21 @@ if (isset($datosMatriz) && is_array($datosMatriz)) {
                 </div>
             </div>
 
-            <!-- Alerta y Justificación de Tolerancia Temporal -->
-            <div id="box_justificacion_tolerancia" style="display: none; background: #fff1f2; border: 1.5px solid #fecaca; border-radius: 8px; padding: 14px; margin-bottom: 15px;">
-                <div style="font-size: 13px; font-weight: 800; color: #991b1b; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
-                    <i class="fa-solid fa-triangle-exclamation"></i> ENSAYO FUERA DE TOLERANCIA ASTM C39 (<span id="rot_alerta_tolerancia">&plusmn;20 hrs</span>)
+            <!-- Nota informativa de referencia temporal (no bloqueante: se puede ensayar en cualquier momento) -->
+            <div id="box_justificacion_tolerancia" style="display: none; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 12px 14px; margin-bottom: 15px;">
+                <div style="font-size: 12.5px; font-weight: 700; color: #92400e; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
+                    <i class="fa-solid fa-circle-info"></i> Referencia de fecha programada (<span id="rot_alerta_tolerancia">&plusmn;20 hrs</span> ASTM C39)
                 </div>
-                <div style="font-size: 13px; color: #881337; margin-bottom: 8px; line-height: 1.4;">
-                    La fecha/hora seleccionada excede la ventana de tolerancia admisible para esta edad (&plusmn;<span id="rot_tol_hrs_txt">20</span> hrs). Es mandatorio registrar una justificación técnica para el informe.
+                <div style="font-size: 12px; color: #78350f; margin-bottom: 8px; line-height: 1.4;">
+                    La fecha/hora seleccionada difiere de la programada (&plusmn;<span id="rot_tol_hrs_txt">20</span> hrs). Puede registrar el ensayo en cualquier momento; observación opcional:
                 </div>
-                <textarea id="rot_justificacion" name="justificacion" rows="2" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font-size: 13px;" placeholder="Justificación técnica por ensayo extemporáneo..."></textarea>
+                <textarea id="rot_justificacion" name="justificacion" rows="2" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font-size: 12.5px; border: 1px solid #fcd34d;" placeholder="Observación opcional (no obligatoria)..."></textarea>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 15px; border-top: 1px solid #e2e8f0; padding-top: 14px;">
                 <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalRegistrarRotura()" style="padding: 9px 18px; font-size: 13px; font-weight: 600;">Cancelar</button>
                 <button type="submit" class="btn-accion btn-primary-lab" style="padding: 9px 20px; font-size: 13px; font-weight: 700;">
-                    <i class="fa-solid fa-check"></i> Registrar Rotura
+                    <i class="fa-solid fa-check"></i> Registrar Ensayo
                 </button>
             </div>
         </form>
@@ -1045,38 +1062,41 @@ function recalcularDesdeHc61() {
     calcularEsfuerzoEnVivo();
 }
 
+function establecerFechaActualRoturaDetalle() {
+    const inp = document.getElementById('rot_fecha_real');
+    if (!inp) return;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    inp.value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    verificarToleranciaTiempo();
+    calcularEsfuerzoEnVivo();
+}
+
 function verificarToleranciaTiempo() {
     const fechaRealStr = document.getElementById('rot_fecha_real').value;
     const fechaProgStr = document.getElementById('rot_fecha_prog').value;
     const tolHoras = parseFloat(document.getElementById('rot_tol_horas').value || 20);
 
-    if (!fechaRealStr || !fechaProgStr) return;
+    const box = document.getElementById('box_justificacion_tolerancia');
+    const justArea = document.getElementById('rot_justificacion');
+    if (justArea) justArea.required = false;
+    if (!fechaRealStr || !fechaProgStr) {
+        if (box) box.style.display = 'none';
+        return;
+    }
 
     const tReal = new Date(fechaRealStr).getTime();
     const tProg = new Date(fechaProgStr + 'T08:00:00').getTime();
     const difHoras = Math.abs(tReal - tProg) / (1000 * 3600);
 
-    const box = document.getElementById('box_justificacion_tolerancia');
-    if (difHoras > tolHoras) {
-        box.style.display = 'block';
-        document.getElementById('rot_justificacion').required = true;
-    } else {
-        box.style.display = 'none';
-        document.getElementById('rot_justificacion').required = false;
+    if (box) {
+        box.style.display = (difHoras > tolHoras) ? 'block' : 'none';
     }
 }
 
 function validarEnvioRotura(e) {
-    const box = document.getElementById('box_justificacion_tolerancia');
-    if (box.style.display !== 'none') {
-        const just = document.getElementById('rot_justificacion').value.trim();
-        if (just.length < 5) {
-            e.preventDefault();
-            alert('El ensayo se encuentra fuera de tolerancia ASTM C39. Debe ingresar una justificaciÃ³n tÃ©cnica obligatoria.');
-            document.getElementById('rot_justificacion').focus();
-            return false;
-        }
-    }
+    // Se permite ensayar en cualquier momento sin bloqueo por fecha/hora programada
+    return true;
 }
 
 // Modal Devolver Informe
@@ -1125,7 +1145,52 @@ function cerrarModalDevolverInforme() {
     </div>
 </div>
 
+<!-- Modal Anular Muestra Permanentemente (ISO/IEC 17025) -->
+<div id="modalAnularMuestraDet" class="modal-lab">
+    <div class="modal-lab-content" style="max-width: 500px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 15px;">
+            <h3 style="margin: 0; color: #991b1b; font-size: 16px; font-weight: 800;">
+                <i class="fa-solid fa-ban"></i> Anular Muestra Permanentemente
+            </h3>
+            <button type="button" onclick="cerrarModalAnularMuestraDet()" style="border: none; background: none; font-size: 20px; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+
+        <form method="POST" action="/Cycsa/publico/laboratorio/anular-muestra">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="muestra_id" value="<?= (int)$muestra['muestra_id'] ?>">
+            <?php if (!empty($muestra['id_hoja'])): ?>
+                <input type="hidden" name="id_hoja" value="<?= (int)$muestra['id_hoja'] ?>">
+            <?php endif; ?>
+
+            <div style="background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; padding:10px 14px; border-radius:6px; font-size:12.5px; margin-bottom:12px;">
+                <i class="fa-solid fa-shield-halved"></i> Al anular la muestra <strong><?= htmlspecialchars((string)$muestra['codigo_lab']) ?></strong>, su código quedará <strong>bloqueado permanentemente</strong> y no podrá volver a reutilizarse.
+            </div>
+
+            <label style="display: block; font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 5px;">
+                Motivo obligatorio de anulación: *
+            </label>
+            <textarea name="motivo_anulacion" rows="3" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 6px;" placeholder="Especifique el motivo de la anulación..." required minlength="5"></textarea>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 15px;">
+                <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalAnularMuestraDet()">Cancelar</button>
+                <button type="submit" class="btn-accion" style="background: #dc2626; color: white; border: 1px solid #b91c1c;">
+                    <i class="fa-solid fa-ban"></i> Confirmar Anulación Irreversible
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
+function abrirModalAnularMuestraDet() {
+    const modal = document.getElementById('modalAnularMuestraDet');
+    if (modal) modal.style.display = 'block';
+}
+function cerrarModalAnularMuestraDet() {
+    const modal = document.getElementById('modalAnularMuestraDet');
+    if (modal) modal.style.display = 'none';
+}
+
 function abrirModalReemitirInforme(id, numero) {
     const idElem = document.getElementById('reem_informe_id');
     const numElem = document.getElementById('reem_informe_numero');
@@ -1146,7 +1211,8 @@ window.addEventListener('click', function(e) {
         'modalPlanRotura',
         'modalRegistrarRotura',
         'modalDevolverInforme',
-        'modalReemitirInforme'
+        'modalReemitirInforme',
+        'modalAnularMuestraDet'
     ];
     modales.forEach(function(mId) {
         const m = document.getElementById(mId);

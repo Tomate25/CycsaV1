@@ -296,21 +296,26 @@ class CotizacionesControlador extends ControladorBase {
             }
 
             $periodoCot = $this->extraerPeriodoDesdePost($datos);
-            if ((int)$periodoCot['es_mensual'] === 1) {
+            $esMensualGuardar = ((int)$periodoCot['es_mensual'] === 1);
+            if ($esMensualGuardar) {
                 $incluirAnexo = isset($datos['anexo_mensual'])
                     ? (!empty($datos['incluir_anexo_tecnico']) ? 1 : 0)
                     : 1;
                 $anexoTecnico = $incluirAnexo === 1
                     ? \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar(
-                        \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos)
+                        \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos, true)
                     )
                     : null;
             } else {
                 $incluirAnexo = !empty($datos['incluir_anexo_tecnico']) ? 1 : 0;
-                $anexoTecnico = !empty(trim((string)($datos['anexo_tecnico'] ?? ''))) ? trim((string)$datos['anexo_tecnico']) : null;
-                if (\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($anexoTecnico)) {
-                    $incluirAnexo = 0;
-                    $anexoTecnico = null;
+                if ($incluirAnexo === 1 && isset($datos['anexo_mensual']) && is_array($datos['anexo_mensual'])) {
+                    $anexoTecnico = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar(
+                        \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos, false)
+                    );
+                } else {
+                    $anexoTecnico = ($incluirAnexo === 1 && !empty(trim((string)($datos['anexo_tecnico'] ?? ''))))
+                        ? trim((string)$datos['anexo_tecnico'])
+                        : null;
                 }
             }
 
@@ -549,21 +554,26 @@ class CotizacionesControlador extends ControladorBase {
         }
 
         $periodoCot = $this->extraerPeriodoDesdePost($datos, $cotizacionPrev);
-        if ((int)$periodoCot['es_mensual'] === 1) {
+        $esMensualAct = ((int)$periodoCot['es_mensual'] === 1);
+        if ($esMensualAct) {
             $incluirAnexo = isset($datos['anexo_mensual'])
                 ? (!empty($datos['incluir_anexo_tecnico']) ? 1 : 0)
                 : (!isset($cotizacionPrev['incluir_anexo_tecnico']) ? 1 : ((int)$cotizacionPrev['incluir_anexo_tecnico'] === 1 ? 1 : 0));
             $anexoTecnico = $incluirAnexo === 1
                 ? \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar(
-                    \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos)
+                    \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos, true)
                 )
                 : null;
         } else {
             $incluirAnexo = !empty($datos['incluir_anexo_tecnico']) ? 1 : 0;
-            $anexoTecnico = !empty(trim((string)($datos['anexo_tecnico'] ?? ''))) ? trim((string)$datos['anexo_tecnico']) : null;
-            if (\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($anexoTecnico)) {
-                $incluirAnexo = 0;
-                $anexoTecnico = null;
+            if ($incluirAnexo === 1 && isset($datos['anexo_mensual']) && is_array($datos['anexo_mensual'])) {
+                $anexoTecnico = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar(
+                    \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($datos, false)
+                );
+            } else {
+                $anexoTecnico = ($incluirAnexo === 1 && !empty(trim((string)($datos['anexo_tecnico'] ?? ''))))
+                    ? trim((string)$datos['anexo_tecnico'])
+                    : null;
             }
         }
 

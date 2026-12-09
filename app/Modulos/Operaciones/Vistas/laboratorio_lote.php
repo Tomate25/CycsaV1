@@ -74,7 +74,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     $mapaMatrizJs[$mId] = $dmRow;
 
     foreach (($itemLote['especimenes'] ?? []) as $espItem) {
-        if (($espItem['estado'] ?? '') !== 'ensayado' && !empty($espItem['plan_edad_id'])) {
+        if (($espItem['estado'] ?? '') !== 'ensayado') {
             $edadItem = (int)($espItem['edad_dias'] ?? ($dmRow['edad_dias'] ?? 0));
             $tolItem = $resolverToleranciaAstmReal($edadItem, $espItem['tolerancia_horas'] ?? null);
             $fProgItem = (string)($espItem['fecha_programada'] ?? ($dmRow['fecha_rotura_programada'] ?? ''));
@@ -95,7 +95,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 'muestra_id' => $mId,
                 'especimen_id' => (int)$espItem['id'],
                 'codigo_lab' => (string)$espItem['codigo_lab'],
-                'plan_edad_id' => (int)$espItem['plan_edad_id'],
+                'plan_edad_id' => (int)($espItem['plan_edad_id'] ?? 0),
                 'edad_dias' => $edadItem,
                 'fecha_moldeo' => (string)($dmRow['fecha_fabricacion'] ?? ($mRow['fecha_moldeo'] ?? '')),
                 'fecha_programada' => $fProgItem,
@@ -205,11 +205,25 @@ foreach (($muestrasLote ?? []) as $itemLote) {
             Ensayo: <strong style="color: #1e293b;"><?= htmlspecialchars((string)$ensayoTitulo, ENT_QUOTES, 'UTF-8') ?></strong>
             (<?= htmlspecialchars((string)$normaTitulo, ENT_QUOTES, 'UTF-8') ?>)
             | Total en Lote: <strong style="color: #0369a1;"><?= $totalMuestrasLote ?> muestra(s)</strong>
+            <?php if (!empty($loteProximoActivo)): ?>
+                <span style="display:inline-flex; align-items:center; gap:5px; margin-left:6px; padding:2px 9px; border-radius:999px; background:#EEF2F9; color:#103487; border:1px solid #C7D4EA; font-size:12px; font-weight:700;">
+                    <i class="fa-regular fa-calendar-check"></i>
+                    <?= htmlspecialchars((string)($loteProximoActivo['etiqueta_lote'] ?? 'Lote programado'), ENT_QUOTES, 'UTF-8') ?>
+                    &middot; <?= htmlspecialchars(date('d/m/Y', strtotime((string)$loteProximoActivo['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?>
+                    <?php if (!empty($totalMuestrasHojaCompleta) && (int)$totalMuestrasHojaCompleta > $totalMuestrasLote): ?>
+                        (de <?= (int)$totalMuestrasHojaCompleta ?> en hoja)
+                    <?php endif; ?>
+                </span>
+            <?php endif; ?>
             <?php if ($totalReplicasCr > 0): ?>
                 (<span style="color: #b45309; font-weight: 700;"><?= $totalReplicasCr ?> Réplica(s) CR</span>)
             <?php endif; ?>
         </p>
     </div>
+    <?php
+        $aprobacionOpCompleta = !isset($aprobacionOperaciones) || !empty($aprobacionOperaciones['aprobado']);
+        $motivoBloqueoEnsayo = (string)($aprobacionOperaciones['motivo_bloqueo'] ?? '');
+    ?>
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
         <?php if (!empty($probetasListasAutoRomper)): ?>
             <form method="POST" action="/Cycsa/publico/laboratorio/registrar-roturas-lote" style="display: inline-flex; margin: 0;">
@@ -229,18 +243,23 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                     <input type="hidden" name="roturas[<?= $aIdx ?>][area]" value="<?= htmlspecialchars((string)$aEsp['area'], ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="roturas[<?= $aIdx ?>][tipo_falla]" value="<?= htmlspecialchars((string)$aEsp['tipo_falla_precargada'], ENT_QUOTES, 'UTF-8') ?>">
                 <?php endforeach; ?>
-                <button type="submit" class="btn-accion btn-success-lab" style="font-size: 13px; padding: 7px 14px;" title="Ejecutar el rompimiento automático usando los datos ya capturados en la matriz">
-                    <i class="fa-solid fa-bolt"></i> Romper Listas con Datos (<?= count($probetasListasAutoRomper) ?>)
+                <button type="submit" class="btn-accion btn-success-lab" style="font-size: 13px; padding: 7px 14px;" title="Ejecutar el ensayo automático en cualquier momento usando los datos precargados">
+                    <i class="fa-solid fa-bolt"></i> Ensayar Listas con Datos (<?= count($probetasListasAutoRomper) ?>)
                 </button>
             </form>
         <?php endif; ?>
         <?php if (!empty($probetasPendientesLote)): ?>
             <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalRoturaLoteBatch()" style="font-size: 13px; padding: 7px 14px;">
-                <i class="fa-solid fa-hammer"></i> Ensayar Lote en Conjunto (<?= count($probetasPendientesLote) ?> Probetas Juntas)
+                <i class="fa-solid fa-flask-vial"></i> Ensayar Lote en Conjunto (<?= count($probetasPendientesLote) ?>)
             </button>
         <?php endif; ?>
-        <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= (int)$id_hoja ?>" target="_blank" class="btn-accion btn-secondary-lab" style="font-size: 13px; padding: 7px 14px;" title="Ver e imprimir Hoja de Solicitud de Laboratorio CYCSA-RT-FM-60">
-            <i class="fa-solid fa-print text-primary"></i> Hoja RT-FM-60
+        <?php
+            $urlFm60DetalleLote = !empty($loteProximoActivo['url_fm60'])
+                ? (string)$loteProximoActivo['url_fm60']
+                : ('/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=' . (int)$id_hoja);
+        ?>
+        <a href="<?= htmlspecialchars($urlFm60DetalleLote, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="btn-accion btn-secondary-lab" style="font-size: 13px; padding: 7px 14px;" title="Ver e imprimir Hoja de Solicitud de Laboratorio CYCSA-RT-FM-60">
+            <i class="fa-solid fa-print text-primary"></i> Hoja RT-FM-60<?= !empty($loteProximoActivo) ? ' (Este lote)' : '' ?>
         </a>
         <a href="/Cycsa/publico/laboratorio/ver-informe?id_hoja=<?= (int)$id_hoja ?>" target="_blank" class="btn-accion btn-success-lab" style="font-size: 13px; padding: 7px 14px;" title="Ver/Imprimir Informe Oficial de Ensayo (RT-FM-22) para este lote">
             <i class="fa-solid fa-file-lines"></i> Ver Informe Oficial (RT-FM-22)
@@ -251,7 +270,103 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     </div>
 </div>
 
+<?php
+$pendientesLoteCount = max(0, $totalProbetas - $totalEnsayadas);
+$pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $totalProbetas) * 100)) : 0;
+?>
+<!-- Franja de Resumen del Lote Activo -->
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:16px;">
+    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:11px 14px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#64748b;">Probetas en Vista</div>
+        <div style="font-size:20px; font-weight:800; color:#1F3864; margin-top:2px;"><?= (int)$totalProbetas ?><?php if ($totalReplicasCr > 0): ?> <span style="font-size:12px; color:#b45309; font-weight:700;">(+<?= (int)$totalReplicasCr ?> CR)</span><?php endif; ?></div>
+    </div>
+    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:11px 14px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#64748b;">Ensayadas / Avance</div>
+        <div style="font-size:20px; font-weight:800; color:#15803d; margin-top:2px;"><?= (int)$totalEnsayadas ?> <span style="font-size:13px; color:#64748b; font-weight:600;">(<?= $pctLoteAvance ?>%)</span></div>
+    </div>
+    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:11px 14px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#64748b;">Pendientes por Romper</div>
+        <div style="font-size:20px; font-weight:800; color:<?= $pendientesLoteCount > 0 ? '#b45309' : '#15803d' ?>; margin-top:2px;"><?= (int)$pendientesLoteCount ?></div>
+    </div>
+    <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:11px 14px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#64748b;">Listas con Datos Técnicos</div>
+        <div style="font-size:20px; font-weight:800; color:#1F3864; margin-top:2px;"><?= count($probetasListasAutoRomper) ?></div>
+    </div>
+</div>
+
+<?php if (!empty($lotesProximosHoja) && count($lotesProximosHoja) > 1):
+    $urlHojaCompletaLab = '/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . (int)$id_hoja
+        . (!empty($idDetalleFiltro) ? ('&id_detalle=' . (int)$idDetalleFiltro) : '')
+        . '&todos=1';
+    $idxActivoSw = -1;
+    foreach ($lotesProximosHoja as $iSw => $ltSwCheck) {
+        if (!empty($loteProximoActivo) && ($ltSwCheck['lote_key'] ?? '') === ($loteProximoActivo['lote_key'] ?? '')) {
+            $idxActivoSw = (int)$iSw;
+            break;
+        }
+    }
+    $lotePrevSw = ($idxActivoSw > 0) ? $lotesProximosHoja[$idxActivoSw - 1] : null;
+    $loteNextSw = ($idxActivoSw >= 0 && $idxActivoSw < count($lotesProximosHoja) - 1) ? $lotesProximosHoja[$idxActivoSw + 1] : null;
+?>
+<div id="lab-lotes-nav-bar" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:12px 16px; margin-bottom:16px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <span style="font-size:13px; font-weight:700; color:#1F3864; display:inline-flex; align-items:center; gap:6px;">
+            <i class="fa-solid fa-layer-group"></i> Sub-lotes de esta Hoja por Fecha y Edad (<?= count($lotesProximosHoja) ?>)
+        </span>
+        <div style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <?php if ($lotePrevSw !== null): ?>
+                <a href="<?= htmlspecialchars((string)$lotePrevSw['url_laboratorio'], ENT_QUOTES, 'UTF-8') ?>" style="padding:4px 10px; border-radius:6px; font-size:12px; font-weight:600; text-decoration:none; border:1px solid #cbd5e1; background:#f8fafc; color:#334155;">
+                    &larr; Anterior
+                </a>
+            <?php endif; ?>
+            <?php if ($loteNextSw !== null): ?>
+                <a href="<?= htmlspecialchars((string)$loteNextSw['url_laboratorio'], ENT_QUOTES, 'UTF-8') ?>" style="padding:4px 10px; border-radius:6px; font-size:12px; font-weight:600; text-decoration:none; border:1px solid #cbd5e1; background:#f8fafc; color:#334155;">
+                    Siguiente &rarr;
+                </a>
+            <?php endif; ?>
+            <a href="<?= htmlspecialchars($urlHojaCompletaLab, ENT_QUOTES, 'UTF-8') ?>"
+               style="padding:5px 11px; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; border:1px solid <?= empty($loteProximoActivo) ? '#1F3864' : '#cbd5e1' ?>; background:<?= empty($loteProximoActivo) ? '#1F3864' : '#ffffff' ?>; color:<?= empty($loteProximoActivo) ? '#ffffff' : '#334155' ?>;">
+                Ver hoja completa (<?= (int)($totalMuestrasHojaCompleta ?? $totalMuestrasLote) ?>)
+            </a>
+        </div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <?php foreach ($lotesProximosHoja as $ltSw):
+            $esActivoSw = !empty($loteProximoActivo) && ($ltSw['lote_key'] ?? '') === ($loteProximoActivo['lote_key'] ?? '');
+            $urgSw = (string)($ltSw['urgencia'] ?? 'programada');
+            $ensSw = (int)($ltSw['ensayados_lote'] ?? 0);
+            $cantSw = (int)($ltSw['cantidad_muestras'] ?? 0);
+            $dotColorSw = ($cantSw > 0 && $ensSw >= $cantSw)
+                ? '#15803d'
+                : ($urgSw === 'vencida' ? '#b91c1c' : (($urgSw === 'hoy' || $urgSw === 'proxima') ? '#b45309' : '#64748b'));
+            $lblSw = 'Lote ' . (int)$ltSw['lote_indice_hoja'] . '/' . (int)$ltSw['total_lotes_hoja']
+                . ' · ' . (!empty($ltSw['edad_dias']) ? ((int)$ltSw['edad_dias'] . 'd') : date('d/m', strtotime((string)$ltSw['fecha_ensayo'])))
+                . ' (' . $cantSw . ') · ' . date('d/m/Y', strtotime((string)$ltSw['fecha_ensayo']));
+        ?>
+            <a href="<?= htmlspecialchars((string)$ltSw['url_laboratorio'], ENT_QUOTES, 'UTF-8') ?>"
+               style="display:inline-flex; align-items:center; gap:7px; padding:6px 11px; border-radius:7px; font-size:12.5px; font-weight:600; text-decoration:none; border:1px solid <?= $esActivoSw ? '#1F3864' : '#cbd5e1' ?>; background:<?= $esActivoSw ? '#1F3864' : '#f8fafc' ?>; color:<?= $esActivoSw ? '#ffffff' : '#1e293b' ?>;">
+                <span style="width:8px; height:8px; border-radius:999px; background:<?= $esActivoSw ? '#ffffff' : $dotColorSw ?>; flex-shrink:0;"></span>
+                <span><?= htmlspecialchars($lblSw, ENT_QUOTES, 'UTF-8') ?></span>
+                <span style="font-size:11.5px; opacity:<?= $esActivoSw ? '0.9' : '0.75' ?>;">[<?= $ensSw ?>/<?= $cantSw ?>]</span>
+            </a>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- Notificaciones Flash -->
+<?php if (!$aprobacionOpCompleta): ?>
+    <div style="background-color: #eff6ff; color: #1e40af; padding: 11px 16px; border-radius: 8px; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; margin-bottom: 15px; font-size: 13px; display: flex; align-items: center; gap: 10px;">
+        <i class="fa-solid fa-circle-info" style="font-size: 15px;"></i>
+        <div>
+            <strong>Laboratorio habilitado en cualquier momento:</strong>
+            Puede ensayar las muestras ahora mismo; los resultados se sincronizan automáticamente al informe. La aprobación final del documento oficial se confirma en Operaciones
+            <?php if ($motivoBloqueoEnsayo !== ''): ?>
+                <span style="color: #475569;">(<?= htmlspecialchars($motivoBloqueoEnsayo, ENT_QUOTES, 'UTF-8') ?>)</span>
+            <?php endif; ?>
+        </div>
+    </div>
+<?php endif; ?>
 <?php if (!empty($exito)): ?>
     <div style="background-color: #f0fdf4; color: #166534; padding: 12px 16px; border-radius: 8px; border: 1px solid #bbf7d0; margin-bottom: 15px; font-size: 13.5px; display: flex; align-items: center; gap: 8px;">
         <i class="fa-solid fa-circle-check"></i> <?= htmlspecialchars((string)$exito, ENT_QUOTES, 'UTF-8') ?>
@@ -334,7 +449,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 <th>Área (in²)</th>
                 <th>Tamaño</th>
                 <th>Estado</th>
-                <th>Rompimiento (lb / PSI)</th>
+                <th>Ensayo (lb / PSI)</th>
                 <th>Informe Parcial</th>
                 <th style="text-align: right; width: 140px;">Acciones</th>
             </tr>
@@ -354,7 +469,9 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 $tempMuestra = $dm['temperatura_c'] ?? ($m['temperatura_c'] ?? null);
                 
                 $tamanoCil = $dm['tamano_cilindro'] ?? (!empty($esp['dimensiones']) ? $esp['dimensiones'] : null);
-                $ensayado = (!empty($esp['estado']) && $esp['estado'] === 'ensayado');
+                $esAnulada = (strcasecmp((string)($m['estado_recepcion'] ?? ($m['estado'] ?? '')), 'Anulada') === 0)
+                    || (strcasecmp((string)($esp['estado'] ?? ''), 'anulado') === 0);
+                $ensayado = !$esAnulada && (!empty($esp['estado']) && $esp['estado'] === 'ensayado');
                 $tieneRoturaEnMatriz = (!empty($dm['carga']) && (float)$dm['carga'] > 0 && ((!empty($dm['resistencia_psi']) && (float)$dm['resistencia_psi'] > 0) || (!empty($dm['area']) && (float)$dm['area'] > 0) || (!empty($dm['diametro_1']) && (float)$dm['diametro_1'] > 0 && !empty($dm['diametro_2']) && (float)$dm['diametro_2'] > 0)));
                 $d1Fila = (!empty($dm['diametro_1']) && (float)$dm['diametro_1'] > 0) ? (float)$dm['diametro_1'] : 0.0;
                 $d2Fila = (!empty($dm['diametro_2']) && (float)$dm['diametro_2'] > 0) ? (float)$dm['diametro_2'] : 0.0;
@@ -407,9 +524,11 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 $infParcialNum = (string)($infParcial['informe_parcial_numero'] ?? '');
                 $infParcialEst = (string)($infParcial['informe_parcial_estado'] ?? '');
             ?>
-            <tr style="<?= $esReplica ? 'background-color: #fffdf5;' : '' ?>" data-muestra-row="<?= $mId ?>">
+            <tr style="<?= $esAnulada ? 'background-color: #fef2f2; opacity: 0.78;' : ($esReplica ? 'background-color: #fffdf5;' : '') ?>" data-muestra-row="<?= $mId ?>">
                 <td style="text-align: center;">
-                    <?php if ($ensayado && !$esReplica): ?>
+                    <?php if ($esAnulada): ?>
+                        <input type="checkbox" disabled title="Muestra ANULADA permanentemente: no puede incluirse en informes ni reutilizarse" style="width: 15px; height: 15px; opacity: 0.35; cursor: not-allowed;">
+                    <?php elseif ($ensayado && !$esReplica): ?>
                         <input type="checkbox"
                                class="chk-muestra-informe"
                                value="<?= $mId ?>"
@@ -427,8 +546,17 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                     #<?= $idxSec + 1 ?> en Matriz
                 </td>
                 <td style="font-family: monospace; font-size: 13.5px; font-weight: 800; color: #0369a1; white-space: nowrap;">
+                    <?php
+                        $verLoteDisplay = (int)($versionLoteActiva ?? 1);
+                        $codLabMostrar = ($verLoteDisplay > 1 && !$esAnulada && function_exists('formatearCodigoMuestraVersionado'))
+                            ? formatearCodigoMuestraVersionado((string)$codLab, $verLoteDisplay)
+                            : (string)$codLab;
+                    ?>
                     <i class="fa-solid fa-cube" style="color: #64748b; font-size: 11px;"></i>
-                    <?= htmlspecialchars($codLab, ENT_QUOTES, 'UTF-8') ?>
+                    <?= htmlspecialchars($codLabMostrar, ENT_QUOTES, 'UTF-8') ?>
+                    <?php if ($verLoteDisplay > 1 && !$esAnulada): ?>
+                        <span style="display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 999px; font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; vertical-align: middle;" title="Muestra versionada (v<?= $verLoteDisplay ?>)">v<?= $verLoteDisplay ?></span>
+                    <?php endif; ?>
                 </td>
                 <td>
                     <?php if ($esReplica): ?>
@@ -466,11 +594,13 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                     <?= !empty($tamanoCil) ? htmlspecialchars($tamanoCil) : '<span style="color:#94a3b8;">--</span>' ?>
                 </td>
                 <td>
-                    <?php if ($ensayado): ?>
+                    <?php if ($esAnulada): ?>
+                        <span class="badge-lab" style="background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;" title="Muestra anulada permanentemente (código bloqueado sin reutilización)"><i class="fa-solid fa-ban"></i> Anulada</span>
+                    <?php elseif ($ensayado): ?>
                         <span class="badge-lab badge-ensayado"><i class="fa-solid fa-check"></i> Ensayado</span>
                     <?php elseif ($tieneDatosListosMatriz): ?>
-                        <span class="badge-lab" style="background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;" title="Datos de ensayo ya precargados desde la matriz; pulse Romper para registrar el rompimiento.">
-                            <i class="fa-solid fa-hammer"></i> Listo para romper
+                        <span class="badge-lab" style="background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;" title="Datos de ensayo ya precargados desde la matriz; pulse Ensayar para registrar el ensayo.">
+                            <i class="fa-solid fa-flask-vial"></i> Listo para ensayar
                         </span>
                     <?php elseif ($esVencido): ?>
                         <span class="badge-lab badge-vencido"><i class="fa-solid fa-triangle-exclamation"></i> Vencido</span>
@@ -501,7 +631,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                                 <?= number_format($psiMostrar, 0) ?> PSI
                             </strong>
                             <div style="font-size: 11px; color: #64748b;">
-                                Carga: <strong><?= number_format($cargaMostrar, 0) ?> lb</strong> &bull; <em>Pulse Romper</em>
+                                Carga: <strong><?= number_format($cargaMostrar, 0) ?> lb</strong> &bull; <em>Pulse Ensayar</em>
                             </div>
                         </div>
                     <?php else: ?>
@@ -509,7 +639,9 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                     <?php endif; ?>
                 </td>
                 <td>
-                    <?php if ($ensayado): ?>
+                    <?php if ($esAnulada): ?>
+                        <span style="color:#991b1b; font-style:italic; font-size:11px;">Anulada (bloqueada)</span>
+                    <?php elseif ($ensayado): ?>
                         <?php if (!empty($infParcialId)): ?>
                             <div style="display: flex; flex-direction: column; gap: 3px;">
                                 <a href="/Cycsa/publico/laboratorio/ver-informe?id=<?= $infParcialId ?>" target="_blank" style="font-family: monospace; font-weight: 800; color: #0369a1; font-size: 12px; white-space: nowrap; text-decoration: underline;" title="Ver/Imprimir Informe Parcial Oficial">
@@ -557,13 +689,17 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                             </form>
                         <?php endif; ?>
                     <?php else: ?>
-                        <span style="color:#94a3b8; font-style:italic; font-size:11.5px;">Pendiente rotura</span>
+                        <span style="color:#94a3b8; font-style:italic; font-size:11.5px;">Pendiente ensayo</span>
                     <?php endif; ?>
                 </td>
                 <td style="text-align: right; white-space: nowrap;">
                     <div style="display: inline-flex; gap: 5px; align-items: center; justify-content: flex-end;">
-                        <?php if ($ensayado): ?>
-                            <span style="font-size: 11.5px; font-weight: 700; color: #047857;" title="Rompimiento registrado">
+                        <?php if ($esAnulada): ?>
+                            <span style="font-size: 11px; font-weight: 700; color: #991b1b;" title="Código bloqueado permanentemente (ISO 17025)">
+                                <i class="fa-solid fa-ban"></i> Código bloqueado
+                            </span>
+                        <?php elseif ($ensayado): ?>
+                            <span style="font-size: 11.5px; font-weight: 700; color: #047857;" title="Ensayo registrado">
                                 <i class="fa-solid fa-circle-check"></i> Ensayado
                             </span>
                             <?php if (!empty($infParcialId)): ?>
@@ -575,37 +711,42 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                                     <i class="fa-solid fa-eye"></i> Ver Lote
                                 </a>
                             <?php endif; ?>
-                        <?php elseif ($tieneDatosListosMatriz && $planEdadId > 0 && $espId > 0):
+                        <?php elseif ($tieneDatosListosMatriz && $espId > 0):
                             $tolEspBtn = $resolverToleranciaAstmReal((int)($edadDias ?: 28), $esp['tolerancia_horas'] ?? null);
                         ?>
                             <button type="button"
                                     class="btn-accion btn-success-lab"
-                                    onclick="romperAutomaticoDesdeMatriz(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= $planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>', this)"
-                                    title="Romper automáticamente usando los datos ya ingresados en la matriz">
-                                <i class="fa-solid fa-hammer"></i> Romper
+                                    onclick="romperAutomaticoDesdeMatriz(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= (int)$planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>', this)"
+                                    title="Registrar ensayo automáticamente usando los datos ya cargados">
+                                <i class="fa-solid fa-flask-vial"></i> Ensayar
                             </button>
                             <button type="button"
                                     class="btn-accion btn-secondary-lab"
                                     style="padding: 6px 8px;"
-                                    onclick="abrirModalRegistrarRoturaLote(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= $planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>')"
-                                    title="Revisar o editar datos precargados antes de romper">
+                                    onclick="abrirModalRegistrarRoturaLote(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= (int)$planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>')"
+                                    title="Revisar o editar datos antes de ensayar">
                                 <i class="fa-solid fa-sliders"></i>
                             </button>
-                        <?php elseif ($tieneProgramacion && $planEdadId > 0 && $espId > 0):
+                        <?php elseif ($espId > 0):
                             $tolEspBtn = $resolverToleranciaAstmReal((int)($edadDias ?: 28), $esp['tolerancia_horas'] ?? null);
                         ?>
-                            <button type="button" class="btn-accion btn-primary-lab" onclick="abrirModalRegistrarRoturaLote(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= $planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>')">
-                                <i class="fa-solid fa-hammer"></i> Romper
-                            </button>
-                        <?php else: ?>
-                            <button type="button" class="btn-accion btn-secondary-lab" disabled title="Debe definir la edad y fecha de rotura en la matriz técnica de Operaciones antes de ensayar.">
-                                <i class="fa-solid fa-lock"></i> Romper
+                            <button type="button"
+                                    class="btn-accion btn-primary-lab"
+                                    onclick="abrirModalRegistrarRoturaLote(<?= $mId ?>, <?= $espId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= (int)$planEdadId ?>, <?= (int)($edadDias ?: 28) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>', <?= $tolEspBtn ?>, '<?= htmlspecialchars((string)($fechaMoldeo ?? ''), ENT_QUOTES) ?>')"
+                                    title="Ingresar mediciones y registrar ensayo ahora mismo">
+                                <i class="fa-solid fa-flask-vial"></i> Ensayar
                             </button>
                         <?php endif; ?>
 
-                        <?php if ($puedeReidentificar && $planId > 0 && !$ensayado): ?>
+                        <?php if ($puedeReidentificar && $planId > 0 && !$ensayado && !$esAnulada): ?>
                             <button type="button" class="btn-accion btn-secondary-lab" onclick="abrirModalOverride(<?= $mId ?>, <?= $planId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>', <?= (int)($edadDias ?: 0) ?>, '<?= htmlspecialchars((string)$fechaProg, ENT_QUOTES) ?>')" title="Ajustar fecha o edad bajo autorización">
                                 <i class="fa-solid fa-pen-to-square"></i>
+                            </button>
+                        <?php endif; ?>
+
+                        <?php if (!$esAnulada && in_array((int)$rolUsuario, [1, 2, 3], true)): ?>
+                            <button type="button" class="btn-accion" style="background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; padding: 5px 8px;" onclick="abrirModalAnularMuestra(<?= $mId ?>, '<?= htmlspecialchars($codLab, ENT_QUOTES) ?>')" title="Anular muestra permanentemente (el código no podrá reutilizarse)">
+                                <i class="fa-solid fa-ban"></i>
                             </button>
                         <?php endif; ?>
 
@@ -633,7 +774,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
         <div>
             <h4 style="margin: 0; font-family: 'Outfit', sans-serif; font-size: 16px; font-weight: 800; color: var(--cycsa-azul); display: flex; align-items: center; gap: 8px;">
                 <i class="fa-solid fa-file-shield" style="color: #0284c7;"></i>
-                Rompimiento Consolidado e Informes Oficiales del Lote
+                Ensayo Consolidado e Informes Oficiales del Lote
             </h4>
             <span style="font-size: 12.5px; color: #64748b;">
                 Progreso del lote: <strong><?= $totalEnsayadas ?> de <?= $totalProbetas ?> probetas ensayadas</strong> &bull;
@@ -686,17 +827,26 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 ?>
                 <tr>
                     <td style="font-family: monospace; font-weight: 800; color: #0369a1; font-size: 12.5px; max-width: 240px;">
-                        <?php if ($esSeleccionPers && !empty($codigosSelInf)): ?>
+                        <?php
+                            $verInfFila = (int)($inf['version'] ?? 1);
+                            $codigosSelInfMostrar = ($verInfFila > 1 && function_exists('formatearCodigoMuestraVersionado'))
+                                ? array_map(static fn($c) => formatearCodigoMuestraVersionado((string)$c, $verInfFila), $codigosSelInf)
+                                : $codigosSelInf;
+                            $codLabInfMostrar = ($verInfFila > 1 && function_exists('formatearCodigoMuestraVersionado'))
+                                ? formatearCodigoMuestraVersionado((string)($inf['codigo_lab'] ?? 'LOTE'), $verInfFila)
+                                : (string)($inf['codigo_lab'] ?? 'LOTE');
+                        ?>
+                        <?php if ($esSeleccionPers && !empty($codigosSelInfMostrar)): ?>
                             <div style="word-break: break-word; line-height: 1.35;">
-                                <?= htmlspecialchars(implode(', ', $codigosSelInf), ENT_QUOTES, 'UTF-8') ?>
+                                <?= htmlspecialchars(implode(', ', $codigosSelInfMostrar), ENT_QUOTES, 'UTF-8') ?>
                             </div>
                             <div style="margin-top: 3px;">
                                 <span style="font-family: sans-serif; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 10px; background: <?= $modoSecInf === 'no_consecutivo' ? '#fef3c7; color: #92400e; border: 1px solid #fde68a;' : '#e0f2fe; color: #0369a1; border: 1px solid #bae6fd;' ?>">
-                                    <?= count($codigosSelInf) ?> muestra(s) &bull; <?= $modoSecInf === 'no_consecutivo' ? 'No consecutivo' : ($modoSecInf === 'consecutivo' ? 'Consecutivo' : 'Única') ?>
+                                    <?= count($codigosSelInfMostrar) ?> muestra(s) &bull; <?= $modoSecInf === 'no_consecutivo' ? 'No consecutivo' : ($modoSecInf === 'consecutivo' ? 'Consecutivo' : 'Única') ?>
                                 </span>
                             </div>
                         <?php else: ?>
-                            <?= htmlspecialchars((string)($inf['codigo_lab'] ?? 'LOTE'), ENT_QUOTES, 'UTF-8') ?>
+                            <?= htmlspecialchars($codLabInfMostrar, ENT_QUOTES, 'UTF-8') ?>
                         <?php endif; ?>
                     </td>
                     <td style="font-family: monospace; font-weight: 800; color: #0f172a; font-size: 13px;">
@@ -789,7 +939,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
     <div class="modal-lab-content">
         <div class="modal-header-sobrio">
             <h3 style="margin: 0; font-size: 17px; font-weight: 800; color: #0f172a;">
-                <i class="fa-solid fa-hammer" style="color: var(--cycsa-azul);"></i> Captura de Rotura: <span id="rot_esp_codigo" style="font-family: monospace; color: var(--cycsa-azul);"></span>
+                <i class="fa-solid fa-flask-vial" style="color: var(--cycsa-azul);"></i> Captura de Ensayo: <span id="rot_esp_codigo" style="font-family: monospace; color: var(--cycsa-azul);"></span>
             </h3>
             <button type="button" onclick="cerrarModalRegistrarRotura()" style="border: none; background: none; font-size: 24px; cursor: pointer; color: #64748b;">&times;</button>
         </div>
@@ -807,7 +957,12 @@ foreach (($muestrasLote ?? []) as $itemLote) {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 14px;">
                 <div>
-                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: block; margin-bottom: 4px;">Fecha y Hora de Ensayo:</label>
+                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                        <span>Fecha y Hora de Ensayo:</span>
+                        <button type="button" onclick="establecerFechaActualRoturaLote()" style="border: 1px solid #cbd5e1; background: #f8fafc; color: #103487; border-radius: 5px; padding: 1px 8px; font-size: 10.5px; font-weight: 700; cursor: pointer;" title="Colocar fecha y hora actual">
+                            <i class="fa-regular fa-clock"></i> Ahora
+                        </button>
+                    </label>
                     <input type="datetime-local" id="rot_fecha_real" name="fecha_real" class="form-control" style="width: 100%; height: 38px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 8px;" value="<?= date('Y-m-d\TH:i') ?>" onchange="verificarToleranciaTiempoLote(); calcularEsfuerzoLote();" required>
                 </div>
                 <div>
@@ -854,7 +1009,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 14px;">
                 <div>
-                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: block; margin-bottom: 4px;">Carga de Rotura (lb): *</label>
+                    <label style="font-size: 11.5px; font-weight: 700; color: #475569; display: block; margin-bottom: 4px;">Carga Máxima de Ensayo (lb): *</label>
                     <input type="text" inputmode="decimal" id="rot_carga" name="carga" class="form-control" style="width: 100%; height: 38px; font-weight: 800; font-family: monospace; font-size: 15px; border: 1.5px solid #0369a1; border-radius: 6px; padding: 4px 8px;" value="" placeholder="Ej. 44840" oninput="calcularEsfuerzoLote()" required>
                 </div>
                 <div>
@@ -890,21 +1045,21 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                 </div>
             </div>
 
-            <!-- Alerta y Justificación de Tolerancia Temporal (ASTM C39) -->
-            <div id="box_justificacion_tolerancia_lote" style="display: none; background: #fff1f2; border: 1.5px solid #fecaca; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
-                <div style="font-size: 13px; font-weight: 800; color: #991b1b; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
-                    <i class="fa-solid fa-triangle-exclamation"></i> ENSAYO FUERA DE TOLERANCIA ASTM C39 (<span id="rot_alerta_tolerancia">&plusmn;20 hrs</span>)
+            <!-- Nota informativa de referencia temporal (no bloqueante: se puede ensayar en cualquier momento) -->
+            <div id="box_justificacion_tolerancia_lote" style="display: none; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px;">
+                <div style="font-size: 12.5px; font-weight: 700; color: #92400e; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
+                    <i class="fa-solid fa-circle-info"></i> Referencia de fecha programada (<span id="rot_alerta_tolerancia">&plusmn;20 hrs</span> ASTM C39)
                 </div>
-                <div style="font-size: 13px; color: #881337; margin-bottom: 6px; line-height: 1.35;">
-                    La fecha/hora seleccionada excede la ventana admisible para esta edad (&plusmn;<span id="rot_tol_hrs_txt">20</span> hrs). Ingrese una justificación técnica obligatoria.
+                <div style="font-size: 12px; color: #78350f; margin-bottom: 6px; line-height: 1.35;">
+                    La fecha/hora elegida difiere de la programada (&plusmn;<span id="rot_tol_hrs_txt">20</span> hrs). Puede ensayar en cualquier momento; si desea dejar una observación opcional, escríbala aquí:
                 </div>
-                <textarea id="rot_justificacion" name="justificacion" rows="2" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 6px 8px; font-size: 13px; border: 1px solid #fca5a5; border-radius: 6px;" placeholder="Justificación técnica por ensayo extemporáneo..."></textarea>
+                <textarea id="rot_justificacion" name="justificacion" rows="2" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 6px 8px; font-size: 12.5px; border: 1px solid #fcd34d; border-radius: 6px;" placeholder="Observación opcional (no obligatoria)..."></textarea>
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
                 <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalRegistrarRotura()">Cancelar</button>
                 <button type="submit" class="btn-accion btn-primary-lab">
-                    <i class="fa-solid fa-check"></i> Registrar Rotura
+                    <i class="fa-solid fa-check"></i> Registrar Ensayo
                 </button>
             </div>
         </form>
@@ -962,8 +1117,13 @@ foreach (($muestrasLote ?? []) as $itemLote) {
             <button type="button" onclick="cerrarModalRoturaLoteBatch()" style="border: none; background: none; font-size: 24px; cursor: pointer; color: #64748b;">&times;</button>
         </div>
 
-        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 14px; font-size: 12.5px; color: #1e40af; margin-bottom: 15px;">
-            <i class="fa-solid fa-circle-info"></i> Ingrese las mediciones (<strong>D1, D2, L1, L2, Masa</strong>), la <strong>Fecha de Ensayo</strong> y la <strong>Carga de Rotura (lb)</strong> para cada probeta. El Área (in²), Peso Volumétrico y Resistencia (psi a 10 / kgf/cm²) se calculan automáticamente conforme a RT-FM-61.
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 14px; font-size: 12.5px; color: #1e40af; margin-bottom: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>
+                <i class="fa-solid fa-circle-info"></i> Puede ensayar en cualquier momento (no está restringido a la fecha programada). El Área (in²), Peso Volumétrico y Resistencia (psi / kgf/cm²) se calculan automáticamente conforme a RT-FM-61.
+            </div>
+            <button type="button" onclick="establecerFechaActualBatchLote()" class="btn-accion btn-secondary-lab" style="font-size: 11.5px; padding: 4px 10px; white-space: nowrap;">
+                <i class="fa-regular fa-clock"></i> Usar fecha/hora actual en todas
+            </button>
         </div>
 
         <form method="POST" action="/Cycsa/publico/laboratorio/registrar-roturas-lote">
@@ -1007,10 +1167,10 @@ foreach (($muestrasLote ?? []) as $itemLote) {
                             <td><input type="number" step="0.001" min="0.01" name="roturas[<?= $bIdx ?>][masa_kg]" class="form-control batch-masa" data-idx="<?= $bIdx ?>" style="width: 72px; height: 32px; padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= $pEsp['masa_kg'] !== '' ? $pEsp['masa_kg'] : '' ?>" placeholder="kg" oninput="calcularBatchRow(<?= $bIdx ?>)"></td>
                             <td><input type="datetime-local" name="roturas[<?= $bIdx ?>][fecha_real]" class="form-control batch-fecha" data-idx="<?= $bIdx ?>" style="width: 155px; height: 32px; padding: 2px 5px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 5px;" value="<?= htmlspecialchars((string)($pEsp['fecha_real_precargada'] ?? date('Y-m-d\TH:i')), ENT_QUOTES, 'UTF-8') ?>" onchange="calcularBatchRow(<?= $bIdx ?>)"></td>
                             <td>
-                                <input type="number" step="0.1" min="1" name="roturas[<?= $bIdx ?>][carga]" class="form-control batch-carga" data-idx="<?= $bIdx ?>" style="width: 96px; height: 32px; font-weight: 800; font-family: monospace; padding: 3px 6px; border: 1.5px solid #0369a1; border-radius: 5px;" value="<?= $pEsp['carga_precargada'] !== '' ? htmlspecialchars((string)$pEsp['carga_precargada'], ENT_QUOTES, 'UTF-8') : '' ?>" placeholder="lb" oninput="calcularBatchRow(<?= $bIdx ?>)" required>
+                                <input type="number" step="0.1" min="1" name="roturas[<?= $bIdx ?>][carga]" class="form-control batch-carga" data-idx="<?= $bIdx ?>" style="width: 96px; height: 32px; font-weight: 800; font-family: monospace; padding: 3px 6px; border: 1.5px solid #0369a1; border-radius: 5px;" value="<?= $pEsp['carga_precargada'] !== '' ? htmlspecialchars((string)$pEsp['carga_precargada'], ENT_QUOTES, 'UTF-8') : '' ?>" placeholder="lb" oninput="calcularBatchRow(<?= $bIdx ?>)">
                             </td>
                             <td>
-                                <input type="number" step="0.001" min="0.01" name="roturas[<?= $bIdx ?>][area]" class="form-control batch-area" data-idx="<?= $bIdx ?>" style="width: 78px; height: 32px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f1f5f9; font-family: monospace;" value="<?= !empty($pEsp['area']) ? number_format((float)$pEsp['area'], 3, '.', '') : '' ?>" placeholder="D1/D2" readonly required>
+                                <input type="number" step="0.001" min="0.01" name="roturas[<?= $bIdx ?>][area]" class="form-control batch-area" data-idx="<?= $bIdx ?>" style="width: 78px; height: 32px; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 5px; background: #f1f5f9; font-family: monospace;" value="<?= !empty($pEsp['area']) ? number_format((float)$pEsp['area'], 3, '.', '') : '' ?>" placeholder="D1/D2" readonly>
                             </td>
                             <td><span id="batch_pv_<?= $bIdx ?>" style="font-family: monospace; font-weight: 700; color: #7c3aed;">--</span></td>
                             <td><span id="batch_edad_<?= $bIdx ?>" style="font-family: monospace; font-weight: 700; color: #334155;"><?= (int)$pEsp['edad_dias'] ?>d</span></td>
@@ -1036,7 +1196,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
                 <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalRoturaLoteBatch()">Cancelar</button>
                 <button type="submit" class="btn-accion btn-primary-lab" style="font-size: 13.5px; padding: 8px 20px;">
-                    <i class="fa-solid fa-check-double"></i> Guardar Rompimientos del Lote
+                    <i class="fa-solid fa-check-double"></i> Guardar Ensayos del Lote
                 </button>
             </div>
         </form>
@@ -1198,14 +1358,9 @@ async function romperAutomaticoDesdeMatriz(muestraId, espId, codigoLab, planEdad
             btnEl.disabled = false;
             btnEl.innerHTML = htmlOrig;
         }
-        // Si requiere justificación por tolerancia ASTM C39 o hay algún dato que revisar, abrir modal ya precargado
+        // Si hay algún dato que revisar, abrir modal ya precargado (sin bloqueo por tolerancia)
         abrirModalRegistrarRoturaLote(muestraId, espId, codigoLab, planEdadId, edadDias, fechaProg, tolHoras, fechaMoldeo);
-        if (data && data.requiere_justificacion) {
-            const box = document.getElementById('box_justificacion_tolerancia_lote');
-            const just = document.getElementById('rot_justificacion');
-            if (box) box.style.display = 'block';
-            if (just) { just.required = true; just.focus(); }
-        } else if (data && data.message) {
+        if (data && data.message) {
             alert(data.message);
         }
     } catch (err) {
@@ -1308,6 +1463,29 @@ function recalcularAreaLote() {
     calcularEsfuerzoLote();
 }
 
+function obtenerFechaHoraLocalInputLab() {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function establecerFechaActualRoturaLote() {
+    const inp = document.getElementById('rot_fecha_real');
+    if (!inp) return;
+    inp.value = obtenerFechaHoraLocalInputLab();
+    verificarToleranciaTiempoLote();
+    calcularEsfuerzoLote();
+}
+
+function establecerFechaActualBatchLote() {
+    const ahora = obtenerFechaHoraLocalInputLab();
+    document.querySelectorAll('.batch-fecha').forEach(inp => {
+        inp.value = ahora;
+        const idx = inp.getAttribute('data-idx');
+        if (idx !== null) calcularBatchRow(idx);
+    });
+}
+
 function verificarToleranciaTiempoLote() {
     const fechaRealStr = document.getElementById('rot_fecha_real')?.value;
     const fechaProgStr = document.getElementById('rot_fecha_prog')?.value;
@@ -1317,9 +1495,9 @@ function verificarToleranciaTiempoLote() {
     const justArea = document.getElementById('rot_justificacion');
     if (!box || !justArea) return;
 
+    justArea.required = false;
     if (!fechaRealStr || !fechaProgStr) {
         box.style.display = 'none';
-        justArea.required = false;
         return;
     }
 
@@ -1327,13 +1505,7 @@ function verificarToleranciaTiempoLote() {
     const tProg = new Date(fechaProgStr + 'T08:00:00').getTime();
     const difHoras = Math.abs(tReal - tProg) / (1000 * 3600);
 
-    if (difHoras > tolHoras) {
-        box.style.display = 'block';
-        justArea.required = true;
-    } else {
-        box.style.display = 'none';
-        justArea.required = false;
-    }
+    box.style.display = (difHoras > tolHoras) ? 'block' : 'none';
 }
 
 function calcularEsfuerzoLote() {
@@ -1424,6 +1596,20 @@ function abrirModalReemitirInforme(informeId, numero) {
 
 function cerrarModalReemitirInforme() {
     const modal = document.getElementById('modalReemitirInforme');
+    if (modal) modal.style.display = 'none';
+}
+
+function abrirModalAnularMuestra(muestraId, codigo) {
+    const idElem = document.getElementById('anul_muestra_id');
+    const codElem = document.getElementById('anul_muestra_codigo');
+    if (idElem) idElem.value = muestraId;
+    if (codElem) codElem.innerText = codigo;
+    const modal = document.getElementById('modalAnularMuestra');
+    if (modal) modal.style.display = 'block';
+}
+
+function cerrarModalAnularMuestra() {
+    const modal = document.getElementById('modalAnularMuestra');
     if (modal) modal.style.display = 'none';
 }
 
@@ -1667,6 +1853,40 @@ function abrirPreviewSeleccionInforme() {
                 <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalReemitirInforme()">Cancelar</button>
                 <button type="submit" class="btn-accion btn-warning-lab">
                     <i class="fa-solid fa-arrows-rotate"></i> Reemitir y Sustituir
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal Anular Muestra Permanentemente (ISO/IEC 17025) -->
+<div id="modalAnularMuestra" class="modal-lab">
+    <div class="modal-lab-content" style="max-width: 500px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 15px;">
+            <h3 style="margin: 0; color: #991b1b; font-size: 16px; font-weight: 800;">
+                <i class="fa-solid fa-ban"></i> Anular Muestra Permanentemente
+            </h3>
+            <button type="button" onclick="cerrarModalAnularMuestra()" style="border: none; background: none; font-size: 20px; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+
+        <form method="POST" action="/Cycsa/publico/laboratorio/anular-muestra">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+            <input type="hidden" id="anul_muestra_id" name="muestra_id" value="">
+
+            <div style="background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; padding:10px 14px; border-radius:6px; font-size:12.5px; margin-bottom:12px;">
+                <i class="fa-solid fa-shield-halved"></i> Al anular la muestra <strong id="anul_muestra_codigo"></strong>, quedará marcada como <strong>ANULADA</strong> y su código quedará <strong>bloqueado definitivamente</strong> (no podrá volver a reutilizarse ni ensayarse).
+            </div>
+
+            <label style="display: block; font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 5px;">
+                Motivo obligatorio de anulación: *
+            </label>
+            <textarea name="motivo_anulacion" rows="3" class="form-control" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 6px;" placeholder="Ej. Muestra dañada en transporte, error de identificación en recepción, cancelada por cliente..." required minlength="5"></textarea>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 15px;">
+                <button type="button" class="btn-accion btn-secondary-lab" onclick="cerrarModalAnularMuestra()">Cancelar</button>
+                <button type="submit" class="btn-accion" style="background: #dc2626; color: white; border: 1px solid #b91c1c;">
+                    <i class="fa-solid fa-ban"></i> Confirmar Anulación Irreversible
                 </button>
             </div>
         </form>

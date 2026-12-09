@@ -111,6 +111,12 @@ class OrdenServicioModelo {
             $params['q4'] = $term;
         }
 
+        // Filtro directo por ID de O/S (para vista individual a pantalla completa)
+        if (!empty($filtros['id_os'])) {
+            $where[] = "os.id = :id_os_filtro";
+            $params['id_os_filtro'] = (int)$filtros['id_os'];
+        }
+
         // Filtros adicionales: estado exacto
         if (!empty($filtros['estado'])) {
             $where[] = "os.estado = :f_estado";
@@ -156,6 +162,7 @@ class OrdenServicioModelo {
                 SELECT hs.id, hs.id_detalle_cotizacion, hs.id_producto, hs.ensayo_id, hs.codigo_documento, hs.numero_registro,
                        hs.fecha_creacion, hs.fecha_hora_toma_muestra, hs.fecha_hora_llegada_laboratorio,
                        hs.nombre_persona_toma_muestra, hs.nombre_persona_entrega_muestra, hs.muestras_json, hs.procedencia_punto_muestreo,
+                       hs.recepcion_completa, hs.estado_revision_recepcion, hs.motivo_devolucion_recepcion, hs.nota_aprobacion_recepcion,
                        cd.descripcion_ensayo, cd.id_producto AS det_id_producto, cd.observaciones AS det_observaciones,
                        COALESCE(cd.codigo_servicio, p.codigo_servicio, '') AS codigo_servicio,
                        COALESCE(p.nombre_comercial, '') AS nombre_comercial
@@ -259,6 +266,10 @@ class OrdenServicioModelo {
         $sql = "SELECT os.*, 
                        cot.codigo AS cotizacion_codigo, 
                        cot.version AS cotizacion_version,
+                       cot.es_mensual AS cotizacion_es_mensual,
+                       cot.incluir_anexo_tecnico AS cotizacion_incluir_anexo_tecnico,
+                       cot.anexo_tecnico AS cotizacion_anexo_tecnico,
+                       cot.archivo_adjunto AS cotizacion_archivo_adjunto,
                        cot.contactos AS cotizacion_contactos,
                        cot.configuracion_notas AS cotizacion_configuracion_notas,
                        u_cot.nombre AS cotizacion_creador_nombre,
@@ -353,13 +364,15 @@ class OrdenServicioModelo {
             $ensayo['permitido'] = $permitido ? 1 : 0;
         }
         unset($ensayo);
+        $ensayosOperativosTodos = function_exists('filtrarEnsayosOperativosSinLineaMensual')
+            ? filtrarEnsayosOperativosSinLineaMensual($ensayos)
+            : $ensayos;
+        $os['ensayos_todos'] = $ensayosOperativosTodos;
         $ensayosPermitidos = array_values(array_filter(
-            $ensayos,
+            $ensayosOperativosTodos,
             static fn(array $ensayo): bool => (int)($ensayo['permitido'] ?? 1) === 1
         ));
-        $os['ensayos'] = function_exists('filtrarEnsayosOperativosSinLineaMensual')
-            ? filtrarEnsayosOperativosSinLineaMensual($ensayosPermitidos)
-            : $ensayosPermitidos;
+        $os['ensayos'] = $ensayosPermitidos;
 
         $trazas = $this->obtenerTrazabilidadMuestras((int)$os['id']);
         foreach ($os['ensayos'] as &$ensayo) {
@@ -375,6 +388,7 @@ class OrdenServicioModelo {
         try {
             $stmtHsDet = $this->db->prepare("
                 SELECT hs.id, hs.numero_registro, hs.codigo_documento, hs.id_detalle_cotizacion, hs.id_producto,
+                       hs.recepcion_completa, hs.estado_revision_recepcion, hs.motivo_devolucion_recepcion, hs.nota_aprobacion_recepcion,
                        COALESCE(cd.descripcion_ensayo, p.nombre_comercial, '') AS descripcion_ensayo
                 FROM hojas_solicitud hs
                 LEFT JOIN cotizacion_detalles cd ON hs.id_detalle_cotizacion = cd.id

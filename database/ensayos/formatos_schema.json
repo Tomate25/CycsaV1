@@ -791,7 +791,7 @@
       "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayos realizados en las instalaciones fijas de Consultoría y Construcción SA. \"CYCSA-PE-32\"",
       "Nota 1: Los códigos de laboratorio terminados en -1, significan que este informe de ensayo sustituye al emitido anteriormente. Se corrige error de digitación ."
     ],
-    "es_acreditado": true
+    "es_acreditado": false
   },
   "formato_de_reveniemiento_y_temperatura.md": {
     "docx_source": "Formato de reveniemiento y Temperatura.docx",
@@ -1386,9 +1386,7 @@
     "notas": [
       "Nota: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados. En estos casos, CYCSA no asume responsabilidad por la representatividad de la muestra ni por la información suministrada por el cliente o terceros relacionada con su identificación, procedencia o condiciones de muestreo.",
       "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA - Gravedad Específica y Absorción Agregado Fino - ASTM C128-25."
-    ],
-    "firmante_nombre": "Ing. Noel Quintana Lira",
-    "firmante_cargo": "Gerente General"
+    ]
   },
   "formato_ge_absorcion_agregado_grueso.md": {
     "docx_source": "CYCSA-PE-02-gravedad especifica y adsorción Agregado Grueso.pdf",
@@ -1423,9 +1421,7 @@
     "notas": [
       "Nota: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados. En estos casos, CYCSA no asume responsabilidad por la representatividad de la muestra ni por la información suministrada por el cliente o terceros relacionada con su identificación, procedencia o condiciones de muestreo.",
       "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA - Gravedad Específica y Absorción Agregado Grueso - ASTM C127-25."
-    ],
-    "firmante_nombre": "Ing. Noel Quintana Lira",
-    "firmante_cargo": "Gerente General"
+    ]
   },
   "proctor_modificado.md": {
     "docx_source": "CYCSA-PE-18-Proctor Modificado.pdf",
@@ -1463,8 +1459,6 @@
       "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: Proctor Modificado - ASTM D1557-12, Contenido de Humedad en Suelos – ASTM D2216-19.",
       "Nota 2: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.",
       "Nota 3: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados."
-    ],
-    "firmante_nombre": "Ing. Noel Quintana Lira",
-    "firmante_cargo": "Gerente General"
+    ]
   }
 }

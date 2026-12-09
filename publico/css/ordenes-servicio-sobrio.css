@@ -280,6 +280,27 @@
 .cy-os-modal-backdrop.is-open {
   display: flex;
 }
+/* Modo pantalla completa dedicada para una Orden de Servicio (/ordenes-servicio/ver?id=X) */
+.cy-os-modal-backdrop.cy-os-page-mode {
+  display: block;
+  position: static;
+  inset: auto;
+  z-index: 1;
+  background: transparent;
+  backdrop-filter: none;
+  padding: 0;
+  width: 100%;
+}
+.cy-os-modal-backdrop.cy-os-page-mode .cy-os-modal-dialog {
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  overflow: visible;
+}
+.cy-os-modal-backdrop.cy-os-page-mode .cy-os-modal-body {
+  overflow-y: visible;
+}
 .cy-os-modal-dialog {
   width: min(1180px, 96vw);
   max-height: 90vh;

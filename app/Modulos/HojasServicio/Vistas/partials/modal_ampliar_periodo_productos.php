@@ -152,11 +152,40 @@
     </div>
 </div>
 
+<!-- MODAL VISOR DEL ANEXO TÉCNICO DE LA COTIZACIÓN (DESDE RT-FM-13) -->
+<div id="modalVerAnexoCotizacionHS" style="display:none; position:fixed; inset:0; z-index:10040; background:rgba(15,23,42,0.68); backdrop-filter:blur(2px); align-items:center; justify-content:center; padding:18px; overflow-y:auto;" onclick="if(event.target===this)cerrarModalVerAnexoCotizacionHS()">
+    <div style="background:#ffffff; width:100%; max-width:940px; max-height:92vh; border-radius:12px; border:1px solid #cbd5e1; box-shadow:0 24px 60px rgba(15,23,42,0.35); display:flex; flex-direction:column; overflow:hidden;">
+        <div style="padding:14px 20px; background:#1F3864; color:#ffffff; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <div>
+                <div style="font-size:15px; font-weight:700; display:flex; align-items:center; gap:8px;">
+                    <i class="fa-solid fa-file-contract"></i>
+                    <span id="anx_hs_modal_titulo">Anexo Técnico de la Cotización</span>
+                </div>
+                <div id="anx_hs_modal_subtitulo" style="font-size:12px; color:#dbeafe; margin-top:2px;">Consulta de referencia mientras se registra el RT-FM-13</div>
+            </div>
+            <div style="display:inline-flex; align-items:center; gap:8px;">
+                <a id="anx_hs_modal_link_pdf" href="#" target="_blank" style="padding:6px 12px; background:#ffffff; color:#1F3864; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="fa-solid fa-file-pdf"></i> PDF Cotización
+                </a>
+                <a id="anx_hs_modal_link_tab" href="#" target="_blank" style="padding:6px 12px; background:rgba(255,255,255,0.16); color:#ffffff; border:1px solid rgba(255,255,255,0.35); border-radius:6px; font-size:12px; font-weight:600; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="fa-solid fa-up-right-from-square"></i> Abrir aparte
+                </a>
+                <button type="button" onclick="cerrarModalVerAnexoCotizacionHS()" style="background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.3); color:#ffffff; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:16px; line-height:1;">&times;</button>
+            </div>
+        </div>
+        <div id="anx_hs_modal_cuerpo" style="padding:18px 22px; overflow-y:auto; flex:1; background:#f8fafc; font-size:13px; color:#0f172a;"></div>
+        <div style="padding:10px 20px; background:#ffffff; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end;">
+            <button type="button" onclick="cerrarModalVerAnexoCotizacionHS()" style="padding:7px 16px; background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; border-radius:7px; font-size:13px; font-weight:600; cursor:pointer;">Cerrar</button>
+        </div>
+    </div>
+</div>
+
 <script>
 window.ampHsState = {
     idOS: 0,
     codigoOS: '',
     periodoActual: null,
+    cotizacionAnexo: null,
     detallesExistentes: [],
     catalogoProductos: [],
     ampliacionesHistorial: [],
@@ -164,13 +193,77 @@ window.ampHsState = {
     idsQuitar: {}
 };
 
+function abrirModalVerAnexoCotizacionHS() {
+    const info = window.ampHsState.cotizacionAnexo || {};
+    const modal = document.getElementById('modalVerAnexoCotizacionHS');
+    if (!modal) return;
+    const tit = document.getElementById('anx_hs_modal_titulo');
+    const sub = document.getElementById('anx_hs_modal_subtitulo');
+    const body = document.getElementById('anx_hs_modal_cuerpo');
+    const lnkPdf = document.getElementById('anx_hs_modal_link_pdf');
+    const lnkTab = document.getElementById('anx_hs_modal_link_tab');
+
+    if (tit) tit.textContent = 'Anexo Técnico · Cotización ' + (info.codigo || ('#' + (info.id_cotizacion || '')));
+    if (sub) sub.textContent = 'O/S ' + (window.ampHsState.codigoOS || ('#' + window.ampHsState.idOS)) + ' · Versión v' + (info.version || 1);
+    if (lnkPdf) lnkPdf.href = info.url_cotizacion_pdf || ('/Cycsa/publico/hojas-servicio/ver-cotizacion-pdf?id_os=' + window.ampHsState.idOS);
+    if (lnkTab) lnkTab.href = info.url_anexo_web || ('/Cycsa/publico/hojas-servicio/ver-anexo-cotizacion?id_os=' + window.ampHsState.idOS);
+    if (body) {
+        if (info.tiene_anexo && info.anexo_html) {
+            body.innerHTML = '<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:16px;">' + info.anexo_html + '</div>';
+        } else {
+            body.innerHTML = '<div style="background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px; padding:24px; text-align:center; color:#64748b;">Esta cotización no incluye un Anexo Técnico separado. Puede consultar el PDF oficial completo de la cotización con el botón superior.</div>';
+        }
+    }
+    modal.style.display = 'flex';
+}
+
+function cerrarModalVerAnexoCotizacionHS() {
+    const modal = document.getElementById('modalVerAnexoCotizacionHS');
+    if (modal) modal.style.display = 'none';
+}
+
 function actualizarPanelPeriodoSidebarHS(data) {
     window.ampHsState.idOS = (data && data.os && data.os.id) ? parseInt(data.os.id, 10) : (typeof idOSModalActual !== 'undefined' ? idOSModalActual : 0);
     window.ampHsState.codigoOS = (data && data.os && data.os.codigo_os) ? data.os.codigo_os : (typeof codigoOSModalActual !== 'undefined' ? codigoOSModalActual : '');
     window.ampHsState.periodoActual = data ? (data.periodo_actual || null) : null;
+    window.ampHsState.cotizacionAnexo = data ? (data.cotizacion_anexo || null) : null;
     window.ampHsState.detallesExistentes = data ? (data.detalles_cotizacion_os || []) : [];
     window.ampHsState.catalogoProductos = data ? (data.catalogo_productos || []) : [];
     window.ampHsState.ampliacionesHistorial = data ? (data.ampliaciones_historial || []) : [];
+
+    // Actualizar tarjeta de Anexo Técnico y PDF de Cotización en el sidebar de RT-FM-13
+    const anxBox = document.getElementById('ref_os_anexo_cot_box');
+    if (anxBox) {
+        const ca = window.ampHsState.cotizacionAnexo || {};
+        const idOsAct = window.ampHsState.idOS || 0;
+        const btnVerAnx = document.getElementById('ref_os_btn_ver_anexo');
+        const lnkPdfCot = document.getElementById('ref_os_link_cot_pdf');
+        const lnkAnxTab = document.getElementById('ref_os_link_anexo_tab');
+        const lnkAdj = document.getElementById('ref_os_link_cot_adjunto');
+        const badgeAnx = document.getElementById('ref_os_anexo_badge');
+        if (idOsAct > 0) {
+            anxBox.style.display = 'block';
+            if (lnkPdfCot) lnkPdfCot.href = ca.url_cotizacion_pdf || ('/Cycsa/publico/hojas-servicio/ver-cotizacion-pdf?id_os=' + idOsAct);
+            if (lnkAnxTab) lnkAnxTab.href = ca.url_anexo_web || ('/Cycsa/publico/hojas-servicio/ver-anexo-cotizacion?id_os=' + idOsAct);
+            if (btnVerAnx) btnVerAnx.style.display = ca.tiene_anexo ? 'flex' : 'none';
+            if (lnkAnxTab) lnkAnxTab.style.display = ca.tiene_anexo ? 'inline-flex' : 'none';
+            if (badgeAnx) {
+                badgeAnx.textContent = ca.tiene_anexo ? 'Anexo incluido' : 'Cotización PDF';
+                badgeAnx.style.background = ca.tiene_anexo ? '#dcfce7' : '#e0f2fe';
+                badgeAnx.style.color = ca.tiene_anexo ? '#166534' : '#0369a1';
+            }
+            if (lnkAdj) {
+                if (ca.archivo_adjunto) {
+                    lnkAdj.href = ca.archivo_adjunto;
+                    lnkAdj.style.display = 'inline-flex';
+                } else {
+                    lnkAdj.style.display = 'none';
+                }
+            }
+        } else {
+            anxBox.style.display = 'none';
+        }
+    }
 
     const elPeriodo = document.getElementById('ref_os_periodo_resumen');
     const elPeriodoFechas = document.getElementById('ref_os_periodo_fechas');
@@ -202,7 +295,196 @@ function actualizarPanelPeriodoSidebarHS(data) {
             elPeriodoFechas.style.display = 'none';
         }
     }
+
+    // Sincronizar barra contextual superior RT-FM-13 (cliente, proyecto, vigencia y accesos Anexo/PDF)
+    const osRefCtx = (data && (data.os_referencia || data.os)) ? (data.os_referencia || data.os) : {};
+    const ctxCli = document.getElementById('hs_ctx_cliente');
+    const ctxProy = document.getElementById('hs_ctx_proyecto');
+    const ctxVig = document.getElementById('hs_ctx_vigencia');
+    const ctxBtnAnx = document.getElementById('hs_ctx_btn_anexo');
+    const ctxLnkPdf = document.getElementById('hs_ctx_link_pdf');
+    const ctxStrip = document.getElementById('hs_context_strip');
+    const stepperBar = document.getElementById('hs_stepper_bar');
+    if (ctxCli) ctxCli.innerText = osRefCtx.cliente_nombre || '--';
+    if (ctxProy) ctxProy.innerText = osRefCtx.nombre_proyecto || '--';
+    if (ctxVig) {
+        const esMensVig = (p.es_multimes == 1 || vig.es_contrato_largo);
+        ctxVig.innerHTML = esMensVig
+            ? ((p.periodicidad || 'Mensual') + ' · Cant. &infin;')
+            : (p.tipo_contrato || 'Puntual');
+    }
+    const caCtx = window.ampHsState.cotizacionAnexo || {};
+    const idOsCtx = window.ampHsState.idOS || 0;
+    if (ctxBtnAnx) ctxBtnAnx.style.display = (idOsCtx > 0 && caCtx.tiene_anexo) ? 'inline-flex' : 'none';
+    if (ctxLnkPdf) {
+        if (idOsCtx > 0) {
+            ctxLnkPdf.href = caCtx.url_cotizacion_pdf || ('/Cycsa/publico/hojas-servicio/ver-cotizacion-pdf?id_os=' + idOsCtx);
+            ctxLnkPdf.style.display = 'inline-flex';
+        } else {
+            ctxLnkPdf.style.display = 'none';
+        }
+    }
+    if (ctxStrip) ctxStrip.style.display = 'flex';
+    if (stepperBar) stepperBar.style.display = 'flex';
 }
+
+// =========================================================================
+// CONTROL DE NAVEGACIÓN EN 3 PESTAÑAS, PANEL REFERENCIA O/S Y FILTRO TABLA
+// =========================================================================
+window._rtfm13TabActual = 1;
+window._rtfm13VistaCompleta = false;
+
+window.cambiarTabRTFM13 = function(stepNum) {
+    const paso = Math.max(1, Math.min(3, parseInt(stepNum, 10) || 1));
+    window._rtfm13TabActual = paso;
+
+    const form = document.getElementById('form-hoja-solicitud');
+    if (form && window._rtfm13VistaCompleta) {
+        window._rtfm13VistaCompleta = false;
+        form.classList.remove('rtfm13-view-all-mode');
+        const btnAll = document.getElementById('hs_btn_vista_completa');
+        if (btnAll) {
+            btnAll.classList.remove('primary');
+            btnAll.innerHTML = '<i class="fa-solid fa-table-rows"></i> <span>Ver todo</span>';
+        }
+    }
+
+    document.querySelectorAll('#hs_stepper_bar .rtfm13-step-btn').forEach(btn => {
+        const s = parseInt(btn.getAttribute('data-step') || '1', 10);
+        btn.classList.toggle('active', s === paso);
+    });
+
+    document.querySelectorAll('#form-hoja-solicitud .rtfm13-tab-panel').forEach(panel => {
+        const s = parseInt(panel.getAttribute('data-rtfm13-tab') || '1', 10);
+        panel.classList.toggle('active', s === paso);
+    });
+
+    const lblStep = document.getElementById('hs_footer_step_label');
+    if (lblStep) lblStep.textContent = 'Paso ' + paso + ' de 3';
+
+    const btnPrev = document.getElementById('hs_btn_step_prev');
+    const btnNext = document.getElementById('hs_btn_step_next');
+    if (btnPrev) btnPrev.style.display = paso > 1 ? 'inline-flex' : 'none';
+    if (btnNext) btnNext.style.display = paso < 3 ? 'inline-flex' : 'none';
+
+    const bodyScroll = document.getElementById('rtfm13_body_scroll');
+    if (bodyScroll) bodyScroll.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (paso === 2 && typeof actualizarFiltroProductosTablaRTFM13 === 'function') {
+        actualizarFiltroProductosTablaRTFM13();
+    }
+};
+
+window.navegarTabRTFM13 = function(delta) {
+    window.cambiarTabRTFM13((window._rtfm13TabActual || 1) + (parseInt(delta, 10) || 0));
+};
+
+window.toggleVistaCompletaRTFM13 = function() {
+    const form = document.getElementById('form-hoja-solicitud');
+    const btnAll = document.getElementById('hs_btn_vista_completa');
+    if (!form) return;
+    window._rtfm13VistaCompleta = !window._rtfm13VistaCompleta;
+    form.classList.toggle('rtfm13-view-all-mode', window._rtfm13VistaCompleta);
+    if (btnAll) {
+        btnAll.classList.toggle('primary', window._rtfm13VistaCompleta);
+        btnAll.innerHTML = window._rtfm13VistaCompleta
+            ? '<i class="fa-solid fa-layer-group"></i> <span>Modo 3 pestañas</span>'
+            : '<i class="fa-solid fa-table-rows"></i> <span>Ver todo</span>';
+    }
+    const lblStep = document.getElementById('hs_footer_step_label');
+    const btnPrev = document.getElementById('hs_btn_step_prev');
+    const btnNext = document.getElementById('hs_btn_step_next');
+    if (window._rtfm13VistaCompleta) {
+        if (lblStep) lblStep.textContent = 'Vista completa';
+        if (btnPrev) btnPrev.style.display = 'none';
+        if (btnNext) btnNext.style.display = 'none';
+    } else {
+        window.cambiarTabRTFM13(window._rtfm13TabActual || 1);
+    }
+};
+
+window.toggleReferenciaOSRTFM13 = function(forceExpand) {
+    const split = document.getElementById('wrapper-split-rt-fm-13');
+    const btn = document.getElementById('hs_btn_toggle_ref_os');
+    const lbl = document.getElementById('hs_btn_toggle_ref_os_lbl');
+    if (!split) return;
+    const expand = (typeof forceExpand === 'boolean') ? forceExpand : split.classList.contains('ref-collapsed');
+    split.classList.toggle('ref-collapsed', !expand);
+    if (btn) btn.classList.toggle('active', expand);
+    if (lbl) lbl.textContent = expand ? 'Ocultar Referencia O/S' : 'Ver Referencia O/S';
+};
+
+window.actualizarFiltroProductosTablaRTFM13 = function() {
+    const sel = document.getElementById('hs_filtro_prod_muestras');
+    if (!sel) return;
+    const valorPrev = sel.value || '';
+    const lista = Array.isArray(window.productosPermitidosActuales) ? window.productosPermitidosActuales : [];
+    const prodsTec = lista.filter(p => parseInt(p.id_producto || 0, 10) > 0);
+    const fuente = prodsTec.length > 0 ? prodsTec : lista;
+
+    let opts = '<option value="">Todos los productos asignados</option><option value="__sin_asignar__">— Sin producto asignado —</option>';
+    fuente.forEach(p => {
+        const idDet = parseInt(p.id_detalle_cotizacion || 0, 10);
+        if (!idDet) return;
+        const lbl = (p.codigo_servicio && String(p.codigo_servicio).toUpperCase() !== 'N/A' ? '[' + p.codigo_servicio + '] ' : '') + (p.descripcion_ensayo || 'Ensayo');
+        opts += '<option value="' + idDet + '">' + lbl.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</option>';
+    });
+    sel.innerHTML = opts;
+    if (valorPrev && Array.from(sel.options).some(o => o.value === valorPrev)) {
+        sel.value = valorPrev;
+    }
+    window.filtrarTablaMuestrasRTFM13();
+};
+
+window.filtrarTablaMuestrasRTFM13 = function() {
+    const tbody = document.getElementById('hs-tbody-muestras');
+    if (!tbody) return;
+    const txt = String(document.getElementById('hs_filtro_texto_muestras')?.value || '').trim().toLowerCase();
+    const prodVal = String(document.getElementById('hs_filtro_prod_muestras')?.value || '');
+    const filas = Array.from(tbody.querySelectorAll('tr:not(#fila-sin-muestras)'));
+    let visibles = 0;
+
+    filas.forEach(tr => {
+        const cod = (tr.querySelector('input[name="m_nombre[]"]')?.value || '').toLowerCase();
+        const desc = (tr.querySelector('input[name="m_desc[]"]')?.value || '').toLowerCase();
+        const info = (tr.querySelector('input[name="m_info[]"]')?.value || '').toLowerCase();
+        const detVal = String(tr.querySelector('select[name="m_detalle_cotizacion[]"]')?.value || '');
+
+        const okTxt = !txt || cod.includes(txt) || desc.includes(txt) || info.includes(txt);
+        let okProd = true;
+        if (prodVal === '__sin_asignar__') {
+            okProd = (!detVal || detVal === '0');
+        } else if (prodVal !== '') {
+            okProd = (detVal === prodVal);
+        }
+        const mostrar = okTxt && okProd;
+        tr.style.display = mostrar ? '' : 'none';
+        if (mostrar) visibles++;
+    });
+
+    const infoEl = document.getElementById('hs_filtro_muestras_info');
+    if (infoEl) {
+        if (!txt && !prodVal) {
+            infoEl.textContent = filas.length + ' muestra(s) en total';
+        } else {
+            infoEl.textContent = 'Mostrando ' + visibles + ' de ' + filas.length + ' muestra(s)';
+        }
+    }
+};
+
+window.enfocarPrimerCampoInvalidoRTFM13 = function(form) {
+    if (!form) return null;
+    const firstInvalid = form.querySelector(':invalid');
+    if (!firstInvalid) return null;
+    const panel = firstInvalid.closest('.rtfm13-tab-panel');
+    if (panel) {
+        const tabNum = parseInt(panel.getAttribute('data-rtfm13-tab') || '1', 10);
+        if (tabNum >= 1 && tabNum <= 3) {
+            window.cambiarTabRTFM13(tabNum);
+        }
+    }
+    return firstInvalid;
+};
 
 function abrirModalAmpliarPeriodoProductosHS() {
     const st = window.ampHsState;
@@ -264,6 +546,7 @@ function renderProductosExistentesAmpHS() {
     const tbodyEx = document.getElementById('amp_hs_tbody_existentes');
     if (!tbodyEx) return;
     tbodyEx.innerHTML = '';
+    const esMensAmp = !!(st.periodoActual && (parseInt(st.periodoActual.es_multimes || 0, 10) === 1 || (st.cotizacionAnexo && parseInt(st.cotizacionAnexo.es_mensual || 0, 10) === 1)));
     if (st.detallesExistentes.length > 0) {
         st.detallesExistentes.forEach((d, idx) => {
             const quitado = !!st.idsQuitar[d.id];
@@ -271,6 +554,9 @@ function renderProductosExistentesAmpHS() {
             tr.setAttribute('data-id-detalle', d.id);
             tr.style.background = quitado ? '#fef2f2' : '#ffffff';
             const strike = quitado ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;' : '';
+            const cantCeldaHtml = esMensAmp
+                ? `<input type="hidden" class="amp-ex-cant" value="${parseFloat(d.cantidad || 1)}"><span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:19px; font-weight:700; color:#1F3864;">&infin;</span>`
+                : `<input type="number" class="amp-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">`;
             tr.innerHTML = `
                 <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
                 <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9;">
@@ -278,7 +564,7 @@ function renderProductosExistentesAmpHS() {
                 </td>
                 <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; color:#64748b;">${escapeHtmlAmpHS(d.unidad_medida || 'Unidad')}</td>
                 <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
-                    <input type="number" class="amp-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">
+                    ${cantCeldaHtml}
                 </td>
                 <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9;">
                     <button type="button" onclick="toggleQuitarProductoAmpHS(${d.id})" style="padding:4px 8px; border-radius:5px; border:1px solid ${quitado ? '#94a3b8' : '#fca5a5'}; background:${quitado ? '#f1f5f9' : '#fee2e2'}; color:${quitado ? '#334155' : '#991b1b'}; font-size:11px; font-weight:700; cursor:pointer;">${quitado ? 'Deshacer' : 'Quitar'}</button>

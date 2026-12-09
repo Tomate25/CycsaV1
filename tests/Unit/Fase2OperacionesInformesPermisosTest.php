@@ -207,7 +207,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
 
     public function testVistaCapturaOcultaRecepcionYMetadatosATecnicoYMuestraASupervisor(): void {
         $htmlCaptura = file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/captura_matriz.php');
-        $this->assertStringContainsString('if ($esSupervisor && !$esModoHistorico)', $htmlCaptura);
+        $this->assertStringContainsString('$esModoRevisionSoloLectura', $htmlCaptura);
         $this->assertStringContainsString('col-recepcion-oculta', $htmlCaptura);
         $this->assertStringContainsString('id="meta_nota_aditivos"', $htmlCaptura);
         $this->assertStringContainsString('id="meta_observaciones_pendientes"', $htmlCaptura);
@@ -561,7 +561,9 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $this->assertStringContainsString('columna-firma-izq', $htmlSinExtra, 'Por defecto debe renderizarse el apartado de firma a la izquierda.');
         $this->assertStringContainsString('columna-firma-der', $htmlSinExtra, 'Por defecto debe renderizarse el apartado de firma oficial a la derecha.');
         $this->assertLessThan(strpos($htmlSinExtra, 'columna-firma-der'), strpos($htmlSinExtra, 'columna-firma-izq'));
-        $this->assertStringContainsString('Ing. Noel Quintana Lira', $htmlSinExtra);
+        $this->assertStringNotContainsString('Ing. Noel Quintana Lira', $htmlSinExtra);
+        $this->assertStringContainsString('Revisado por', $htmlSinExtra);
+        $this->assertStringContainsString('Aprobado por', $htmlSinExtra);
         $this->assertStringContainsString('Pendiente verificación de equipo calibrado', $htmlSinExtra);
         $this->assertStringContainsString('Aditivo superplastificante 0.8% dosis', $htmlSinExtra);
         $this->assertStringContainsString('Peso Volumétrico (kg/m³) *', $htmlSinExtra);
@@ -580,8 +582,9 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
 
         $this->assertStringContainsString('Ing. Ana Revisora', $html);
         $this->assertStringContainsString('Revisado por', $html);
-        $this->assertStringContainsString('Ing. Noel Quintana Lira', $html);
-        $this->assertLessThan(strpos($html, 'Ing. Noel Quintana Lira'), strpos($html, 'Ing. Ana Revisora'), 'La firma adicional RT-FM-13 debe renderizarse a la izquierda y la oficial a la derecha.');
+        $this->assertStringContainsString('Aprobado por', $html);
+        $this->assertStringNotContainsString('Ing. Noel Quintana Lira', $html);
+        $this->assertLessThan(strpos($html, 'Aprobado por'), strpos($html, 'Ing. Ana Revisora'), 'La firma de Revisado debe renderizarse a la izquierda y la de Aprobado a la derecha.');
 
         // 2. Generar PDF con sin_logo y sin_logo_acreditacion
         $pdfNormal = generarMatrizTecnicaPDF($detalle, [], $columnas, '', []);

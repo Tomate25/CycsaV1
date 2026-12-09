@@ -681,6 +681,9 @@ $hojasServicioOs = $os['hojas_servicio'] ?? [];
                             $metodoEns = 'Pendiente de verificar';
                         }
                         $unidadEns = trim((string)($ensayo['unidad_medida'] ?? '')) ?: 'Unidad';
+                        $esMensualCantOs = !empty($os['es_multimes'])
+                            || !empty($os['cotizacion_es_mensual'])
+                            || (!empty($ensayo['es_incluido_anexo_mensual']) && (int)$ensayo['es_incluido_anexo_mensual'] === 1);
                         ?>
                         <tr>
                             <td style="text-align: center; font-weight: 700;"><?= $lineaNum ?></td>
@@ -694,7 +697,13 @@ $hojasServicioOs = $os['hojas_servicio'] ?? [];
                             </td>
                             <td style="text-align: center;"><?= htmlspecialchars($metodoEns, ENT_QUOTES, 'UTF-8') ?></td>
                             <td style="text-align: center;"><?= htmlspecialchars($unidadEns, ENT_QUOTES, 'UTF-8') ?></td>
-                            <td style="text-align: center; font-weight: 700;"><?= number_format((float)($ensayo['cantidad'] ?? 1), 1) ?></td>
+                            <td style="text-align: center; font-weight: 700;">
+                                <?php if ($esMensualCantOs): ?>
+                                    <span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 16px; font-weight: 700; color: #1F3864;">&infin;</span>
+                                <?php else: ?>
+                                    <?= number_format((float)($ensayo['cantidad'] ?? 1), 1) ?>
+                                <?php endif; ?>
+                            </td>
                             <td style="text-align: center; font-family: monospace; font-weight: 600;">
                                 <?php if ($codigosEnsayo !== []): ?>
                                     <?= implode(', ', array_map(static fn(string $c): string => '<span style="white-space:nowrap;">' . htmlspecialchars($c, ENT_QUOTES, 'UTF-8') . '</span>', $codigosEnsayo)) ?>

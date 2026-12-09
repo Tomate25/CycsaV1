@@ -537,15 +537,16 @@ class OperacionModelo extends ModeloBase {
             $this->afirmarEnsayosDeRecepcionPermitidos($idOS, $muestrasData);
 
             // La limpieza solo corre si cada ensayo del ingreso está habilitado.
+            // ISO 17025: Nunca eliminar muestras con estado 'Anulada' para preservar bloqueo definitivo del código.
             if (!empty($datos['limpiar_previas'])) {
                 if ($idHoja > 0) {
-                    $this->db->prepare("DELETE FROM ensayo_edades WHERE id_lote IN (SELECT lm.id FROM lotes_muestras lm JOIN recepcion_muestras rm ON lm.id_recepcion = rm.id WHERE rm.id_os = :id_os AND rm.id_hoja = :id_hoja)")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
-                    $this->db->prepare("DELETE FROM lotes_muestras WHERE id_recepcion IN (SELECT id FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja)")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
-                    $this->db->prepare("DELETE FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
+                    $this->db->prepare("DELETE FROM ensayo_edades WHERE id_lote IN (SELECT lm.id FROM lotes_muestras lm JOIN recepcion_muestras rm ON lm.id_recepcion = rm.id WHERE rm.id_os = :id_os AND rm.id_hoja = :id_hoja AND COALESCE(rm.estado, '') != 'Anulada')")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
+                    $this->db->prepare("DELETE FROM lotes_muestras WHERE id_recepcion IN (SELECT id FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja AND COALESCE(estado, '') != 'Anulada')")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
+                    $this->db->prepare("DELETE FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja AND COALESCE(estado, '') != 'Anulada'")->execute(['id_os' => $idOS, 'id_hoja' => $idHoja]);
                 } else {
-                    $this->db->prepare("DELETE FROM ensayo_edades WHERE id_lote IN (SELECT lm.id FROM lotes_muestras lm JOIN recepcion_muestras rm ON lm.id_recepcion = rm.id WHERE rm.id_os = :id_os)")->execute(['id_os' => $idOS]);
-                    $this->db->prepare("DELETE FROM lotes_muestras WHERE id_recepcion IN (SELECT id FROM recepcion_muestras WHERE id_os = :id_os)")->execute(['id_os' => $idOS]);
-                    $this->db->prepare("DELETE FROM recepcion_muestras WHERE id_os = :id_os")->execute(['id_os' => $idOS]);
+                    $this->db->prepare("DELETE FROM ensayo_edades WHERE id_lote IN (SELECT lm.id FROM lotes_muestras lm JOIN recepcion_muestras rm ON lm.id_recepcion = rm.id WHERE rm.id_os = :id_os AND COALESCE(rm.estado, '') != 'Anulada')")->execute(['id_os' => $idOS]);
+                    $this->db->prepare("DELETE FROM lotes_muestras WHERE id_recepcion IN (SELECT id FROM recepcion_muestras WHERE id_os = :id_os AND COALESCE(estado, '') != 'Anulada')")->execute(['id_os' => $idOS]);
+                    $this->db->prepare("DELETE FROM recepcion_muestras WHERE id_os = :id_os AND COALESCE(estado, '') != 'Anulada'")->execute(['id_os' => $idOS]);
                 }
             }
 
@@ -608,6 +609,12 @@ class OperacionModelo extends ModeloBase {
                     $prefijoMuestraRec = ($tipoMuestra === 'Campo') ? 'MC' : 'MS';
                     $tipoMuestraActual = $tipoMuestra;
                     $correlativo = $this->obtenerSiguienteConsecutivoMuestra($anio, $prefijoMuestraRec);
+                }
+
+                // ISO 17025: Si el código predefinido fue anulado, jamás se reutiliza; se asigna el siguiente consecutivo libre.
+                if ($codigoPredefinido !== '' && $this->esCodigoMuestraAnulado($codigoPredefinido)) {
+                    $correlativo = $this->obtenerSiguienteConsecutivoMuestra($anio, $prefijoMuestraRec);
+                    $codigoPredefinido = sprintf("{$prefijoMuestraRec}-%04d-%02d", $correlativo, $anioShort);
                 }
 
                 // Sincronizar secuencias_muestras
@@ -1382,12 +1389,50 @@ class OperacionModelo extends ModeloBase {
             $incluirFirmaAdicional = !empty($datos['incluir_firma_adicional']) ? 1 : 0;
             $firmaAdicionalNombre = trim((string)($datos['firma_adicional_nombre'] ?? ''));
             $firmaAdicionalCargo = trim((string)($datos['firma_adicional_cargo'] ?? ''));
+            $esAcreditadoHoja = null;
+            if (array_key_exists('es_acreditado', $datos) && $datos['es_acreditado'] !== '' && $datos['es_acreditado'] !== null) {
+                $esAcreditadoHoja = ((string)$datos['es_acreditado'] === '1' || $datos['es_acreditado'] === 1 || $datos['es_acreditado'] === true) ? 1 : 0;
+            }
+            $acreditacionProductosJson = null;
+            $mapaAcredNorm = [];
+            if (array_key_exists('acreditacion_productos_json', $datos) && is_string($datos['acreditacion_productos_json']) && trim($datos['acreditacion_productos_json']) !== '') {
+                $decMapaAcred = json_decode($datos['acreditacion_productos_json'], true);
+                if (is_array($decMapaAcred)) {
+                    foreach ($decMapaAcred as $kDet => $vAcred) {
+                        $idDetKey = (int)$kDet;
+                        if ($idDetKey > 0) {
+                            $mapaAcredNorm[(string)$idDetKey] = ((string)$vAcred === '1' || $vAcred === 1 || $vAcred === true) ? 1 : 0;
+                        }
+                    }
+                }
+            } elseif (isset($datos['acreditacion_producto']) && is_array($datos['acreditacion_producto'])) {
+                foreach ($datos['acreditacion_producto'] as $kDet => $vAcred) {
+                    $idDetKey = (int)$kDet;
+                    if ($idDetKey > 0) {
+                        $mapaAcredNorm[(string)$idDetKey] = ((string)$vAcred === '1' || $vAcred === 1 || $vAcred === true) ? 1 : 0;
+                    }
+                }
+            }
+            if (!empty($mapaAcredNorm)) {
+                $acreditacionProductosJson = json_encode($mapaAcredNorm, JSON_UNESCAPED_UNICODE);
+                if ($esAcreditadoHoja === null) {
+                    $esAcreditadoHoja = in_array(1, $mapaAcredNorm, true) ? 1 : 0;
+                }
+            }
             $tieneColsFirmaAdicional = false;
+            $tieneColEsAcreditado = false;
+            $tieneColAcredProductos = false;
             try {
                 $chkFirmaCol = $this->db->query("SHOW COLUMNS FROM hojas_solicitud LIKE 'incluir_firma_adicional'");
                 $tieneColsFirmaAdicional = (bool)($chkFirmaCol && $chkFirmaCol->fetch(\PDO::FETCH_ASSOC));
+                $chkAcredCol = $this->db->query("SHOW COLUMNS FROM hojas_solicitud LIKE 'es_acreditado'");
+                $tieneColEsAcreditado = (bool)($chkAcredCol && $chkAcredCol->fetch(\PDO::FETCH_ASSOC));
+                $chkAcredProdCol = $this->db->query("SHOW COLUMNS FROM hojas_solicitud LIKE 'acreditacion_productos_json'");
+                $tieneColAcredProductos = (bool)($chkAcredProdCol && $chkAcredProdCol->fetch(\PDO::FETCH_ASSOC));
             } catch (\Throwable $e) {
                 $tieneColsFirmaAdicional = false;
+                $tieneColEsAcreditado = false;
+                $tieneColAcredProductos = false;
             }
 
             // Verificar si es edición de una hoja existente o creación de nueva hoja
@@ -1469,6 +1514,8 @@ class OperacionModelo extends ModeloBase {
             $numerosUsados = $this->obtenerNumerosMuestrasUsados($anioActual, $prefijoParaAsignar);
 
             // Si es edición de una hoja existente, excluir de los números usados los de ESTA misma hoja
+            // EXCEPTO los códigos que ya fueron anulados (esos permanecen bloqueados de por vida).
+            $numerosAnuladosBloqueados = $this->obtenerNumerosMuestrasAnulados($anioActual, $prefijoParaAsignar);
             if ($existing) {
                 $muestrasPreviasThisHoja = json_decode($existing['muestras_json'] ?? '[]', true) ?: [];
                 $numsThisHoja = [];
@@ -1478,10 +1525,16 @@ class OperacionModelo extends ModeloBase {
                         continue;
                     }
                     if (preg_match('/^' . preg_quote($prefijoParaAsignar, '/') . '-(\d+)-(?:' . $anioActual . '|' . $anioShort . ')$/i', $nomPrev, $matOld)) {
-                        $numsThisHoja[(int)$matOld[1]] = true;
+                        $numOld = (int)$matOld[1];
+                        if (!in_array($numOld, $numerosAnuladosBloqueados, true)) {
+                            $numsThisHoja[$numOld] = true;
+                        }
                     }
                 }
-                $numerosUsados = array_values(array_diff($numerosUsados, array_keys($numsThisHoja)));
+                $numerosUsados = array_values(array_unique(array_merge(
+                    array_diff($numerosUsados, array_keys($numsThisHoja)),
+                    $numerosAnuladosBloqueados
+                )));
             }
 
             // Separar validación de muestras normales vs réplicas internas (-CR) para que las réplicas nunca consuman un correlativo nuevo
@@ -1638,7 +1691,11 @@ class OperacionModelo extends ModeloBase {
                             . ($tieneColsFirmaAdicional ? ",
                             incluir_firma_adicional = :inc_firma_ad,
                             firma_adicional_nombre = :f_ad_nom,
-                            firma_adicional_cargo = :f_ad_cargo" : "") . "
+                            firma_adicional_cargo = :f_ad_cargo" : "")
+                            . ($tieneColEsAcreditado ? ",
+                            es_acreditado = :es_acreditado_hs" : "")
+                            . ($tieneColAcredProductos ? ",
+                            acreditacion_productos_json = :acred_prod_json_hs" : "") . "
                         WHERE id = :id_hoja";
             } else {
                 $sql = "INSERT INTO hojas_solicitud (
@@ -1648,7 +1705,9 @@ class OperacionModelo extends ModeloBase {
                             req_granulometria, req_limites_atterberg, req_humedad, req_resistencia_corte, req_clasificacion_sucs_hr, req_proctor_sm, req_infiltracion, req_cbr, req_densidad, req_otros_suelo,
                             req_otros_materiales, descripcion_otros_analisis,
                             analisis_adicionales, observaciones, nombre_recibe_cycsa, firma_recibe_cycsa, firma_cliente"
-                            . ($tieneColsFirmaAdicional ? ", incluir_firma_adicional, firma_adicional_nombre, firma_adicional_cargo" : "") . "
+                            . ($tieneColsFirmaAdicional ? ", incluir_firma_adicional, firma_adicional_nombre, firma_adicional_cargo" : "")
+                            . ($tieneColEsAcreditado ? ", es_acreditado" : "")
+                            . ($tieneColAcredProductos ? ", acreditacion_productos_json" : "") . "
                         ) VALUES (
                             :id_os, :id_det_cot, :id_prod, :ensayo_id, :f_llegada, :cod_doc, :num_reg, :n_empresa, :razon_social, :dir, :tel, :email, :p_entrega,
                             :naturaleza, :proc, :p_toma, :f_toma, :cond_m, :m_json,
@@ -1656,7 +1715,9 @@ class OperacionModelo extends ModeloBase {
                             :rg, :rl, :rh, :rs, :rc_sucs, :rp, :ri, :rcbr, :rd, :rs_ot,
                             :ro_mat, :ro_desc,
                             :anal_ad, :obs, :n_recibe, :f_recibe, :f_cliente"
-                            . ($tieneColsFirmaAdicional ? ", :inc_firma_ad, :f_ad_nom, :f_ad_cargo" : "") . "
+                            . ($tieneColsFirmaAdicional ? ", :inc_firma_ad, :f_ad_nom, :f_ad_cargo" : "")
+                            . ($tieneColEsAcreditado ? ", :es_acreditado_hs" : "")
+                            . ($tieneColAcredProductos ? ", :acred_prod_json_hs" : "") . "
                         )";
             }
             
@@ -1705,6 +1766,20 @@ class OperacionModelo extends ModeloBase {
                 $params['inc_firma_ad'] = $incluirFirmaAdicional;
                 $params['f_ad_nom'] = $firmaAdicionalNombre !== '' ? $firmaAdicionalNombre : null;
                 $params['f_ad_cargo'] = $firmaAdicionalCargo !== '' ? $firmaAdicionalCargo : null;
+            }
+            if ($tieneColEsAcreditado) {
+                if ($esAcreditadoHoja === null && $existing && array_key_exists('es_acreditado', $existing) && $existing['es_acreditado'] !== null) {
+                    $params['es_acreditado_hs'] = (int)$existing['es_acreditado'];
+                } else {
+                    $params['es_acreditado_hs'] = $esAcreditadoHoja;
+                }
+            }
+            if ($tieneColAcredProductos) {
+                if ($acreditacionProductosJson === null && $existing && array_key_exists('acreditacion_productos_json', $existing)) {
+                    $params['acred_prod_json_hs'] = $existing['acreditacion_productos_json'];
+                } else {
+                    $params['acred_prod_json_hs'] = $acreditacionProductosJson;
+                }
             }
 
             if ($existing) {
@@ -1952,7 +2027,14 @@ class OperacionModelo extends ModeloBase {
             }
         }
 
-        $max = max($corrSec, $corrRec, $maxRecCodigos, $maxHojas, $maxDetalles, $maxEspecimenes);
+        // 5b. Consultar en muestras_anuladas (bloqueo definitivo: un código anulado jamás se vuelve a asignar)
+        $maxAnuladas = 0;
+        $numsAnuladas = $this->obtenerNumerosMuestrasAnulados($anio, $prefijo);
+        if (!empty($numsAnuladas)) {
+            $maxAnuladas = (int)max($numsAnuladas);
+        }
+
+        $max = max($corrSec, $corrRec, $maxRecCodigos, $maxHojas, $maxDetalles, $maxEspecimenes, $maxAnuladas);
         $siguiente = $max + 1;
 
         // 6. Si se solicita para una Orden de Servicio específica ($idOSActual > 0),
@@ -2076,6 +2158,11 @@ class OperacionModelo extends ModeloBase {
                     $usados[(int)$m[1]] = true;
                 }
             }
+
+            // 6. En muestras_anuladas (códigos anulados nunca se reutilizan)
+            foreach ($this->obtenerNumerosMuestrasAnulados($anio, $prefijo) as $numAnul) {
+                $usados[(int)$numAnul] = true;
+            }
         } else {
             // Modo global (todos los prefijos)
             $regexGlobal = '/^[A-Za-z]+-(\d+)-(?:' . $anio . '|' . $anio2Digitos . ')(?:-.*)?$/i';
@@ -2117,9 +2204,415 @@ class OperacionModelo extends ModeloBase {
                     $usados[(int)$m[1]] = true;
                 }
             }
+            foreach ($this->obtenerNumerosMuestrasAnulados($anio, null) as $numAnul) {
+                $usados[(int)$numAnul] = true;
+            }
         }
 
         return array_keys($usados);
+    }
+
+    /**
+     * Garantiza que existan la tabla `muestras_anuladas` y columnas de anulación (Migración 050).
+     */
+    private function asegurarEsquemaAnulacionMuestras(): void {
+        static $verificado = false;
+        if ($verificado) {
+            return;
+        }
+        try {
+            $chk = $this->db->query("SHOW TABLES LIKE 'muestras_anuladas'");
+            if (!$chk || !$chk->fetch(PDO::FETCH_NUM)) {
+                $ruta050 = dirname(__DIR__, 4) . '/database/migrations/050_anulacion_muestras_irreversible.php';
+                if (file_exists($ruta050)) {
+                    require_once $ruta050;
+                    if (function_exists('ejecutarMigracion050')) {
+                        ejecutarMigracion050($this->db);
+                    }
+                }
+            }
+            $verificado = true;
+        } catch (\Throwable $e) {
+            error_log('asegurarEsquemaAnulacionMuestras: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Normaliza un código de muestra a su forma base sin sufijos de versión ni réplica (ej. MC-0015-26-1 -> MC-0015-26).
+     */
+    public static function normalizarCodigoMuestraBase(string $codigo): string {
+        $cod = strtoupper(trim($codigo));
+        if ($cod === '') {
+            return '';
+        }
+        if (preg_match('/^([A-Z]{2,3}-\d+-\d{2,4})(?:-(?:CR|\d+))?$/i', $cod, $m)) {
+            return strtoupper($m[1]);
+        }
+        return $cod;
+    }
+
+    /**
+     * Verifica si un código de muestra (exacto o base) fue anulado y permanece bloqueado permanentemente.
+     */
+    public function esCodigoMuestraAnulado(string $codigoMuestra): bool {
+        $codigo = strtoupper(trim($codigoMuestra));
+        if ($codigo === '') {
+            return false;
+        }
+        $codigoBase = self::normalizarCodigoMuestraBase($codigo);
+
+        try {
+            $this->asegurarEsquemaAnulacionMuestras();
+            $stmt = $this->db->prepare("
+                SELECT COUNT(*)
+                FROM muestras_anuladas
+                WHERE UPPER(TRIM(codigo_muestra)) = :c1
+                   OR UPPER(TRIM(codigo_base)) = :c2
+                   OR UPPER(TRIM(codigo_muestra)) = :c3
+            ");
+            $stmt->execute(['c1' => $codigo, 'c2' => $codigoBase, 'c3' => $codigoBase]);
+            if ((int)$stmt->fetchColumn() > 0) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+        }
+
+        try {
+            $stmtRm = $this->db->prepare("
+                SELECT COUNT(*)
+                FROM recepcion_muestras
+                WHERE estado = 'Anulada'
+                  AND (UPPER(TRIM(codigo_muestra)) = :c1 OR UPPER(TRIM(codigo_muestra)) = :c2)
+            ");
+            $stmtRm->execute(['c1' => $codigo, 'c2' => $codigoBase]);
+            return (int)$stmtRm->fetchColumn() > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Retorna los correlativos enteros de muestras anuladas para un año (y prefijo opcional)
+     * para asegurar que jamás vuelvan a asignarse.
+     *
+     * @return array<int, int>
+     */
+    public function obtenerNumerosMuestrasAnulados(int $anio, ?string $prefijo = null): array {
+        $nums = [];
+        $prefijo = !empty($prefijo) ? strtoupper(trim($prefijo)) : null;
+        $anio2 = substr((string)$anio, -2);
+        $regex = ($prefijo === 'MC' || $prefijo === 'MS')
+            ? '/^' . preg_quote($prefijo, '/') . '-(\d+)-(?:' . $anio . '|' . $anio2 . ')(?:-.*)?$/i'
+            : '/^[A-Za-z]{2,3}-(\d+)-(?:' . $anio . '|' . $anio2 . ')(?:-.*)?$/i';
+
+        try {
+            $this->asegurarEsquemaAnulacionMuestras();
+            $sql = "SELECT codigo_muestra, codigo_base, prefijo, correlativo_anual, anio FROM muestras_anuladas WHERE anio = :anio OR anio = 0";
+            $params = ['anio' => $anio];
+            if ($prefijo !== null) {
+                $sql .= " AND (UPPER(prefijo) = :pref OR codigo_muestra LIKE :pat)";
+                $params['pref'] = $prefijo;
+                $params['pat'] = "{$prefijo}-%";
+            }
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($params);
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $corr = (int)($row['correlativo_anual'] ?? 0);
+                if ($corr > 0 && (int)($row['anio'] ?? 0) === $anio && ($prefijo === null || strtoupper((string)($row['prefijo'] ?? '')) === $prefijo)) {
+                    $nums[$corr] = true;
+                }
+                foreach ([$row['codigo_muestra'] ?? '', $row['codigo_base'] ?? ''] as $cand) {
+                    if ($cand !== '' && preg_match($regex, trim((string)$cand), $m)) {
+                        $nums[(int)$m[1]] = true;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return array_keys($nums);
+    }
+
+    /**
+     * Anula formal e irreversiblemente una muestra (ISO/IEC 17025):
+     * - Registra su código en `muestras_anuladas` (bloqueo definitivo: nunca vuelve a reutilizarse).
+     * - Mantiene `secuencias_muestras` por encima del correlativo anulado.
+     * - Marca `recepcion_muestras.estado = 'Anulada'`, `especimenes.estado = 'anulado'` y `hojas_solicitud_detalles.anulada = 1`.
+     * - Marca la fila correspondiente en `resultados_json` con `_anulada = true` para excluirla de informes públicos sin perder trazabilidad.
+     *
+     * @return array{exito: bool, mensaje: string, codigo_muestra?: string, muestra_id?: int}
+     */
+    public function anularMuestra(int $muestraId, string $motivo, int $usuarioId, string $usuarioNombre = 'Usuario Sistema'): array {
+        $motivo = trim($motivo);
+        if ($muestraId <= 0) {
+            return ['exito' => false, 'mensaje' => 'Muestra no válida para anulación.'];
+        }
+        if ($motivo === '') {
+            return ['exito' => false, 'mensaje' => 'Debe especificar un motivo obligatorio para anular la muestra.'];
+        }
+
+        $this->asegurarEsquemaAnulacionMuestras();
+
+        $stmtM = $this->db->prepare("SELECT * FROM recepcion_muestras WHERE id = :id LIMIT 1");
+        $stmtM->execute(['id' => $muestraId]);
+        $muestra = $stmtM->fetch(PDO::FETCH_ASSOC);
+        if (!$muestra) {
+            return ['exito' => false, 'mensaje' => 'La muestra solicitada no existe.'];
+        }
+
+        $codigoMuestra = strtoupper(trim((string)($muestra['codigo_muestra'] ?? '')));
+        $codigoBase = self::normalizarCodigoMuestraBase($codigoMuestra);
+        if (($muestra['estado'] ?? '') === 'Anulada') {
+            return ['exito' => false, 'mensaje' => "La muestra {$codigoMuestra} ya se encuentra anulada y bloqueada permanentemente."];
+        }
+
+        $prefijo = (($muestra['tipo_muestra'] ?? '') === 'Campo') ? 'MC' : 'MS';
+        $correlativo = (int)($muestra['correlativo_anual'] ?? 0);
+        $anio = (int)($muestra['anio'] ?? date('Y'));
+        if (preg_match('/^([A-Z]{2,3})-(\d+)-(\d{2,4})/i', $codigoBase, $mCod)) {
+            $prefijo = strtoupper($mCod[1]);
+            if ($correlativo <= 0) {
+                $correlativo = (int)$mCod[2];
+            }
+            $anioParsed = (int)$mCod[3];
+            if ($anioParsed < 100) {
+                $anioParsed += 2000;
+            }
+            if ($anio <= 0) {
+                $anio = $anioParsed;
+            }
+        }
+
+        $idOs = (int)($muestra['id_os'] ?? 0);
+        $idHoja = (int)($muestra['id_hoja'] ?? 0);
+        $idDetalle = (int)($muestra['id_detalle_cotizacion'] ?? 0);
+        $usuarioNombreLimpio = trim($usuarioNombre) !== '' ? trim($usuarioNombre) : 'Usuario Sistema';
+
+        $iniciadaAqui = !$this->db->inTransaction();
+        if ($iniciadaAqui) {
+            $this->db->beginTransaction();
+        }
+
+        try {
+            // 1. Bloqueo definitivo en tabla muestras_anuladas
+            $stmtIns = $this->db->prepare("
+                INSERT IGNORE INTO muestras_anuladas (
+                    codigo_muestra, codigo_base, prefijo, correlativo_anual, anio,
+                    muestra_id, id_hoja, id_os, motivo, usuario_id, usuario_nombre, fecha_anulacion
+                ) VALUES (
+                    :codigo_muestra, :codigo_base, :prefijo, :correlativo, :anio,
+                    :muestra_id, :id_hoja, :id_os, :motivo, :usuario_id, :usuario_nombre, NOW()
+                )
+            ");
+            $stmtIns->execute([
+                'codigo_muestra' => $codigoMuestra,
+                'codigo_base' => $codigoBase !== '' ? $codigoBase : $codigoMuestra,
+                'prefijo' => $prefijo,
+                'correlativo' => $correlativo,
+                'anio' => $anio,
+                'muestra_id' => $muestraId,
+                'id_hoja' => $idHoja > 0 ? $idHoja : null,
+                'id_os' => $idOs > 0 ? $idOs : null,
+                'motivo' => $motivo,
+                'usuario_id' => $usuarioId > 0 ? $usuarioId : null,
+                'usuario_nombre' => $usuarioNombreLimpio,
+            ]);
+
+            // 2. Garantizar que la secuencia nunca retroceda por debajo del correlativo anulado
+            if ($correlativo > 0 && $anio > 0) {
+                $tipoSec = ($prefijo === 'MC') ? 'Campo' : 'Laboratorio';
+                $stmtSec = $this->db->prepare("
+                    INSERT INTO secuencias_muestras (anio, tipo_muestra, ultimo_correlativo)
+                    VALUES (:anio, :tipo, :corr)
+                    ON DUPLICATE KEY UPDATE ultimo_correlativo = GREATEST(ultimo_correlativo, :corr2)
+                ");
+                $stmtSec->execute(['anio' => $anio, 'tipo' => $tipoSec, 'corr' => $correlativo, 'corr2' => $correlativo]);
+            }
+
+            // 3. Marcar muestra como Anulada en recepcion_muestras
+            $stmtUpdRm = $this->db->prepare("
+                UPDATE recepcion_muestras
+                SET estado = 'Anulada',
+                    motivo_anulacion = :motivo,
+                    fecha_anulacion = NOW(),
+                    anulado_por = :uid
+                WHERE id = :id
+            ");
+            $stmtUpdRm->execute([
+                'motivo' => $motivo,
+                'uid' => $usuarioId > 0 ? $usuarioId : null,
+                'id' => $muestraId,
+            ]);
+
+            // 4. Marcar especímenes asociados como anulados
+            try {
+                $this->db->prepare("UPDATE especimenes SET estado = 'anulado' WHERE muestra_id = :mid")
+                    ->execute(['mid' => $muestraId]);
+            } catch (\Throwable $eEsp) {
+                $this->db->prepare("UPDATE especimenes SET estado = 'descartado' WHERE muestra_id = :mid")
+                    ->execute(['mid' => $muestraId]);
+            }
+
+            // 5. Marcar fila en hojas_solicitud_detalles si existe
+            if ($idHoja > 0) {
+                try {
+                    $stmtHsd = $this->db->prepare("
+                        UPDATE hojas_solicitud_detalles
+                        SET anulada = 1, motivo_anulacion = :motivo, fecha_anulacion = NOW(), anulado_por = :uid
+                        WHERE id_hoja_solicitud = :hid
+                          AND (UPPER(TRIM(codigo_muestra)) = :c1 OR UPPER(TRIM(codigo_muestra)) = :c2)
+                    ");
+                    $stmtHsd->execute([
+                        'motivo' => $motivo,
+                        'uid' => $usuarioId > 0 ? $usuarioId : null,
+                        'hid' => $idHoja,
+                        'c1' => $codigoMuestra,
+                        'c2' => $codigoBase,
+                    ]);
+                } catch (\Throwable $eHsd) {
+                }
+            }
+
+            // 6. Marcar fila en resultados_json de la matriz como `_anulada = true` para excluirla de reportes públicos
+            $this->marcarFilaMatrizAnulada($idOs, $idHoja, $idDetalle, $codigoMuestra, $codigoBase, $motivo);
+
+            if ($iniciadaAqui) {
+                $this->db->commit();
+            }
+
+            if (function_exists('registrarEventoOS') && $idOs > 0) {
+                registrarEventoOS(
+                    'laboratorio',
+                    'anular_muestra',
+                    "Muestra {$codigoMuestra} ANULADA permanentemente (código bloqueado sin reutilización). Motivo: {$motivo}",
+                    $idOs,
+                    [
+                        'entidad_tipo' => 'muestra',
+                        'entidad_id' => $muestraId,
+                        'datos' => ['codigo_muestra' => $codigoMuestra, 'codigo_base' => $codigoBase, 'motivo' => $motivo],
+                    ]
+                );
+            }
+
+            return [
+                'exito' => true,
+                'mensaje' => "Muestra {$codigoMuestra} anulada correctamente. Su código ha quedado bloqueado de forma permanente y no volverá a reutilizarse.",
+                'codigo_muestra' => $codigoMuestra,
+                'muestra_id' => $muestraId,
+            ];
+        } catch (\Throwable $e) {
+            if ($iniciadaAqui && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            error_log('OperacionModelo::anularMuestra error: ' . $e->getMessage());
+            return ['exito' => false, 'mensaje' => 'No se pudo anular la muestra: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Marca la fila correspondiente a una muestra anulada dentro de resultados_json (cotizacion_detalles y hojas_solicitud_matrices).
+     */
+    private function marcarFilaMatrizAnulada(int $idOs, int $idHoja, int $idDetalle, string $codigoMuestra, string $codigoBase, string $motivo): void {
+        try {
+            $detIds = [];
+            if ($idDetalle > 0) {
+                $detIds[] = $idDetalle;
+            } elseif ($idHoja > 0) {
+                $stH = $this->db->prepare("SELECT id_detalle_cotizacion FROM hojas_solicitud WHERE id = :hid LIMIT 1");
+                $stH->execute(['hid' => $idHoja]);
+                $detH = (int)$stH->fetchColumn();
+                if ($detH > 0) {
+                    $detIds[] = $detH;
+                }
+                $stHsd = $this->db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0");
+                $stHsd->execute(['hid' => $idHoja]);
+                foreach ($stHsd->fetchAll(PDO::FETCH_COLUMN) as $dh) {
+                    $detIds[] = (int)$dh;
+                }
+            }
+            $detIds = array_values(array_unique(array_filter($detIds, static fn($v) => $v > 0)));
+            if (empty($detIds)) {
+                return;
+            }
+
+            foreach ($detIds as $detId) {
+                $jsonActual = null;
+                if (function_exists('obtenerResultadosJsonMatriz')) {
+                    $stCd = $this->db->prepare("SELECT resultados_json FROM cotizacion_detalles WHERE id = :id LIMIT 1");
+                    $stCd->execute(['id' => $detId]);
+                    $rawCd = $stCd->fetchColumn();
+                    $jsonActual = obtenerResultadosJsonMatriz($this->db, $detId, $idHoja, is_string($rawCd) ? $rawCd : null);
+                } else {
+                    $stCd = $this->db->prepare("SELECT resultados_json FROM cotizacion_detalles WHERE id = :id LIMIT 1");
+                    $stCd->execute(['id' => $detId]);
+                    $rawCd = $stCd->fetchColumn();
+                    $jsonActual = is_string($rawCd) ? $rawCd : null;
+                }
+
+                if (!$jsonActual) {
+                    continue;
+                }
+                $dec = json_decode($jsonActual, true);
+                if (!is_array($dec)) {
+                    continue;
+                }
+                $filas = isset($dec['filas']) && is_array($dec['filas']) ? $dec['filas'] : null;
+                if ($filas === null) {
+                    continue;
+                }
+                $huboCambio = false;
+                foreach ($filas as &$f) {
+                    if (!is_array($f)) {
+                        continue;
+                    }
+                    $colCod = function_exists('obtenerColumnaCodigoMuestra') ? obtenerColumnaCodigoMuestra($f) : 'Código laboratorio';
+                    $codF = strtoupper(trim((string)($colCod !== null ? ($f[$colCod] ?? '') : ($f['Código laboratorio'] ?? ($f['codigo_lab'] ?? '')))));
+                    $codFBase = self::normalizarCodigoMuestraBase($codF);
+                    if ($codF !== '' && ($codF === $codigoMuestra || $codF === $codigoBase || $codFBase === $codigoBase)) {
+                        $f['_anulada'] = true;
+                        $f['_motivo_anulacion'] = $motivo;
+                        $f['_fecha_anulacion'] = date('Y-m-d H:i:s');
+                        $huboCambio = true;
+                    }
+                }
+                unset($f);
+                if ($huboCambio) {
+                    $dec['filas'] = $filas;
+                    $jsonNuevo = json_encode($dec, JSON_UNESCAPED_UNICODE);
+                    if (function_exists('guardarResultadosJsonMatriz') && $idOs > 0) {
+                        guardarResultadosJsonMatriz($this->db, $idOs, $detId, $idHoja, $jsonNuevo);
+                    } else {
+                        $this->db->prepare("UPDATE cotizacion_detalles SET resultados_json = :j WHERE id = :id")
+                            ->execute(['j' => $jsonNuevo, 'id' => $detId]);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('marcarFilaMatrizAnulada: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Lista las muestras anuladas registradas (opcionalmente filtradas por hoja u O/S).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function obtenerMuestrasAnuladas(?int $idHoja = null, ?int $idOs = null): array {
+        $this->asegurarEsquemaAnulacionMuestras();
+        $sql = "SELECT * FROM muestras_anuladas WHERE 1=1";
+        $params = [];
+        if ($idHoja !== null && $idHoja > 0) {
+            $sql .= " AND id_hoja = :hid";
+            $params['hid'] = $idHoja;
+        }
+        if ($idOs !== null && $idOs > 0) {
+            $sql .= " AND id_os = :oid";
+            $params['oid'] = $idOs;
+        }
+        $sql .= " ORDER BY id DESC";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
     /**
@@ -2162,28 +2655,22 @@ class OperacionModelo extends ModeloBase {
             }
         }
 
-        // Idempotencia: si esta hoja ya tiene muestras registradas en recepcion_muestras, no duplicar
+        $mantenerBorrador = !empty($opciones['mantener_borrador_recepcion']);
+        $soloEdadesRecepcion = !empty($opciones['solo_edades_recepcion']) || $mantenerBorrador;
+
+        // Idempotencia e ingreso incremental: detectar qué muestras ya existen en recepcion_muestras
+        // para no duplicar las previas y sí insertar cualquier muestra nueva agregada a la hoja.
+        $codigosYaEnLab = [];
+        $maxOrdenLabExistente = 0;
         if ($actualHojaId > 0) {
-            $stmtExist = $this->db->prepare("SELECT COUNT(*) FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja");
+            $stmtExist = $this->db->prepare("SELECT codigo_muestra, orden_en_lote FROM recepcion_muestras WHERE id_os = :id_os AND id_hoja = :id_hoja");
             $stmtExist->execute(['id_os' => $idOS, 'id_hoja' => $actualHojaId]);
-            if ((int)$stmtExist->fetchColumn() > 0) {
-                try {
-                    $this->db->prepare("
-                        UPDATE hojas_solicitud
-                        SET recepcion_completa = 1,
-                            fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
-                            etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END
-                        WHERE id = :id_hoja
-                    ")->execute(['id_hoja' => $actualHojaId]);
-                } catch (\Throwable $e) {
+            foreach ($stmtExist->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rowEx) {
+                $cEx = strtoupper(trim((string)($rowEx['codigo_muestra'] ?? '')));
+                if ($cEx !== '') {
+                    $codigosYaEnLab[$cEx] = true;
                 }
-                return [
-                    'ok' => true,
-                    'ya_existia' => true,
-                    'id_hoja' => $actualHojaId,
-                    'hoja' => $hoja,
-                    'tipo_muestra' => !empty($os['requiere_muestreo']) ? 'Campo' : 'Laboratorio',
-                ];
+                $maxOrdenLabExistente = max($maxOrdenLabExistente, (int)($rowEx['orden_en_lote'] ?? 0));
             }
         }
 
@@ -2269,11 +2756,16 @@ class OperacionModelo extends ModeloBase {
 
         $muestrasPayload = [];
         $omitidasCompactacion = 0;
+        $omitidasYaExistentes = 0;
         if (!empty($muestrasDeclaradasRT)) {
-            $ordenLab = 1;
+            $ordenLab = $maxOrdenLabExistente + 1;
             foreach ($muestrasDeclaradasRT as $idx => $mDecl) {
                 $nombreCampo = trim((string)($mDecl['nombre_muestra'] ?? ('M-' . ($idx + 1))));
                 $codKeyDecl = strtoupper($nombreCampo);
+                if ($codKeyDecl !== '' && isset($codigosYaEnLab[$codKeyDecl])) {
+                    $omitidasYaExistentes++;
+                    continue;
+                }
                 $esReplicaDecl = !empty($mDecl['es_replica']) || str_ends_with($codKeyDecl, '-CR');
                 $codOrigKey = $esReplicaDecl ? strtoupper(trim((string)($mDecl['muestra_origen'] ?? preg_replace('/-CR$/i', '', $nombreCampo)))) : '';
                 $hsdInfo = $mapaHsdPorCodigo[$codKeyDecl] ?? ($esReplicaDecl && $codOrigKey !== '' ? ($mapaHsdPorCodigo[$codOrigKey] ?? []) : []);
@@ -2318,6 +2810,27 @@ class OperacionModelo extends ModeloBase {
                     'edades_identificadores' => [],
                 ];
             }
+            if (empty($muestrasPayload) && $omitidasYaExistentes > 0) {
+                if (!$mantenerBorrador && $actualHojaId > 0) {
+                    try {
+                        $this->db->prepare("
+                            UPDATE hojas_solicitud
+                            SET recepcion_completa = 1,
+                                fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
+                                etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END
+                            WHERE id = :id_hoja
+                        ")->execute(['id_hoja' => $actualHojaId]);
+                    } catch (\Throwable $e) {
+                    }
+                }
+                return [
+                    'ok' => true,
+                    'ya_existia' => true,
+                    'id_hoja' => $actualHojaId,
+                    'hoja' => $hoja,
+                    'tipo_muestra' => $tipoMuestraCalculado,
+                ];
+            }
             if (empty($muestrasPayload) && $omitidasCompactacion > 0) {
                 return [
                     'ok' => false,
@@ -2326,6 +2839,15 @@ class OperacionModelo extends ModeloBase {
                 ];
             }
         } else {
+            if (!empty($codigosYaEnLab)) {
+                return [
+                    'ok' => true,
+                    'ya_existia' => true,
+                    'id_hoja' => $actualHojaId,
+                    'hoja' => $hoja,
+                    'tipo_muestra' => $tipoMuestraCalculado,
+                ];
+            }
             $muestrasPayload[] = [
                 'id_detalle_cotizacion' => $idDetalleCotizacion,
                 'plantilla_id' => $plantillaIdHoja,
@@ -2449,17 +2971,39 @@ class OperacionModelo extends ModeloBase {
                     $codMKey = strtoupper(trim((string)($mItem['codigo_muestra'] ?? '')));
                     $recM = ($codMKey !== '' && isset($mapaDatosRecHoja[$codMKey])) ? $mapaDatosRecHoja[$codMKey] : [];
 
-                    $edadDef = (!empty($recM) && function_exists('buscarValorEnFilaPHP') && buscarValorEnFilaPHP($recM, 'Edad (Días)') !== '')
-                        ? (int)buscarValorEnFilaPHP($recM, 'Edad (Días)')
-                        : (int)($edadesEstandar[$idx] ?? 28);
+                    $edadRecVal = (!empty($recM) && function_exists('buscarValorEnFilaPHP')) ? buscarValorEnFilaPHP($recM, 'Edad (Días)') : '';
                     $fMolRec = (!empty($recM) && function_exists('buscarValorEnFilaPHP')) ? buscarValorEnFilaPHP($recM, 'Fecha de Fabricación') : '';
                     $fMoldeo = ($fMolRec !== '' && strtotime($fMolRec) !== false)
                         ? date('Y-m-d', strtotime($fMolRec))
                         : (!empty($mItem['fecha_moldeo']) ? $mItem['fecha_moldeo'] : date('Y-m-d'));
                     $fProgRec = (!empty($recM) && function_exists('buscarValorEnFilaPHP')) ? buscarValorEnFilaPHP($recM, 'Fecha de Ensayo') : '';
-                    $fProg = ($fProgRec !== '' && strtotime($fProgRec) !== false)
-                        ? date('Y-m-d', strtotime($fProgRec))
-                        : date('Y-m-d', strtotime($fMoldeo . " + {$edadDef} days"));
+
+                    if ($soloEdadesRecepcion) {
+                        // Al ingresar automáticamente desde RT-FM-13 no se inventan edades falsas:
+                        // se programa únicamente con los días / fecha que haya puesto Recepción.
+                        $edadDef = ($edadRecVal !== '' && is_numeric($edadRecVal) && (int)$edadRecVal > 0)
+                            ? (int)$edadRecVal
+                            : null;
+                        $fProg = null;
+                        if ($fProgRec !== '' && strtotime($fProgRec) !== false) {
+                            $fProg = date('Y-m-d', strtotime($fProgRec));
+                            if ($edadDef === null) {
+                                $diffD = (int)round((strtotime($fProg) - strtotime($fMoldeo)) / 86400);
+                                if ($diffD > 0) {
+                                    $edadDef = $diffD;
+                                }
+                            }
+                        } elseif ($edadDef !== null && $edadDef > 0) {
+                            $fProg = date('Y-m-d', strtotime($fMoldeo . " + {$edadDef} days"));
+                        }
+                    } else {
+                        $edadDef = ($edadRecVal !== '' && is_numeric($edadRecVal) && (int)$edadRecVal > 0)
+                            ? (int)$edadRecVal
+                            : (int)($edadesEstandar[$idx] ?? 28);
+                        $fProg = ($fProgRec !== '' && strtotime($fProgRec) !== false)
+                            ? date('Y-m-d', strtotime($fProgRec))
+                            : date('Y-m-d', strtotime($fMoldeo . " + {$edadDef} days"));
+                    }
 
                     $datosMat = [
                         'edad_dias' => $edadDef,
@@ -2545,7 +3089,7 @@ class OperacionModelo extends ModeloBase {
                     $stmtChkPlan->execute(['mid' => (int)$mItem['muestra_id']]);
                     if (!$stmtChkPlan->fetchColumn() && function_exists('obtenerDatosMuestraDesdeMatriz') && function_exists('sincronizarEspecimenYPlanFila')) {
                         $datosMat = obtenerDatosMuestraDesdeMatriz($filasMatriz, (string)$mItem['codigo_muestra']);
-                        if (empty($datosMat['edad_dias'])) {
+                        if (!$soloEdadesRecepcion && empty($datosMat['edad_dias'])) {
                             $datosMat['edad_dias'] = 28;
                             $fMoldeo = !empty($mItem['fecha_moldeo']) ? $mItem['fecha_moldeo'] : date('Y-m-d');
                             $datosMat['fecha_rotura_programada'] = date('Y-m-d', strtotime($fMoldeo . ' + 28 days'));
@@ -2556,7 +3100,7 @@ class OperacionModelo extends ModeloBase {
             }
         }
 
-        if ($actualHojaId > 0) {
+        if (!$mantenerBorrador && $actualHojaId > 0) {
             try {
                 $this->db->prepare("
                     UPDATE hojas_solicitud

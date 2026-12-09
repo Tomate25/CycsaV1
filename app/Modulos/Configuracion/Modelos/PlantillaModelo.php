@@ -292,9 +292,9 @@ class PlantillaModelo {
             $orientacion = in_array($datos['orientacion'] ?? '', ['vertical', 'horizontal'], true) ? $datos['orientacion'] : 'horizontal';
             $fondo = trim($datos['fondo_reporte_id'] ?? ($orientacion === 'vertical' ? 'hoja_vertical.jpg' : 'hoja_membretada_horizontal.jpg'));
             $incluirLogo = isset($datos['incluir_logo_cycsa']) ? (int)$datos['incluir_logo_cycsa'] : 1;
-            $incluirSello = isset($datos['incluir_sello_acreditacion']) ? (int)$datos['incluir_sello_acreditacion'] : 1;
-            $selloUrl = trim($datos['sello_acreditacion_url'] ?? 'publico/img/sello_acreditacion_default.jpeg');
-            if (empty($selloUrl)) $selloUrl = 'publico/img/sello_acreditacion_default.jpeg';
+            $incluirSello = isset($datos['incluir_sello_acreditacion']) ? (int)$datos['incluir_sello_acreditacion'] : 0;
+            $selloUrl = trim($datos['sello_acreditacion_url'] ?? 'publico/img/sello_acreditacion_pjla_134013.png');
+            if (empty($selloUrl)) $selloUrl = 'publico/img/sello_acreditacion_pjla_134013.png';
             $clienteId = !empty($datos['cliente_id']) ? (int)$datos['cliente_id'] : null;
             $padreId = !empty($datos['plantilla_padre_id']) ? (int)$datos['plantilla_padre_id'] : null;
             $estado = in_array($datos['estado'] ?? '', ['borrador', 'en_revision', 'aprobada', 'obsoleta'], true) ? $datos['estado'] : 'borrador';

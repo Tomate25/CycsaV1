@@ -21,6 +21,11 @@ $detalle['id_detalle'] = $idDetalleActivo;
 $revisionInfo = obtenerEstadoRevisionMatriz($detalle['resultados_json'] ?? '');
 $archivoMd = !empty($detalle['archivo_markdown']) ? $detalle['archivo_markdown'] : resolverArchivoMarkdownEnsayo($detalle);
 $detalle['archivo_markdown'] = $archivoMd;
+$esCompactacionVista = !empty($esCompactacion)
+    || (function_exists('esItemCompactacion') ? esItemCompactacion($detalle) : (strtolower(trim((string)$archivoMd)) === 'compactacion_densimetro_nuclear.md'));
+// En Revisión de Operaciones (Supervisor), TODOS los ensayos (incluyendo Compactación) son solo lectura:
+// los técnicos rellenan en Captura Técnica y supervisión únicamente revisa, aprueba o devuelve.
+$esModoRevisionSoloLectura = ($esSupervisor && !$modoSoloCapturaTecnica);
 $isGranulometria = (strpos($archivoMd, 'granulometria') !== false || strpos($archivoMd, 'granulomnetria') !== false);
 
 $listaVersiones = $listaVersiones ?? [];
@@ -408,18 +413,250 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     .col-recepcion-oculta {
         display: none !important;
     }
+
+    /* ===== MODO REVISIÓN SUPERVISOR (SOLO LECTURA ISO/IEC 17025) ===== */
+    .matriz-top-bar[data-modo-revision="1"] {
+        position: sticky;
+        top: 0;
+        z-index: 1020;
+        background: #ffffff;
+        padding: 12px 20px;
+        margin: -10px -20px 14px -20px;
+        border-bottom: 1px solid #cbd5e1;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+    .rev-readonly-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 700;
+        background: #eef2ff;
+        color: #1F3864;
+        border: 1px solid #c7d2fe;
+        letter-spacing: 0.02em;
+    }
+    .rev-meta-strip {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 9px 14px;
+        margin-bottom: 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .rev-dual-panel {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-top: 3px solid #1F3864;
+        border-radius: 10px;
+        padding: 15px 18px;
+        margin-bottom: 16px;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+    }
+    .rev-dual-card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 13px 15px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+    }
+    .rev-dual-card.is-ok {
+        background: #f6fef9;
+        border-color: #bbf7d0;
+    }
+    .rev-dual-card.is-returned {
+        background: #fef7f7;
+        border-color: #fecaca;
+    }
+    .rev-ro-notice {
+        margin-top: 12px;
+        padding: 9px 13px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-left: 3px solid #1F3864;
+        border-radius: 7px;
+        font-size: 12.5px;
+        color: #334155;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+    }
+    .ht-ro-val {
+        display: inline-block;
+        min-width: 44px;
+        padding: 5px 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #0f172a;
+        font-variant-numeric: tabular-nums;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        text-align: center;
+        line-height: 1.25;
+    }
+    .ht-ro-val.is-text {
+        text-align: left;
+        white-space: normal;
+        min-width: 90px;
+    }
+    .ht-ro-val.is-empty {
+        background: transparent;
+        border-color: transparent;
+        color: #94a3b8;
+        font-weight: 500;
+    }
+    .ht-ro-calc {
+        display: inline-block;
+        min-width: 52px;
+        padding: 5px 9px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #1F3864;
+        font-variant-numeric: tabular-nums;
+        background: #eef2ff;
+        border: 1px solid #dbe4f5;
+        border-radius: 6px;
+        text-align: center;
+        line-height: 1.25;
+    }
+    .ht-ro-calc.is-empty {
+        background: #f8fafc;
+        border-color: #e2e8f0;
+        color: #94a3b8;
+        font-weight: 500;
+    }
+    .matriz-input-review-ro {
+        border: 1px solid transparent !important;
+        background: transparent !important;
+        color: #0f172a !important;
+        font-weight: 600 !important;
+        font-variant-numeric: tabular-nums;
+        box-shadow: none !important;
+        cursor: default !important;
+        padding: 4px 6px !important;
+        height: 28px !important;
+        pointer-events: none;
+    }
+    .matriz-input-review-ro::placeholder {
+        color: #94a3b8;
+        font-weight: 400;
+    }
+    .matriz-input-review-ro.is-rec-cell {
+        background: #fffaf5 !important;
+        color: #9a3412 !important;
+        border-radius: 5px;
+    }
+    .matriz-input-review-ro.is-calc-cell {
+        color: #1F3864 !important;
+        font-weight: 700 !important;
+    }
+    .matriz-input-review-ro.is-code-cell {
+        color: #1F3864 !important;
+        font-weight: 700 !important;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .rev-editorial-details {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        margin-bottom: 18px;
+        overflow: hidden;
+    }
+    .rev-editorial-details > summary {
+        padding: 13px 18px;
+        cursor: pointer;
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #1e293b;
+        background: #f8fafc;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        list-style: none;
+    }
+    .rev-editorial-details[open] > summary {
+        border-bottom: 1px solid #e2e8f0;
+    }
+    .rev-multi-bar {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #1F3864;
+        border-radius: 10px;
+        padding: 11px 15px;
+        margin-bottom: 14px;
+    }
+    .rev-multi-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 0;
+    }
+    .rev-multi-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+    }
+    .rev-multi-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 11px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #1e293b;
+        font-size: 12.5px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: all 0.15s ease;
+    }
+    .rev-multi-pill:hover {
+        border-color: #1F3864;
+        background: #eef2ff;
+        color: #1F3864;
+    }
+    .rev-multi-pill.is-active {
+        background: #1F3864;
+        border-color: #1F3864;
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(31, 56, 100, 0.18);
+    }
+    .rev-multi-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        display: inline-block;
+        flex-shrink: 0;
+    }
 </style>
 
 <!-- TOP BAR STICKY (OPERACIONES LIMS - REDISEÑO PROFESIONAL) -->
-<div class="matriz-top-bar" style="position: sticky; top: 0; z-index: 1020; background: #ffffff; padding: 14px 20px; margin: -10px -20px 20px -20px; border-bottom: 2px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.05); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
-    <div>
-        <a href="<?= htmlspecialchars($urlVolverCaptura, ENT_QUOTES, 'UTF-8') ?>" style="color: #64748b; text-decoration: none; font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
+<div class="matriz-top-bar" data-modo-revision="<?= $esModoRevisionSoloLectura ? '1' : '0' ?>" style="<?= $esModoRevisionSoloLectura ? '' : 'position: sticky; top: 0; z-index: 1020; background: #ffffff; padding: 14px 20px; margin: -10px -20px 20px -20px; border-bottom: 2px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.05); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;' ?>">
+    <div style="min-width: 0;">
+        <a href="<?= htmlspecialchars($urlVolverCaptura, ENT_QUOTES, 'UTF-8') ?>" style="color: #64748b; text-decoration: none; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
             <i class="fa-solid fa-arrow-left"></i> <?= htmlspecialchars($textoVolverCaptura, ENT_QUOTES, 'UTF-8') ?>
         </a>
-        <div style="display: flex; align-items: center; gap: 10px; margin-top: 2px; flex-wrap: wrap;">
-            <h2 style="margin: 0; color: #1e293b; font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 8px;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
-                <i class="fa-solid fa-flask-vial" style="color: var(--cycsa-azul);"></i> 
-                <span><?= htmlspecialchars($schemaInfo['codigo_formato'] ?? $metadatos['codigo_formato'] ?? 'RT-FM-22') ?></span>
+        <div style="display: flex; align-items: center; gap: 10px; margin-top: 3px; flex-wrap: wrap;">
+            <h2 style="margin: 0; color: #0f172a; font-size: 16.5px; font-weight: 800; display: flex; align-items: center; gap: 8px;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
+                <i class="fa-solid <?= $esModoRevisionSoloLectura ? 'fa-clipboard-check' : 'fa-flask-vial' ?>" style="color: #1F3864;"></i>
+                <span><?= $esModoRevisionSoloLectura ? 'Revisión de Matriz · ' : '' ?><?= htmlspecialchars($schemaInfo['codigo_formato'] ?? $metadatos['codigo_formato'] ?? 'RT-FM-22') ?></span>
                 <?php
                 $idHojaBannerCT = (int)($detalle['id_hoja'] ?? ($_GET['id_hoja'] ?? 0));
                 $numRegBannerCT = trim((string)($detalle['numero_registro'] ?? ''));
@@ -428,36 +665,54 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                     : ($idHojaBannerCT > 0 ? ('RT-FM-60 · #' . $idHojaBannerCT) : 'RT-FM-60');
                 $ocultarCodigoOsCT = ($modoSoloCapturaTecnica || $esLaboratorista);
                 ?>
-                <span style="font-family: monospace; font-size: 13px; font-weight: 700; color: var(--cycsa-azul); background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 6px;">
+                <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-weight: 700; color: #1F3864; background: #eef2ff; border: 1px solid #c7d2fe; padding: 2px 8px; border-radius: 6px;">
                     <?= htmlspecialchars($ocultarCodigoOsCT ? $etiquetaIdFm60 : (string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                 </span>
             </h2>
-            <?php if ($ocultarCodigoOsCT && $idHojaBannerCT > 0): ?>
-                <a href="/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=<?= $idHojaBannerCT ?>"
+            <?php if ($ocultarCodigoOsCT && $idHojaBannerCT > 0):
+                $urlFm60BannerCT = !empty($loteProximoActivo['url_fm60'])
+                    ? (string)$loteProximoActivo['url_fm60']
+                    : ('/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=' . $idHojaBannerCT);
+            ?>
+                <a href="<?= htmlspecialchars($urlFm60BannerCT, ENT_QUOTES, 'UTF-8') ?>"
                    target="_blank"
                    style="font-size: 12px; font-weight: 700; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; padding: 3px 9px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;">
-                    <i class="fa-solid fa-file-lines"></i> Hoja RT-FM-60
+                    <i class="fa-solid fa-file-lines"></i> Hoja RT-FM-60<?= !empty($loteProximoActivo) ? ' (Este lote)' : '' ?>
                 </a>
             <?php endif; ?>
-            <span class="text-secondary d-none d-md-inline" style="font-size: 12.5px; max-width: 480px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
+            <?php if (!empty($loteProximoActivo)): ?>
+                <span style="font-size: 12px; font-weight: 700; color: #1F3864; background: #EEF2F9; border: 1px solid #C7D4EA; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px;">
+                    <i class="fa-regular fa-calendar-check"></i>
+                    <?= htmlspecialchars((string)($loteProximoActivo['etiqueta_lote'] ?? 'Lote'), ENT_QUOTES, 'UTF-8') ?>
+                    &middot; <?= count($muestrasSeteadas) ?><?php if (!empty($totalMuestrasHojaCompleta) && (int)$totalMuestrasHojaCompleta > count($muestrasSeteadas)): ?> de <?= (int)$totalMuestrasHojaCompleta ?><?php endif; ?> muestra(s)
+                    &middot; <?= htmlspecialchars(date('d/m/Y', strtotime((string)$loteProximoActivo['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?>
+                </span>
+            <?php endif; ?>
+            <span class="text-secondary d-none d-lg-inline" style="font-size: 12.5px; max-width: 440px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>">
                 &bull; <?= htmlspecialchars($ensayoTituloOficial, ENT_QUOTES, 'UTF-8') ?>
             </span>
         </div>
     </div>
 
-    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-        <!-- CHIP RT-FM-13 (CANDADO VERIFICADO) -->
-        <span style="background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
-            <i class="fa-solid fa-circle-check"></i> RT-FM-13: OK
-        </span>
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <?php if ($esModoRevisionSoloLectura): ?>
+            <span class="rev-readonly-badge" title="En Revisión de Operaciones los datos técnicos y de recepción son solo lectura">
+                <i class="fa-solid fa-eye"></i> Solo lectura · Revisión
+            </span>
+        <?php else: ?>
+            <!-- CHIP RT-FM-13 (CANDADO VERIFICADO) -->
+            <span style="background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
+                <i class="fa-solid fa-circle-check"></i> RT-FM-13: OK
+            </span>
 
-        <!-- CHIP DE FORMATO OFICIAL -->
-        <span style="background: #0f172a; color: #ffffff; font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 6px; font-family: monospace; display: inline-flex; align-items: center; gap: 6px;">
-            <i class="fa-solid fa-file-lines"></i> <?= htmlspecialchars($metadatos['codigo_formato']) ?>
-        </span>
+            <!-- CHIP DE FORMATO OFICIAL -->
+            <span style="background: #0f172a; color: #ffffff; font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 6px; font-family: monospace; display: inline-flex; align-items: center; gap: 6px;">
+                <i class="fa-solid fa-file-lines"></i> <?= htmlspecialchars($metadatos['codigo_formato']) ?>
+            </span>
+        <?php endif; ?>
 
         <!-- CHIP ESTADO REVISIÓN (NO CLICABLE, SOLO INFORMATIVO) -->
-        <span style="background-color: <?= $revisionInfo['badge_bg'] ?>; color: <?= $revisionInfo['badge_color'] ?>; border: 1px solid <?= $revisionInfo['badge_border'] ?>; font-size: 12px; padding: 6px 14px; border-radius: 20px; font-weight: 800; display: inline-flex; align-items: center; gap: 6px;">
+        <span style="background-color: <?= $revisionInfo['badge_bg'] ?>; color: <?= $revisionInfo['badge_color'] ?>; border: 1px solid <?= $revisionInfo['badge_border'] ?>; font-size: 11.5px; padding: 5px 12px; border-radius: 20px; font-weight: 800; display: inline-flex; align-items: center; gap: 6px;">
             <i class="<?= $revisionInfo['badge_icono'] ?>"></i> <?= htmlspecialchars($revisionInfo['estado_label']) ?>
         </span>
 
@@ -468,45 +723,45 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
             <!-- CHIP ESTADO CONTROL DE CALIDAD DE RÉPLICAS -->
             <a href="/Cycsa/publico/control-calidad/ver?id_detalle=<?= (int)($detalle['id'] ?? ($idDetalle ?? 0)) ?>" 
                class="badge text-decoration-none <?= $ccMatrizInfo['badge_clase'] ?>" 
-               style="font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);" 
+               style="font-size: 11.5px; font-weight: 700; padding: 5px 11px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;" 
                title="Ver dictamen analítico en Control de Calidad: <?= htmlspecialchars($ccMatrizInfo['motivo_bloqueo'] ?? 'Todas las réplicas conformes') ?>">
                 <i class="fa-solid fa-microscope"></i> <?= htmlspecialchars($ccMatrizInfo['estado_label']) ?>
             </a>
         <?php endif; ?>
 
-        <?php if ($esSupervisor && $revisionInfo['tiene_resultados']): ?>
-            <?php if ($revisionInfo['estado'] !== 'aprobada'): ?>
+        <?php if ($esSupervisor): ?>
+            <?php if ($revisionInfo['tiene_resultados'] && $revisionInfo['estado'] !== 'aprobada'): ?>
                 <?php if ($ccMatrizInfo['tiene_replicas'] && !$ccMatrizInfo['puede_aprobar']): ?>
-                    <button type="button" class="btn-matriz-secondary disabled" style="background: #f1f5f9; color: #94a3b8; border: 1.5px solid #cbd5e1; font-weight: 700; cursor: not-allowed; height: 38px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; border-radius: 6px;" title="<?= htmlspecialchars($ccMatrizInfo['motivo_bloqueo']) ?>" disabled>
-                        <i class="fa-solid fa-lock"></i> Aprobar Matriz
+                    <button type="button" class="btn-matriz-secondary disabled" style="background: #f1f5f9; color: #94a3b8; border: 1px solid #cbd5e1; font-weight: 700; cursor: not-allowed; height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 7px;" title="<?= htmlspecialchars($ccMatrizInfo['motivo_bloqueo']) ?>" disabled>
+                        <i class="fa-solid fa-lock"></i> Aprobar Captura
                     </button>
                 <?php else: ?>
-                    <button type="button" onclick="abrirModalAprobarEnMatriz()" class="btn-matriz-secondary" style="background: #ecfdf5; color: #047857; border: 1.5px solid #a7f3d0; font-weight: 700; cursor: pointer; height: 38px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; border-radius: 6px;" title="Aprobar técnicamente los resultados y cálculos de este ensayo">
-                        <i class="fa-solid fa-circle-check"></i> Aprobar Matriz
+                    <button type="button" onclick="abrirModalAprobarEnMatriz()" class="btn-matriz-secondary" style="background: #15803d; color: #ffffff; border: 1px solid #15803d; font-weight: 700; cursor: pointer; height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 7px;" title="Aprobar técnicamente los resultados y cálculos de este ensayo">
+                        <i class="fa-solid fa-circle-check"></i> Aprobar Captura
                     </button>
                 <?php endif; ?>
-            <?php else: ?>
+            <?php elseif ($revisionInfo['tiene_resultados'] && $revisionInfo['estado'] === 'aprobada'): ?>
                 <!-- BOTÓN CORRECCIÓN ADMINISTRATIVA (FASE B) -->
-                <button type="button" onclick="abrirModalCorreccionAdmin()" class="btn-matriz-secondary" style="background:#fffbeb; color:#b45309; border:1.5px solid #fde68a; font-weight:700; cursor:pointer; height:38px; padding:0 16px; display:inline-flex; align-items:center; gap:6px; border-radius:6px;" title="Solicitar corrección administrativa de datos (cliente, proyecto, etc.) emitiendo una nueva versión que sustituye a esta">
-                    <i class="fa-solid fa-pen-ruler"></i> Solicitar Corrección Admin
+                <button type="button" onclick="abrirModalCorreccionAdmin()" class="btn-matriz-secondary" style="background:#fffbeb; color:#b45309; border:1px solid #fde68a; font-weight:700; cursor:pointer; height:36px; padding:0 14px; display:inline-flex; align-items:center; gap:6px; border-radius:7px;" title="Solicitar corrección administrativa de datos (cliente, proyecto, etc.) emitiendo una nueva versión que sustituye a esta">
+                    <i class="fa-solid fa-pen-ruler"></i> Corrección Admin
                 </button>
             <?php endif; ?>
-            <?php if ($revisionInfo['estado'] !== 'devuelta' && $revisionInfo['estado'] !== 'aprobada'): ?>
-                <button type="button" onclick="abrirModalDevolverEnMatriz()" class="btn-matriz-secondary" style="background: #fff1f2; color: #be123c; border: 1.5px solid #fecdd3; font-weight: 700; cursor: pointer; height: 38px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; border-radius: 6px;" title="Devolver matriz al laboratorista con observaciones para corrección">
-                    <i class="fa-solid fa-rotate-left"></i> Devolver Matriz
+            <?php if ($revisionInfo['estado'] !== 'aprobada' || ($estadoRevisionRecepcion ?? 'borrador') !== 'aprobada'): ?>
+                <button type="button" onclick="abrirModalDevolverEnMatriz('<?= $revisionInfo['estado'] === 'en_revision' ? 'captura' : 'recepcion' ?>')" class="btn-matriz-secondary" style="background: #ffffff; color: #be123c; border: 1px solid #fda4af; font-weight: 700; cursor: pointer; height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 7px;" title="Devolver datos de Recepción, Captura Técnica o ambos para corrección">
+                    <i class="fa-solid fa-rotate-left"></i> Devolver Revisión
                 </button>
             <?php endif; ?>
         <?php endif; ?>
 
         <?php if ($esModoHistorico): ?>
-            <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?>" class="btn-matriz-primary" style="background:#2563eb; text-decoration:none; height: 38px; padding: 0 18px;">
-                <i class="fa-solid fa-pen-to-square"></i> Ir a Versión Actual (v<?= $versionActualNum ?>) para Modificar
+            <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?>" class="btn-matriz-primary" style="background:#1F3864; text-decoration:none; height: 36px; padding: 0 16px;">
+                <i class="fa-solid fa-arrow-left"></i> Ir a Versión Actual (v<?= $versionActualNum ?>)
             </a>
-        <?php else: ?>
+        <?php elseif (!$esModoRevisionSoloLectura): ?>
             <button type="button" onclick="guardarMatrizFullSubmit()" class="btn-matriz-primary" style="height: 38px; padding: 0 20px; font-size: 13.5px; border-radius: 6px;">
                 <i class="fa-solid fa-floppy-disk"></i> Guardar Matriz del Producto
             </button>
-            <?php if ($revisionInfo['estado'] !== 'aprobada'): ?>
+            <?php if ($revisionInfo['estado'] !== 'aprobada' && !($esSupervisor && $revisionInfo['estado'] === 'en_revision')): ?>
                 <button type="button" onclick="enviarMatrizARevisionSubmit()" class="btn-matriz-secondary" style="background:#eff6ff; color:#103487; border:1.5px solid #103487; font-weight:700; height: 38px; padding: 0 16px; font-size: 13px; border-radius: 6px; display:inline-flex; align-items:center; gap:6px; cursor:pointer;" title="Enviar matriz a la bandeja de revisión del supervisor">
                     <i class="fa-solid fa-paper-plane"></i> Enviar a Revisión del Supervisor
                 </button>
@@ -514,18 +769,18 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
         <?php endif; ?>
 
         <?php if ($esSupervisor): ?>
-        <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?><?= $esModoHistorico ? '&version=' . $versionSeleccionadaNum : '' ?>" target="_blank" class="btn-matriz-secondary" style="background:#f8fafc; color:#103487; border:1.5px solid #bfdbfe; font-weight:700; text-decoration:none; height: 38px; padding: 0 16px; display:inline-flex; align-items:center; gap:8px; border-radius: 6px;" title="Ver e imprimir formato técnico horizontal oficial con membrete CYCSA">
-            <i class="fa-solid fa-print" style="color:#103487;"></i> Imprimir Matriz <?= $esModoHistorico ? "v{$versionSeleccionadaNum}" : "(Horizontal)" ?>
+        <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?><?= $esModoHistorico ? '&version=' . $versionSeleccionadaNum : '' ?>" target="_blank" class="btn-matriz-secondary" style="background:#f8fafc; color:#1F3864; border:1px solid #cbd5e1; font-weight:700; text-decoration:none; height: 36px; padding: 0 14px; display:inline-flex; align-items:center; gap:7px; border-radius: 7px;" title="Ver e imprimir formato técnico horizontal oficial con membrete CYCSA">
+            <i class="fa-solid fa-print" style="color:#1F3864;"></i> Imprimir <?= $esModoHistorico ? "v{$versionSeleccionadaNum}" : "Matriz" ?>
         </a>
         <?php endif; ?>
     </div>
 </div>
 
 <!-- BARRA SUPERIOR DE HISTORIAL Y CONTROL DE VERSIONES (ISO/IEC 17025) -->
-<div style="background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 8px; padding: 10px 16px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.04);">
+<div class="rev-meta-strip">
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <span style="font-size: 11.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.6px; display: inline-flex; align-items: center; gap: 6px;">
-            <i class="fa-solid fa-code-branch" style="color: #103487; font-size: 12px;"></i> Revisiones de Matriz:
+        <span style="font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; display: inline-flex; align-items: center; gap: 6px;">
+            <i class="fa-solid fa-code-branch" style="color: #1F3864; font-size: 12px;"></i> Revisiones:
         </span>
 
         <!-- Lista de Chips de Versión -->
@@ -542,7 +797,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                     $fmtVNum = sprintf('%02d', $vNum);
                     ?>
                     <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?>&version=<?= $vNum ?>" 
-                       style="padding: 4px 10px; font-size: 11.5px; font-weight: 600; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid <?= $chipBorder ?>; background: <?= $chipBg ?>; color: <?= $chipColor ?>; transition: all 0.15s;"
+                       style="padding: 3px 9px; font-size: 11.5px; font-weight: 600; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; border: 1px solid <?= $chipBorder ?>; background: <?= $chipBg ?>; color: <?= $chipColor ?>;"
                        title="Ver snapshot histórico de Revisión <?= $fmtVNum ?> (<?= !empty($v['fecha']) ? date('d/m/Y H:i', strtotime($v['fecha'])) : '' ?>)">
                         <i class="fa-solid fa-clock-rotate-left" style="font-size: 10px; color: <?= $esDevuelta ? '#dc2626' : '#64748b' ?>;"></i>
                         <span>Rev. <?= $fmtVNum ?></span>
@@ -553,69 +808,274 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 <?php endforeach; ?>
             <?php endif; ?>
 
-            <!-- Versión Actual Activa (Sin estrella, estilo sobrio y formal) -->
             <?php 
             $esActualSeleccionada = (!$esModoHistorico);
-            $bgActual = $esActualSeleccionada ? '#eff6ff' : '#f8fafc';
-            $colorActual = $esActualSeleccionada ? '#103487' : '#475569';
-            $borderActual = $esActualSeleccionada ? '#103487' : '#cbd5e1';
+            $bgActual = $esActualSeleccionada ? '#eef2ff' : '#f8fafc';
+            $colorActual = $esActualSeleccionada ? '#1F3864' : '#475569';
+            $borderActual = $esActualSeleccionada ? '#1F3864' : '#cbd5e1';
             $fmtVActual = sprintf('%02d', $versionActualNum);
             ?>
             <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?>" 
-               style="padding: 4px 12px; font-size: 12px; font-weight: 700; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid <?= $borderActual ?>; background: <?= $bgActual ?>; color: <?= $colorActual ?>; transition: all 0.15s; box-shadow: <?= $esActualSeleccionada ? '0 1px 3px rgba(16,52,135,0.1)' : 'none' ?>;"
-               title="Versión actual activa de trabajo">
-                <i class="fa-solid fa-circle-check" style="color: #2563eb; font-size: 11px;"></i>
+               style="padding: 3px 10px; font-size: 11.5px; font-weight: 700; border-radius: 5px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid <?= $borderActual ?>; background: <?= $bgActual ?>; color: <?= $colorActual ?>;"
+               title="Versión actual activa">
+                <i class="fa-solid fa-circle-check" style="color: #1F3864; font-size: 11px;"></i>
                 <span>Rev. <?= $fmtVActual ?></span>
-                <span style="font-size: 9.5px; background: #103487; color: white; padding: 1px 6px; border-radius: 3px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.3px;">
+                <span style="font-size: 9.5px; background: #1F3864; color: white; padding: 1px 6px; border-radius: 3px; text-transform: uppercase; font-weight: 700;">
                     ACTUAL
                 </span>
             </a>
 
             <?php if (empty($listaVersiones)): ?>
-                <span style="font-size: 11px; color: #64748b; margin-left: 2px;">
-                    (Versión inicial original)
-                </span>
+                <span style="font-size: 11px; color: #64748b;">(Versión inicial)</span>
             <?php endif; ?>
         </div>
     </div>
 
-    <!-- Acciones Rápidas de la Versión Seleccionada -->
-    <div style="display: flex; gap: 8px; align-items: center;">
-        <?php if ($esModoHistorico): ?>
-            <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?>&version=<?= $versionSeleccionadaNum ?>" target="_blank" class="btn-matriz-secondary" style="background: white; color: #b91c1c; border: 1.5px solid #fca5a5; font-size: 12px; padding: 5px 12px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; border-radius: 5px;">
-                <i class="fa-solid fa-print"></i> Imprimir Rev. <?= sprintf('%02d', $versionSeleccionadaNum) ?>
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <?php if (!empty($detalle['id_os']) && function_exists('puedeVerBitacoraOS') && puedeVerBitacoraOS()): ?>
+            <a href="/Cycsa/publico/ordenes-servicio/bitacora?id=<?= (int)$detalle['id_os'] ?>&entidad_tipo=matriz&entidad_id=<?= (int)$detalle['id'] ?>" style="font-size:12px; font-weight:600; color:#1F3864; text-decoration:none; display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:6px; background:#f8fafc; border:1px solid #e2e8f0;">
+                <i class="fa-solid fa-clock-rotate-left"></i> Bitácora O/S <?= htmlspecialchars((string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
             </a>
-            <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?>" class="btn-matriz-primary" style="background: #103487; color: white; font-size: 12px; padding: 5px 14px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; border-radius: 5px;">
-                <i class="fa-solid fa-arrow-left"></i> Ir a Versión Actual (v<?= $versionActualNum ?>)
+        <?php endif; ?>
+        <?php if ($esModoHistorico): ?>
+            <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $detalle['id'] ?>&version=<?= $versionSeleccionadaNum ?>" target="_blank" class="btn-matriz-secondary" style="background: white; color: #b91c1c; border: 1px solid #fca5a5; font-size: 12px; padding: 4px 10px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; border-radius: 5px;">
+                <i class="fa-solid fa-print"></i> Imprimir Rev. <?= sprintf('%02d', $versionSeleccionadaNum) ?>
             </a>
         <?php else: ?>
             <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 5px;">
-                <i class="fa-solid fa-circle" style="color: #10b981; font-size: 8px;"></i>
-                <span>Editando: <strong>Rev. <?= $fmtVActual ?></strong></span>
+                <i class="fa-solid <?= $esModoRevisionSoloLectura ? 'fa-eye' : 'fa-circle' ?>" style="color: <?= $esModoRevisionSoloLectura ? '#1F3864' : '#10b981' ?>; font-size: <?= $esModoRevisionSoloLectura ? '10px' : '8px' ?>;"></i>
+                <span><?= $esModoRevisionSoloLectura ? 'Revisando:' : 'Editando:' ?> <strong>Rev. <?= $fmtVActual ?></strong></span>
             </div>
         <?php endif; ?>
     </div>
 </div>
 
-<?php if (!empty($detalle['id_os']) && function_exists('puedeVerBitacoraOS') && puedeVerBitacoraOS()): ?>
-<div style="background:#f8fafc; border:1px solid #dbeafe; border-radius:8px; padding:10px 14px; margin:-8px 0 16px 0; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-    <span style="font-size:12.5px; color:#334155;">
-        <i class="fa-solid fa-clock-rotate-left" style="color:#103487;"></i>
-        Auditoría de la orden <?= htmlspecialchars((string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?> y de este ensayo.
-    </span>
-    <a href="/Cycsa/publico/ordenes-servicio/bitacora?id=<?= (int)$detalle['id_os'] ?>&entidad_tipo=matriz&entidad_id=<?= (int)$detalle['id'] ?>" style="font-size:12.5px; font-weight:700; color:#103487; text-decoration:none;">
-        Ver bitácora de la O/S
-    </a>
+<?php
+$ensayosHermanos = is_array($ensayosHermanos ?? null) ? $ensayosHermanos : [];
+if (count($ensayosHermanos) > 1):
+    $totalHnos = count($ensayosHermanos);
+    $cntHnosApr = 0;
+    $cntHnosRev = 0;
+    $cntHnosDev = 0;
+    $siguienteEnsayoNav = null;
+    foreach ($ensayosHermanos as $ehCnt) {
+        $stEh = (string)($ehCnt['estado'] ?? 'pendiente');
+        if ($stEh === 'aprobada') $cntHnosApr++;
+        elseif ($stEh === 'en_revision') $cntHnosRev++;
+        elseif ($stEh === 'devuelta') $cntHnosDev++;
+        if ($siguienteEnsayoNav === null && empty($ehCnt['es_actual'])) {
+            if ($esSupervisor && in_array($stEh, ['en_revision', 'devuelta'], true)) {
+                $siguienteEnsayoNav = $ehCnt;
+            } elseif (!$esSupervisor && in_array($stEh, ['devuelta', 'pendiente', 'borrador'], true)) {
+                $siguienteEnsayoNav = $ehCnt;
+            }
+        }
+    }
+    $rutaBaseNav = $modoSoloCapturaTecnica ? '/Cycsa/publico/captura-tecnica/llenar' : '/Cycsa/publico/operaciones/captura-matriz';
+?>
+<!-- NAVEGADOR MULTI-ENSAYO (DETECTADO AUTOMÁTICAMENTE PARA HOJAS / O/S CON VARIOS ENSAYOS) -->
+<div class="rev-multi-bar" id="barra-multi-ensayos">
+    <div class="rev-multi-head">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span style="display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; background:#eef2ff; color:#1F3864; border:1px solid #c7d2fe; font-size:11.5px; font-weight:800;">
+                <i class="fa-solid fa-layer-group"></i> Multi-ensayo · <?= $totalHnos ?> ensayos
+            </span>
+            <span style="font-size:12px; color:#475569;">
+                <strong><?= $cntHnosApr ?>/<?= $totalHnos ?></strong> aprobados
+                <?php if ($cntHnosRev > 0): ?> · <strong style="color:#3730a3;"><?= $cntHnosRev ?></strong> en revisión<?php endif; ?>
+                <?php if ($cntHnosDev > 0): ?> · <strong style="color:#b91c1c;"><?= $cntHnosDev ?></strong> devueltos<?php endif; ?>
+            </span>
+        </div>
+        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+            <button type="button" onclick="abrirModalSelectorEnsayosMatriz()" style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:7px; background:#1F3864; color:#ffffff; border:1px solid #1F3864; font-size:12px; font-weight:700; cursor:pointer;">
+                <i class="fa-solid fa-layer-group"></i> Ver todos los ensayos (<?= $totalHnos ?>)
+            </button>
+            <button type="button" id="btn-toggle-multi-pills" onclick="togglePillsMultiEnsayos(this)" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:7px; background:#ffffff; color:#334155; border:1px solid #cbd5e1; font-size:12px; font-weight:700; cursor:pointer;">
+                <i class="fa-solid fa-chevron-down"></i> Desplegar lista
+            </button>
+            <?php if ($siguienteEnsayoNav !== null):
+                $qsSig = '?id_detalle=' . (int)$siguienteEnsayoNav['id_detalle'] . ((int)$siguienteEnsayoNav['id_hoja'] > 0 ? '&id_hoja=' . (int)$siguienteEnsayoNav['id_hoja'] : '');
+            ?>
+                <a href="<?= $rutaBaseNav . $qsSig ?>" style="display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:7px; background:#eef2ff; color:#1F3864; border:1px solid #c7d2fe; font-size:12px; font-weight:700; text-decoration:none;">
+                    <span><?= $esSupervisor ? 'Siguiente por revisar' : 'Siguiente ensayo pendiente' ?></span>
+                    <i class="fa-solid fa-arrow-right"></i>
+                </a>
+            <?php endif; ?>
+        </div>
+    </div>
+    <div class="rev-multi-tabs" id="rev-multi-tabs-wrap" style="display:none; margin-top:8px;">
+        <?php foreach ($ensayosHermanos as $idxEh => $eh):
+            $estEh = (string)($eh['estado'] ?? 'pendiente');
+            $esActEh = !empty($eh['es_actual']);
+            $dotColor = match ($estEh) {
+                'aprobada' => '#16a34a',
+                'en_revision' => '#4f46e5',
+                'devuelta' => '#dc2626',
+                'borrador' => '#d97706',
+                default => '#94a3b8',
+            };
+            $lblEstEh = match ($estEh) {
+                'aprobada' => 'Aprobada',
+                'en_revision' => 'En revisión',
+                'devuelta' => 'Devuelta',
+                'borrador' => 'En captura',
+                default => 'Pendiente',
+            };
+            $hrefEh = $rutaBaseNav . '?id_detalle=' . (int)$eh['id_detalle'] . ((int)$eh['id_hoja'] > 0 ? '&id_hoja=' . (int)$eh['id_hoja'] : '');
+        ?>
+            <a href="<?= $hrefEh ?>" class="rev-multi-pill <?= $esActEh ? 'is-active' : '' ?>" title="<?= htmlspecialchars((string)$eh['descripcion_ensayo'], ENT_QUOTES, 'UTF-8') ?> (<?= $lblEstEh ?>)">
+                <span class="rev-multi-dot" style="background: <?= $esActEh ? '#ffffff' : $dotColor ?>;"></span>
+                <span><?= ($idxEh + 1) ?>. <?= htmlspecialchars(mb_strimwidth((string)$eh['descripcion_ensayo'], 0, 44, '…', 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></span>
+                <?php if (!empty($eh['es_compactacion'])): ?>
+                    <span style="font-size:10px; padding:1px 6px; border-radius:4px; background:<?= $esActEh ? 'rgba(255,255,255,0.2)' : '#fff7ed' ?>; color:<?= $esActEh ? '#fff' : '#9a3412' ?>; font-weight:700;">Compactación</span>
+                <?php endif; ?>
+                <span style="font-size:10.5px; opacity:<?= $esActEh ? '0.9' : '0.78' ?>; font-weight:700;">· <?= $lblEstEh ?></span>
+            </a>
+        <?php endforeach; ?>
+    </div>
 </div>
+
+<!-- MODAL SELECTOR DE TODOS LOS ENSAYOS DE ESTA HOJA/OS -->
+<div id="modalSelectorEnsayosMatriz" style="display:none; position:fixed; inset:0; z-index:10020; background:rgba(15,23,42,0.62); backdrop-filter:blur(3px); align-items:center; justify-content:center; padding:18px;" onclick="if(event.target===this)cerrarModalSelectorEnsayosMatriz()">
+    <div style="background:#ffffff; width:100%; max-width:960px; max-height:88vh; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 52px rgba(15,23,42,0.3);">
+        <div style="padding:14px 20px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f8fafc;">
+            <div>
+                <h4 style="margin:0; font-size:16px; font-weight:800; color:#1F3864;">Todos los ensayos de esta hoja (<?= $totalHnos ?>)</h4>
+                <div style="font-size:12px; color:#64748b; margin-top:2px;">Elija cuál ensayo abrir para revisar o aprobar</div>
+            </div>
+            <button type="button" onclick="cerrarModalSelectorEnsayosMatriz()" style="background:#ffffff; border:1px solid #cbd5e1; color:#475569; width:34px; height:34px; border-radius:8px; font-size:18px; cursor:pointer;">&times;</button>
+        </div>
+        <div style="padding:11px 20px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <input type="text" id="mat_sel_buscar" oninput="filtrarModalEnsayosMatriz()" placeholder="Buscar ensayo por nombre o norma..." style="flex:1; min-width:220px; max-width:380px; height:35px; padding:5px 11px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn-matriz-secondary" data-mat-f="todos" onclick="setFiltroModalEnsayosMatriz('todos', this)" style="padding:5px 10px; font-size:12px; background:#1F3864; color:#fff; border-color:#1F3864;">Todos</button>
+                <button type="button" class="btn-matriz-secondary" data-mat-f="en_revision" onclick="setFiltroModalEnsayosMatriz('en_revision', this)" style="padding:5px 10px; font-size:12px;">En revisión</button>
+                <button type="button" class="btn-matriz-secondary" data-mat-f="pendiente" onclick="setFiltroModalEnsayosMatriz('pendiente', this)" style="padding:5px 10px; font-size:12px;">Pendientes</button>
+                <button type="button" class="btn-matriz-secondary" data-mat-f="devuelta" onclick="setFiltroModalEnsayosMatriz('devuelta', this)" style="padding:5px 10px; font-size:12px;">Devueltas</button>
+                <button type="button" class="btn-matriz-secondary" data-mat-f="aprobada" onclick="setFiltroModalEnsayosMatriz('aprobada', this)" style="padding:5px 10px; font-size:12px;">Aprobadas</button>
+            </div>
+        </div>
+        <div style="padding:14px 20px; overflow-y:auto; flex:1; background:#f8fafc;">
+            <table style="width:100%; border-collapse:collapse; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; font-size:13px;">
+                <thead>
+                    <tr style="background:#f1f5f9; color:#475569; font-size:11.5px; text-transform:uppercase;">
+                        <th style="padding:9px 12px; text-align:left;">#</th>
+                        <th style="padding:9px 12px; text-align:left;">Ensayo / Producto</th>
+                        <th style="padding:9px 12px; text-align:left;">Estado</th>
+                        <th style="padding:9px 12px; text-align:right;">Abrir</th>
+                    </tr>
+                </thead>
+                <tbody id="mat_sel_tbody">
+                    <?php foreach ($ensayosHermanos as $idxM => $ehM):
+                        $stM = (string)($ehM['estado'] ?? 'pendiente');
+                        $esActM = !empty($ehM['es_actual']);
+                        $hrefM = $rutaBaseNav . '?id_detalle=' . (int)$ehM['id_detalle'] . ((int)$ehM['id_hoja'] > 0 ? '&id_hoja=' . (int)$ehM['id_hoja'] : '');
+                        $lblM = match ($stM) {
+                            'aprobada' => 'Aprobada',
+                            'en_revision' => 'En revisión',
+                            'devuelta' => 'Devuelta',
+                            'borrador' => 'En captura',
+                            default => 'Pendiente',
+                        };
+                        $bgM = match ($stM) {
+                            'aprobada' => '#dcfce7;color:#166534',
+                            'en_revision' => '#e0e7ff;color:#3730a3',
+                            'devuelta' => '#fee2e2;color:#991b1b',
+                            default => '#f1f5f9;color:#475569',
+                        };
+                    ?>
+                    <tr data-mat-estado="<?= htmlspecialchars($stM, ENT_QUOTES, 'UTF-8') ?>" data-mat-texto="<?= htmlspecialchars(mb_strtolower((string)$ehM['descripcion_ensayo'] . ' ' . (string)$ehM['norma_astm'] . ' ' . (string)$ehM['codigo_servicio'], 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>" style="border-top:1px solid #f1f5f9; <?= $esActM ? 'background:#eef2ff;' : '' ?>">
+                        <td style="padding:10px 12px; font-weight:700; color:#64748b;"><?= ($idxM + 1) ?></td>
+                        <td style="padding:10px 12px;">
+                            <div style="font-weight:700; color:#0f172a;">
+                                <?= htmlspecialchars((string)$ehM['descripcion_ensayo'], ENT_QUOTES, 'UTF-8') ?>
+                                <?php if (!empty($ehM['es_compactacion'])): ?>
+                                    <span style="font-size:10px; padding:1px 6px; border-radius:4px; background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; font-weight:700; margin-left:4px;">Compactación</span>
+                                <?php endif; ?>
+                                <?php if ($esActM): ?>
+                                    <span style="font-size:10px; padding:1px 6px; border-radius:4px; background:#1F3864; color:#fff; font-weight:700; margin-left:4px;">ACTUAL</span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if (!empty($ehM['norma_astm'])): ?>
+                                <div style="font-size:11.5px; color:#64748b;"><?= htmlspecialchars((string)$ehM['norma_astm'], ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td style="padding:10px 12px;">
+                            <span style="display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; background:<?= $bgM ?>;"><?= $lblM ?></span>
+                        </td>
+                        <td style="padding:10px 12px; text-align:right; white-space:nowrap;">
+                            <a href="<?= $hrefM ?>" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:6px; background:#1F3864; color:#fff; font-size:12px; font-weight:600; text-decoration:none;">
+                                <?= $esSupervisor ? 'Revisar' : 'Llenar' ?>
+                            </a>
+                            <a href="<?= $hrefM ?>" target="_blank" style="display:inline-flex; align-items:center; gap:4px; padding:5px 9px; border-radius:6px; background:#ffffff; color:#334155; border:1px solid #cbd5e1; font-size:12px; font-weight:600; text-decoration:none; margin-left:4px;" title="Abrir en nueva pestaña">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<script>
+    let filtroModalMatrizAct = 'todos';
+    function togglePillsMultiEnsayos(btn) {
+        const wrap = document.getElementById('rev-multi-tabs-wrap');
+        if (!wrap) return;
+        const mostrar = (wrap.style.display === 'none');
+        wrap.style.display = mostrar ? 'flex' : 'none';
+        if (btn) {
+            btn.innerHTML = mostrar
+                ? '<i class="fa-solid fa-chevron-up"></i> Ocultar lista'
+                : '<i class="fa-solid fa-chevron-down"></i> Desplegar lista';
+        }
+    }
+    function abrirModalSelectorEnsayosMatriz() {
+        const m = document.getElementById('modalSelectorEnsayosMatriz');
+        if (m) m.style.display = 'flex';
+        const inp = document.getElementById('mat_sel_buscar');
+        if (inp) setTimeout(() => inp.focus(), 50);
+    }
+    function cerrarModalSelectorEnsayosMatriz() {
+        const m = document.getElementById('modalSelectorEnsayosMatriz');
+        if (m) m.style.display = 'none';
+    }
+    function setFiltroModalEnsayosMatriz(f, btn) {
+        filtroModalMatrizAct = f || 'todos';
+        document.querySelectorAll('#modalSelectorEnsayosMatriz button[data-mat-f]').forEach(b => {
+            b.style.background = '#f8fafc';
+            b.style.color = '#334155';
+            b.style.borderColor = '#cbd5e1';
+        });
+        if (btn) {
+            btn.style.background = '#1F3864';
+            btn.style.color = '#ffffff';
+            btn.style.borderColor = '#1F3864';
+        }
+        filtrarModalEnsayosMatriz();
+    }
+    function filtrarModalEnsayosMatriz() {
+        const q = (document.getElementById('mat_sel_buscar')?.value || '').trim().toLowerCase();
+        document.querySelectorAll('#mat_sel_tbody tr').forEach(tr => {
+            const st = tr.getAttribute('data-mat-estado') || '';
+            const txt = tr.getAttribute('data-mat-texto') || '';
+            const okF = (filtroModalMatrizAct === 'todos')
+                || (filtroModalMatrizAct === 'pendiente' ? (st === 'pendiente' || st === 'borrador') : (st === filtroModalMatrizAct));
+            const okQ = (q === '' || txt.includes(q));
+            tr.style.display = (okF && okQ) ? '' : 'none';
+        });
+    }
+</script>
 <?php endif; ?>
 
 <?php if ($esModoHistorico): ?>
     <!-- ALERTA MODO LECTURA HISTÓRICA -->
-    <div style="background: #fff1f2; border: 2px solid #f87171; border-radius: 10px; padding: 16px 20px; margin-bottom: 22px; display: flex; gap: 14px; align-items: flex-start; box-shadow: 0 4px 10px rgba(239, 68, 68, 0.1);">
-        <i class="fa-solid fa-history" style="color: #dc2626; font-size: 28px; margin-top: 2px;"></i>
+    <div style="background: #fff1f2; border: 1.5px solid #f87171; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; display: flex; gap: 14px; align-items: flex-start;">
+        <i class="fa-solid fa-history" style="color: #dc2626; font-size: 24px; margin-top: 2px;"></i>
         <div style="flex: 1;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 8px;">
-                <h4 style="margin: 0; color: #991b1b; font-size: 16px; font-weight: 800;">
+                <h4 style="margin: 0; color: #991b1b; font-size: 15px; font-weight: 800;">
                     VISUALIZANDO VERSIÓN HISTÓRICA v<?= $versionSeleccionadaNum ?> (SOLO LECTURA)
                 </h4>
                 <span style="font-size: 11.5px; font-weight: 700; background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; padding: 3px 10px; border-radius: 12px;">
@@ -623,57 +1083,253 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 </span>
             </div>
             <?php if (!empty($versionActivaInfo['motivo_devolucion'])): ?>
-                <div style="background: white; border: 1px solid #fecaca; border-radius: 6px; padding: 10px 14px; margin: 8px 0; font-size: 13.5px; color: #1e293b;">
+                <div style="background: white; border: 1px solid #fecaca; border-radius: 6px; padding: 9px 12px; margin: 6px 0; font-size: 13px; color: #1e293b;">
                     <strong style="color: #dc2626;"><i class="fa-solid fa-comment-dots"></i> Motivo de la Devolución por <?= htmlspecialchars($versionActivaInfo['usuario_revisor'] ?? 'Supervisor') ?>:</strong>
-                    <div style="margin-top: 4px; font-style: italic; color: #475569;"><?= nl2br(htmlspecialchars($versionActivaInfo['motivo_devolucion'])) ?></div>
+                    <div style="margin-top: 4px; color: #475569;"><?= nl2br(htmlspecialchars($versionActivaInfo['motivo_devolucion'])) ?></div>
                 </div>
             <?php endif; ?>
-            <p style="margin: 4px 0 0 0; font-size: 12px; color: #7f1d1d;">
-                * Está visualizando el registro histórico exacto de la versión devuelta. Para corregir cálculos y enviar a nueva revisión, presione <strong>"Regresar a Versión Actual"</strong>.
-            </p>
         </div>
     </div>
-<?php elseif ($revisionInfo['estado'] === 'devuelta'): ?>
-    <!-- BANNER MATRIZ DEVUELTA POR SUPERVISIÓN -->
-    <div style="background: #fef2f2; border: 1.5px solid #f87171; border-radius: 10px; padding: 16px 20px; margin-bottom: 22px; display: flex; gap: 14px; align-items: flex-start; box-shadow: 0 4px 6px -1px rgba(220, 38, 38, 0.08);">
-        <i class="fa-solid fa-triangle-exclamation" style="color: #dc2626; font-size: 26px; margin-top: 2px;"></i>
+<?php elseif (!$esSupervisor): ?>
+    <?php if ($revisionInfo['estado'] === 'devuelta'): ?>
+    <!-- BANNER MATRIZ DEVUELTA POR SUPERVISIÓN (VISTA TÉCNICO) -->
+    <div style="background: #fef2f2; border: 1.5px solid #f87171; border-radius: 10px; padding: 15px 18px; margin-bottom: 18px; display: flex; gap: 14px; align-items: flex-start;">
+        <i class="fa-solid fa-triangle-exclamation" style="color: #dc2626; font-size: 24px; margin-top: 2px;"></i>
         <div style="flex: 1;">
-            <h4 style="margin: 0 0 6px 0; color: #991b1b; font-size: 15.5px; font-weight: 800; letter-spacing: 0.3px;">
-                ⚠️ MATRIZ DEVUELTA POR SUPERVISIÓN TÉCNICA (REQUIERE CORRECCIÓN)
+            <h4 style="margin: 0 0 6px 0; color: #991b1b; font-size: 15px; font-weight: 800;">
+                MATRIZ DEVUELTA POR SUPERVISIÓN TÉCNICA (REQUIERE CORRECCIÓN)
             </h4>
-            <div style="background: white; border: 1px solid #fecaca; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; color: #1e293b; font-size: 14px; font-weight: 600; line-height: 1.45;">
+            <div style="background: white; border: 1px solid #fecaca; border-radius: 6px; padding: 9px 13px; margin-bottom: 8px; color: #1e293b; font-size: 13.5px; font-weight: 600;">
                 <i class="fa-solid fa-comment-dots" style="color: #dc2626; margin-right: 6px;"></i>
                 <?= nl2br(htmlspecialchars($revisionInfo['motivo_devolucion'] ?? 'Favor verificar los datos de ensayo ingresados.')) ?>
             </div>
-            <div style="font-size: 12.5px; color: #7f1d1d; display: flex; align-items: center; gap: 18px; flex-wrap: wrap;">
+            <div style="font-size: 12.5px; color: #7f1d1d; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
                 <span><i class="fa-solid fa-user-shield"></i> Observado por: <strong><?= htmlspecialchars($revisionInfo['usuario_revisor'] ?? 'Supervisor') ?></strong></span>
                 <span><i class="fa-solid fa-calendar-check"></i> Fecha: <strong><?= htmlspecialchars($revisionInfo['fecha_revision'] ?? '') ?></strong></span>
-                <span style="color: #b91c1c; font-style: italic;"><i class="fa-solid fa-pen-nib"></i> Corrija los valores observados en la matriz inferior y presione <strong>"Guardar Matriz del Producto"</strong> para reenviarla a supervisión.</span>
+                <span style="color: #b91c1c;"><i class="fa-solid fa-pen-nib"></i> Corrija las mediciones y presione <strong>"Enviar a Revisión del Supervisor"</strong>.</span>
             </div>
         </div>
     </div>
-<?php elseif ($revisionInfo['estado'] === 'aprobada'): ?>
-    <!-- BANNER MATRIZ APROBADA -->
-    <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 14px 20px; margin-bottom: 22px; display: flex; gap: 14px; align-items: center; box-shadow: 0 4px 6px -1px rgba(22, 163, 74, 0.08);">
-        <i class="fa-solid fa-circle-check" style="color: #16a34a; font-size: 24px;"></i>
+    <?php elseif ($revisionInfo['estado'] === 'aprobada'): ?>
+    <!-- BANNER MATRIZ APROBADA (VISTA TÉCNICO) -->
+    <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 13px 18px; margin-bottom: 18px; display: flex; gap: 12px; align-items: center;">
+        <i class="fa-solid fa-circle-check" style="color: #16a34a; font-size: 22px;"></i>
         <div style="flex: 1;">
-            <strong style="color: #166534; font-size: 15px;"><i class="fa-solid fa-shield-check"></i> MATRIZ TÉCNICA APROBADA POR SUPERVISIÓN</strong>
-            <div style="font-size: 12.5px; color: #15803d; margin-top: 3px;">
-                Aprobada por: <strong><?= htmlspecialchars($revisionInfo['usuario_revisor'] ?? 'Supervisor') ?></strong> el <?= htmlspecialchars($revisionInfo['fecha_revision'] ?? '') ?>. Esta matriz cumple con los estándares técnicos y está formalmente autorizada para despacho y emisión oficial.
+            <strong style="color: #166534; font-size: 14.5px;">MATRIZ TÉCNICA APROBADA POR SUPERVISIÓN</strong>
+            <div style="font-size: 12.5px; color: #15803d; margin-top: 2px;">
+                Aprobada por <strong><?= htmlspecialchars($revisionInfo['usuario_revisor'] ?? 'Supervisor') ?></strong> el <?= htmlspecialchars($revisionInfo['fecha_revision'] ?? '') ?>.
             </div>
         </div>
     </div>
-<?php elseif ($revisionInfo['estado'] === 'en_revision'): ?>
-    <!-- BANNER MATRIZ PENDIENTE DE REVISIÓN -->
-    <div style="background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px; padding: 14px 20px; margin-bottom: 22px; display: flex; gap: 14px; align-items: center; box-shadow: 0 4px 6px -1px rgba(217, 119, 6, 0.08);">
-        <i class="fa-solid fa-clock-rotate-left" style="color: #d97706; font-size: 24px;"></i>
+    <?php elseif ($revisionInfo['estado'] === 'en_revision'): ?>
+    <!-- BANNER MATRIZ PENDIENTE DE REVISIÓN (VISTA TÉCNICO) -->
+    <div style="background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px; padding: 13px 18px; margin-bottom: 18px; display: flex; gap: 12px; align-items: center;">
+        <i class="fa-solid fa-clock-rotate-left" style="color: #d97706; font-size: 22px;"></i>
         <div style="flex: 1;">
-            <strong style="color: #92400e; font-size: 15px;"><i class="fa-solid fa-hourglass-half"></i> MATRIZ PENDIENTE DE REVISIÓN</strong>
-            <div style="font-size: 12.5px; color: #b45309; margin-top: 3px;">
-                Remitida por: <strong><?= htmlspecialchars($revisionInfo['usuario_envio'] ?? 'Laboratorio') ?></strong> el <?= htmlspecialchars($revisionInfo['fecha_envio'] ?? '') ?>. Pendiente de verificación y visto bueno por supervisión técnica para habilitar su envío al cliente.
+            <strong style="color: #92400e; font-size: 14.5px;">MATRIZ ENVIADA A REVISIÓN</strong>
+            <div style="font-size: 12.5px; color: #b45309; margin-top: 2px;">
+                Remitida por <strong><?= htmlspecialchars($revisionInfo['usuario_envio'] ?? 'Laboratorio') ?></strong> el <?= htmlspecialchars($revisionInfo['fecha_envio'] ?? '') ?>. Pendiente de verificación por supervisión técnica.
             </div>
         </div>
     </div>
+    <?php endif; ?>
+<?php endif; ?>
+
+<?php if ($esSupervisor):
+    $estRecPanel = (string)($estadoRevisionRecepcion ?? (!empty($recepcionCompleta) ? 'aprobada' : 'borrador'));
+    $estCapPanel = (string)($revisionInfo['estado'] ?? 'pendiente');
+    $idHojaPanel = (int)($detalle['id_hoja'] ?? ($_GET['id_hoja'] ?? 0));
+    $qsHojaPanel = $idHojaPanel > 0 ? '&id_hoja=' . $idHojaPanel : '';
+    $redirPanel = '/Cycsa/publico/operaciones/captura-matriz?id_detalle=' . (int)$idDetalleActivo . $qsHojaPanel;
+    $recOkPanel = ($estRecPanel === 'aprobada');
+    $capOkPanel = $esCompactacionVista ? $recOkPanel : ($estCapPanel === 'aprobada');
+    $ambosOkPanel = $esCompactacionVista ? $recOkPanel : ($recOkPanel && $capOkPanel);
+    $recBadgeMap = [
+        'aprobada' => ['bg' => '#dcfce7', 'fg' => '#166534', 'lbl' => 'Aprobada'],
+        'en_revision' => ['bg' => '#e0e7ff', 'fg' => '#3730a3', 'lbl' => 'En revisión'],
+        'devuelta' => ['bg' => '#fee2e2', 'fg' => '#991b1b', 'lbl' => 'Devuelta a Recepción'],
+        'borrador' => ['bg' => '#f1f5f9', 'fg' => '#475569', 'lbl' => 'Pendiente de envío'],
+    ];
+    $capBadgeMap = [
+        'aprobada' => ['bg' => '#dcfce7', 'fg' => '#166534', 'lbl' => 'Aprobada'],
+        'en_revision' => ['bg' => '#e0e7ff', 'fg' => '#3730a3', 'lbl' => 'En revisión'],
+        'devuelta' => ['bg' => '#fee2e2', 'fg' => '#991b1b', 'lbl' => 'Devuelta al Técnico'],
+        'borrador' => ['bg' => '#fef3c7', 'fg' => '#92400e', 'lbl' => 'En captura'],
+        'pendiente' => ['bg' => '#f1f5f9', 'fg' => '#475569', 'lbl' => 'Sin enviar'],
+    ];
+    $rbInfo = $recBadgeMap[$estRecPanel] ?? $recBadgeMap['borrador'];
+    $cbInfo = $capBadgeMap[$estCapPanel] ?? $capBadgeMap['pendiente'];
+?>
+<!-- PANEL DUAL DE REVISIÓN Y APROBACIÓN (RECEPCIÓN + CAPTURA TÉCNICA) -->
+<div class="rev-dual-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+        <div style="font-size:14.5px; font-weight:800; color:#1F3864; display:flex; align-items:center; gap:8px;">
+            <i class="fa-solid fa-clipboard-check"></i>
+            <span><?= $esCompactacionVista ? 'Visualización y Revisión de Compactación (Datos de Recepción / Campo)' : 'Panel de Revisión Dual (Recepción + Captura Técnica)' ?></span>
+        </div>
+        <?php if ($ambosOkPanel): ?>
+            <div style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span style="background:#dcfce7; color:#166534; border:1px solid #bbf7d0; padding:4px 11px; border-radius:999px; font-size:12px; font-weight:700;">
+                    <i class="fa-solid fa-circle-check me-1"></i> <?= $esCompactacionVista ? 'Recepción aprobada · Compactación lista para visualizar e imprimir' : 'Aprobación completa · Habilitado para Ensayar e Informes' ?>
+                </span>
+                <?php if ($esCompactacionVista): ?>
+                    <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= (int)$idDetalleActivo ?><?= $qsHojaPanel ?>" style="background:#1F3864; color:#fff; padding:5px 12px; border-radius:7px; font-size:12px; font-weight:600; text-decoration:none;">
+                        <i class="fa-solid fa-file-pdf me-1"></i> Ver Documento Oficial
+                    </a>
+                <?php elseif ($idHojaPanel > 0): ?>
+                    <a href="/Cycsa/publico/laboratorio/detalle-lote?id_hoja=<?= $idHojaPanel ?>&id_detalle=<?= (int)$idDetalleActivo ?>" style="background:#1F3864; color:#fff; padding:5px 12px; border-radius:7px; font-size:12px; font-weight:600; text-decoration:none;">
+                        <i class="fa-solid fa-flask-vial me-1"></i> Ir a Laboratorio
+                    </a>
+                <?php endif; ?>
+            </div>
+        <?php else: ?>
+            <span style="background:#fffbeb; color:#92400e; border:1px solid #fde68a; padding:4px 11px; border-radius:999px; font-size:12px; font-weight:600;">
+                <i class="fa-solid fa-lock me-1"></i> <?= $esCompactacionVista ? 'Apruebe los datos de Recepción para habilitar el informe oficial' : 'Ambas partes deben aprobarse antes de emitir informes oficiales' ?>
+            </span>
+        <?php endif; ?>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(310px, 1fr)); gap:12px;">
+        <!-- Parte 1: Datos de Recepción -->
+        <div class="rev-dual-card <?= $recOkPanel ? 'is-ok' : ($estRecPanel === 'devuelta' ? 'is-returned' : '') ?>">
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <strong style="font-size:13.5px; color:#0f172a;"><i class="fa-solid fa-inbox me-1" style="color:#1F3864;"></i> 1. Datos de Recepción (RT-FM-13)</strong>
+                    <span style="background:<?= $rbInfo['bg'] ?>; color:<?= $rbInfo['fg'] ?>; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700;">
+                        <?= htmlspecialchars($rbInfo['lbl'], ENT_QUOTES, 'UTF-8') ?>
+                    </span>
+                </div>
+                <div style="font-size:12.5px; color:#475569; line-height:1.45;">
+                    Muestras con datos de recepción cargados: <strong><?= (int)($muestrasRecepcionCompletas ?? 0) ?>/<?= count($muestrasSeteadas ?? []) ?></strong>
+                    <?php if ($estRecPanel === 'devuelta' && !empty($motivoDevolucionRecepcion)): ?>
+                        <div style="margin-top:6px; padding:7px 10px; background:#ffffff; border:1px solid #fecaca; border-radius:6px; color:#991b1b; font-size:12px;">
+                            <strong>Observación devuelta a Recepción:</strong> <?= htmlspecialchars((string)$motivoDevolucionRecepcion, ENT_QUOTES, 'UTF-8') ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <?php if (!$recOkPanel && $idHojaPanel > 0): ?>
+                    <form method="POST" action="/Cycsa/publico/operaciones/aprobar-recepcion" style="display:inline;" onsubmit="return confirm('¿Aprobar los datos de Recepción de esta hoja RT-FM-13?');">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)$_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="id_hoja" value="<?= $idHojaPanel ?>">
+                        <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($redirPanel, ENT_QUOTES, 'UTF-8') ?>">
+                        <button type="submit" style="background:#15803d; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;">
+                            <i class="fa-solid fa-check me-1"></i> Aprobar Recepción
+                        </button>
+                    </form>
+                    <button type="button" onclick="abrirModalDevolverEnMatriz('recepcion')" style="background:#ffffff; color:#b91c1c; border:1px solid #fca5a5; border-radius:6px; padding:5px 11px; font-size:12px; font-weight:700; cursor:pointer;">
+                        <i class="fa-solid fa-rotate-left me-1"></i> Devolver a Recepción
+                    </button>
+                <?php elseif ($recOkPanel): ?>
+                    <span style="font-size:12px; color:#15803d; font-weight:700;"><i class="fa-solid fa-check-double me-1"></i> Recepción verificada y aprobada</span>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <!-- Parte 2: Resultados de Captura Técnica (No aplica para Compactación In Situ) -->
+        <?php if ($esCompactacionVista): ?>
+        <div class="rev-dual-card is-ok">
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <strong style="font-size:13.5px; color:#0f172a;"><i class="fa-solid fa-gauge-high me-1" style="color:#1F3864;"></i> 2. Compactación In Situ</strong>
+                    <span style="background:#eef2ff; color:#1F3864; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700;">
+                        No requiere Captura Técnica
+                    </span>
+                </div>
+                <div style="font-size:12.5px; color:#475569; line-height:1.45;">
+                    En ensayos de <strong>Compactación</strong> el técnico de laboratorio no rellena datos; las lecturas provienen directamente de <strong>Recepción / Campo</strong> y en Operaciones únicamente se visualizan y revisan.
+                </div>
+            </div>
+            <div style="font-size:12px; color:#1F3864; font-weight:700;">
+                <i class="fa-solid fa-eye me-1"></i> Solo visualización en Operaciones
+            </div>
+        </div>
+        <?php else: ?>
+        <div class="rev-dual-card <?= $capOkPanel ? 'is-ok' : ($estCapPanel === 'devuelta' ? 'is-returned' : '') ?>">
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <strong style="font-size:13.5px; color:#0f172a;"><i class="fa-solid fa-microscope me-1" style="color:#1F3864;"></i> 2. Resultados de Captura Técnica</strong>
+                    <span style="background:<?= $cbInfo['bg'] ?>; color:<?= $cbInfo['fg'] ?>; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700;">
+                        <?= htmlspecialchars($cbInfo['lbl'], ENT_QUOTES, 'UTF-8') ?>
+                    </span>
+                </div>
+                <div style="font-size:12.5px; color:#475569; line-height:1.45;">
+                    <?php if ($estCapPanel === 'en_revision' && !empty($revisionInfo['usuario_envio'])): ?>
+                        Remitida por <strong><?= htmlspecialchars((string)$revisionInfo['usuario_envio'], ENT_QUOTES, 'UTF-8') ?></strong><?= !empty($revisionInfo['fecha_envio']) ? ' el ' . htmlspecialchars((string)$revisionInfo['fecha_envio'], ENT_QUOTES, 'UTF-8') : '' ?>.
+                    <?php elseif ($estCapPanel === 'aprobada' && !empty($revisionInfo['usuario_revisor'])): ?>
+                        Aprobada por <strong><?= htmlspecialchars((string)$revisionInfo['usuario_revisor'], ENT_QUOTES, 'UTF-8') ?></strong><?= !empty($revisionInfo['fecha_revision']) ? ' el ' . htmlspecialchars((string)$revisionInfo['fecha_revision'], ENT_QUOTES, 'UTF-8') : '' ?>.
+                    <?php else: ?>
+                        Estado técnico: <strong><?= !empty($revisionInfo['tiene_resultados']) ? 'Con resultados registrados' : 'Aún sin mediciones guardadas' ?></strong>
+                    <?php endif; ?>
+                    <?php if ($estCapPanel === 'devuelta' && !empty($revisionInfo['motivo_devolucion'])): ?>
+                        <div style="margin-top:6px; padding:7px 10px; background:#ffffff; border:1px solid #fecaca; border-radius:6px; color:#991b1b; font-size:12px;">
+                            <strong>Observación devuelta al Técnico:</strong> <?= htmlspecialchars((string)$revisionInfo['motivo_devolucion'], ENT_QUOTES, 'UTF-8') ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <?php if (!$capOkPanel && !empty($revisionInfo['tiene_resultados'])): ?>
+                    <button type="button" onclick="abrirModalAprobarEnMatriz()" <?= ($ccMatrizInfo['tiene_replicas'] && !$ccMatrizInfo['puede_aprobar']) ? 'disabled style="background:#cbd5e1; color:#64748b; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:not-allowed;"' : 'style="background:#15803d; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;"' ?>>
+                        <i class="fa-solid fa-check me-1"></i> Aprobar Captura Técnica
+                    </button>
+                    <button type="button" onclick="abrirModalDevolverEnMatriz('captura')" style="background:#ffffff; color:#b91c1c; border:1px solid #fca5a5; border-radius:6px; padding:5px 11px; font-size:12px; font-weight:700; cursor:pointer;">
+                        <i class="fa-solid fa-rotate-left me-1"></i> Devolver al Técnico
+                    </button>
+                <?php elseif ($capOkPanel): ?>
+                    <span style="font-size:12px; color:#15803d; font-weight:700;"><i class="fa-solid fa-check-double me-1"></i> Captura Técnica verificada y aprobada</span>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+    </div>
+
+    <?php if ($esModoRevisionSoloLectura): ?>
+    <div class="rev-ro-notice">
+        <i class="fa-solid fa-shield-halved" style="color:#1F3864; font-size:15px;"></i>
+        <span>
+            <strong>Modo Revisión (Solo lectura · ISO/IEC 17025):</strong> Aquí visualiza los datos enviados por <strong>Recepción</strong> y <strong>Captura Técnica</strong> sin alterarlos. Si detecta un valor incorrecto o faltante, use <strong>Devolver</strong> para regresarlo al área responsable.
+        </span>
+    </div>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if (!empty($lotesProximosHoja) && count($lotesProximosHoja) > 1 && ($modoSoloCapturaTecnica || !empty($loteProximoActivo))):
+    $baseUrlLoteMat = $modoSoloCapturaTecnica ? '/Cycsa/publico/captura-tecnica/llenar' : '/Cycsa/publico/operaciones/captura-matriz';
+    $urlTodosLoteMat = $baseUrlLoteMat . '?id_detalle=' . (int)$idDetalleActivo
+        . (!empty($detalle['id_hoja']) ? ('&id_hoja=' . (int)$detalle['id_hoja']) : '')
+        . '&todos=1';
+?>
+<div id="ct-lotes-switcher-bar" style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:10px 14px; margin-bottom:14px; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+    <span style="font-size:12.5px; font-weight:700; color:#1F3864; margin-right:4px;">
+        <i class="fa-solid fa-layer-group"></i> Lotes de esta hoja (<?= count($lotesProximosHoja) ?>):
+    </span>
+    <?php foreach ($lotesProximosHoja as $ltMat):
+        $esActMat = !empty($loteProximoActivo) && ($ltMat['lote_key'] ?? '') === ($loteProximoActivo['lote_key'] ?? '');
+        $qsLtMat = [
+            'id_detalle' => (int)$idDetalleActivo,
+            'id_hoja' => (int)($detalle['id_hoja'] ?? ($ltMat['id_hoja'] ?? 0)),
+            'fecha_ensayo' => (string)$ltMat['fecha_ensayo'],
+        ];
+        if (!empty($ltMat['edad_dias'])) $qsLtMat['edad_dias'] = (int)$ltMat['edad_dias'];
+        if ((int)($ltMat['total_partes'] ?? 1) > 1 || (int)($ltMat['lote_parte'] ?? 1) > 1) $qsLtMat['lote_parte'] = (int)$ltMat['lote_parte'];
+        $hrefLtMat = $baseUrlLoteMat . '?' . http_build_query($qsLtMat);
+        $lblLtMat = 'Lote ' . (int)$ltMat['lote_indice_hoja'] . '/' . (int)$ltMat['total_lotes_hoja']
+            . ' · ' . (!empty($ltMat['edad_dias']) ? ((int)$ltMat['edad_dias'] . 'd') : date('d/m', strtotime((string)$ltMat['fecha_ensayo'])))
+            . ' (' . (int)$ltMat['cantidad_muestras'] . ') · ' . date('d/m/Y', strtotime((string)$ltMat['fecha_ensayo']));
+    ?>
+        <a href="<?= htmlspecialchars($hrefLtMat, ENT_QUOTES, 'UTF-8') ?>"
+           style="padding:5px 10px; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; border:1px solid <?= $esActMat ? '#1F3864' : '#cbd5e1' ?>; background:<?= $esActMat ? '#1F3864' : '#f8fafc' ?>; color:<?= $esActMat ? '#ffffff' : '#334155' ?>;">
+            <?= htmlspecialchars($lblLtMat, ENT_QUOTES, 'UTF-8') ?>
+        </a>
+    <?php endforeach; ?>
+    <a href="<?= htmlspecialchars($urlTodosLoteMat, ENT_QUOTES, 'UTF-8') ?>"
+       style="padding:5px 10px; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; border:1px solid <?= empty($loteProximoActivo) ? '#1F3864' : '#cbd5e1' ?>; background:<?= empty($loteProximoActivo) ? '#1F3864' : '#ffffff' ?>; color:<?= empty($loteProximoActivo) ? '#ffffff' : '#475569' ?>; margin-left:auto;">
+        Ver hoja completa (<?= (int)($totalMuestrasHojaCompleta ?? count($muestrasSeteadas)) ?>)
+    </a>
+</div>
 <?php endif; ?>
 
 <form id="form-matriz-completa" method="POST" action="/Cycsa/publico/operaciones/guardar-matriz-producto" enctype="multipart/form-data" onsubmit="prepararEnvioMatriz(event)">
@@ -681,6 +1337,11 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     <input type="hidden" name="id_detalle" value="<?= $idDetalleActivo ?>">
     <input type="hidden" name="id_hoja" value="<?= (int)($detalle['id_hoja'] ?? ($_GET['id_hoja'] ?? 0)) ?>">
     <input type="hidden" name="resultados_json" id="input_resultados_json" value="">
+    <?php if (!empty($codigosLoteActivo)): ?>
+    <input type="hidden" name="lote_codigos_json" value="<?= htmlspecialchars(json_encode(array_values($codigosLoteActivo), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="lote_fecha_ensayo" value="<?= htmlspecialchars((string)($loteProximoActivo['fecha_ensayo'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="lote_edad_dias" value="<?= (int)($loteProximoActivo['edad_dias'] ?? 0) ?>">
+    <?php endif; ?>
     <?php if ($modoSoloCapturaTecnica): ?>
     <input type="hidden" name="modo_solo_captura" value="1">
     <input type="hidden" name="redirect_to" value="/Cycsa/publico/captura-tecnica">
@@ -688,38 +1349,36 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
 
     <!-- SECCIÓN 2: CABECERA DEL INFORME Y METADATOS OFICIALES (SOLO SUPERVISIÓN / ADMINISTRACIÓN) -->
     <?php if ($esSupervisor): ?>
-    <details class="mb-3" style="background: white; border: 1.5px solid #cbd5e1; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); overflow: hidden;">
-        <summary style="padding: 16px 22px; cursor: pointer; font-size: 15px; font-weight: 700; color: #1e293b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; list-style: none;">
+    <details class="rev-editorial-details">
+        <summary>
             <span class="d-flex align-items-center gap-2">
-                <i class="fa-solid fa-file-invoice text-primary"></i>
-                <span>Metadatos Oficiales del Encabezado del Informe (CYCSA-RT-FM-22)</span>
+                <i class="fa-solid fa-file-invoice" style="color: #1F3864;"></i>
+                <span>Metadatos Oficiales del Encabezado del Informe (<?= htmlspecialchars($metadatos['codigo_formato'], ENT_QUOTES, 'UTF-8') ?>)</span>
             </span>
-            <span class="badge bg-secondary-subtle text-secondary border" style="font-size: 12px; padding: 6px 12px; border-radius: 20px;">
-                <i class="fa-solid fa-chevron-down me-1"></i> Desplegar / Editar Encabezado (~20 campos)
+            <span style="font-size: 11.5px; padding: 4px 10px; border-radius: 999px; background: #ffffff; color: #475569; border: 1px solid #cbd5e1; font-weight: 600;">
+                <i class="fa-solid fa-chevron-down me-1"></i> Desplegar encabezado editorial
             </span>
         </summary>
-        <div style="padding: 20px;">
+        <div style="padding: 18px;">
             <!-- SECCIÓN 1: ENCABEZADO OFICIAL DE ENSAYO CYCSA-RT-FM-22 (Captura 144015) -->
     <div class="informe-oficial-card">
-        <!-- Barra Superior Oficial con Logotipo CYCSA, Título Centrado y Código -->
+        <!-- Barra Superior Oficial con Logotipo CYCSA (izq), Título/Código Centrado y PJLA (der, solo formatos acreditados) -->
         <div class="informe-cabecera-row">
             <div class="informe-logo-box" style="display: flex; align-items: center; gap: 12px;">
                 <img src="/Cycsa/publico/img/logo.png" alt="CYCSA" style="height: 52px; max-width: 190px; object-fit: contain;">
-                <div id="wrapper-header-logo-acreditacion" style="<?= !empty($metadatos['logo_acreditacion']) ? 'display: flex;' : 'display: none;' ?> align-items: center; border-left: 2px solid #cbd5e1; padding-left: 10px;">
-                    <img id="header-logo-acreditacion-preview" src="<?= !empty($metadatos['logo_acreditacion']) ? htmlspecialchars($metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') : '' ?>" alt="Acreditación" style="height: 52px; max-width: 140px; object-fit: contain;" title="Sello / Logotipo de Acreditación">
-                </div>
             </div>
             <div class="informe-titulo-box">
                 <h1 class="informe-titulo-texto"><?= htmlspecialchars($schemaInfo['titulo_informe'] ?? 'INFORME DE ENSAYO') ?></h1>
-                <div id="informe-codigo-consecutivo" style="font-family: 'Consolas', 'Courier New', monospace; font-size: 13px; font-weight: 800; color: #103487; letter-spacing: 0.8px; margin-top: 2px; margin-bottom: 2px;">
+                <div id="informe-codigo-consecutivo" style="font-family: Arial, Helvetica, sans-serif; font-size: 13px; font-weight: 800; color: #0f172a; letter-spacing: 0.4px; margin-top: 2px;">
                     <?= htmlspecialchars($codigoInformeConsecutivo) ?>
                 </div>
-                <div class="informe-subtitulo-texto"><?= htmlspecialchars($schemaInfo['subtitulo_laboratorio'] ?? 'Laboratorio de Ensayos y Control de Calidad') ?> &bull; <?= $ocultarCodigoOsCT ? 'Hoja de Laboratorio:' : 'Orden de Servicio:' ?> <strong style="color: #103487; font-family: monospace;"><?= htmlspecialchars($ocultarCodigoOsCT ? $etiquetaIdFm60 : (string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
-                <div class="informe-subtitulo-texto">Norma técnica: <?= htmlspecialchars($schemaInfo['norma'] ?? ($detalle['norma_astm'] ?? '')) ?></div>
+                <div style="font-size: 11px; font-weight: 700; color: #334155; margin-top: 2px;"><?= htmlspecialchars($metadatos['codigo_formato']) ?></div>
+                <div class="informe-subtitulo-texto"><?= $ocultarCodigoOsCT ? 'Hoja de Laboratorio:' : 'Orden de Servicio:' ?> <strong style="color: #103487; font-family: monospace;"><?= htmlspecialchars($ocultarCodigoOsCT ? $etiquetaIdFm60 : (string)($detalle['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
             </div>
-            <div class="informe-badge-box">
-                <div class="codigo-formato-badge"><?= htmlspecialchars($metadatos['codigo_formato']) ?></div>
-                <div class="norma-iso-sub">ISO/IEC 17025:2017</div>
+            <div class="informe-badge-box" style="min-width: 110px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center;">
+                <div id="wrapper-header-logo-acreditacion" style="<?= !empty($metadatos['logo_acreditacion']) ? 'display: flex;' : 'display: none;' ?> align-items: center;">
+                    <img id="header-logo-acreditacion-preview" src="<?= !empty($metadatos['logo_acreditacion']) ? htmlspecialchars($metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') : '' ?>" alt="PJLA Testing Accreditation # 134013" style="height: 60px; max-width: 135px; object-fit: contain;" title="Sello / Logotipo de Acreditación PJLA #134013">
+                </div>
             </div>
         </div>
 
@@ -873,7 +1532,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                         <?php endif; ?>
                     </div>
                     <div style="font-size: 12px; color: #475569; margin-top: 3px;">
-                        Define si este informe se emite como <strong>Acreditado</strong> (muestra automáticamente el sello oficial PJLA #134013 arriba a la izquierda junto al logo de CYCSA) o <strong>No acreditado</strong> (sin sello). También puede cargar una imagen personalizada.
+                        Define si este informe se emite como <strong>Acreditado</strong> (muestra automáticamente el sello oficial PJLA #134013 arriba a la derecha, únicamente en los 11 formatos acreditados) o <strong>No acreditado</strong> (sin sello).
                     </div>
                 </div>
             </div>
@@ -1002,6 +1661,13 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 </div>
                 <?php endif; ?>
             </div>
+            <?php if ($esModoRevisionSoloLectura && !$esModoHistorico): ?>
+            <div style="display:flex; justify-content:flex-end; margin-top:12px; padding-top:12px; border-top:1px solid #e2e8f0;">
+                <button type="button" onclick="guardarMatrizFullSubmit()" style="background:#1F3864; color:#fff; border:none; border-radius:7px; padding:7px 14px; font-size:12.5px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="fa-solid fa-floppy-disk"></i> Guardar cambios de encabezado y notas
+                </button>
+            </div>
+            <?php endif; ?>
         </div>
     </details>
     <?php else: ?>
@@ -1161,38 +1827,40 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     }
     </style>
 
-    <!-- SECCIÓN 1A: CAPTURA TÉCNICA DEL TÉCNICO DE LABORATORIO (MEDICIONES CRUDAS POR PRODUCTO) -->
-    <?php $esSoloRecepcionCompactacion = (!$esSupervisor && (function_exists('esItemCompactacion') ? esItemCompactacion($detalle) : (strtolower(trim((string)$archivoMd)) === 'compactacion_densimetro_nuclear.md'))); ?>
-    <?php if ($esSoloRecepcionCompactacion): ?>
-    <div id="seccion-captura-tecnica-lab" class="ht-lab-card">
-        <div style="font-size: 13.5px; color: #334155;">
-            <i class="fa-solid fa-circle-info me-1" style="color: #1F3864;"></i>
-            Los ensayos de <strong>Compactación</strong> se registran directamente en <strong>Órdenes de Servicio (Recepción)</strong>. No requieren captura técnica adicional en este módulo.
-        </div>
-    </div>
-    <?php else: ?>
+    <!-- SECCIÓN 1A: CAPTURA TÉCNICA DEL TÉCNICO DE LABORATORIO (OCULTA EN COMPACTACIÓN IN SITU) -->
+    <?php if (!$esCompactacionVista): ?>
     <div id="seccion-captura-tecnica-lab" class="ht-lab-card">
         <div class="ht-lab-header">
             <div>
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                    <h3 style="margin: 0; color: #111827; font-size: 16.5px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                    <h3 style="margin: 0; color: #111827; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
                         <i class="fa-solid fa-flask" style="color: #1F3864;"></i>
                         <?= htmlspecialchars((string)($hojaTecnicaConfig['titulo'] ?? 'Captura Técnica de Laboratorio'), ENT_QUOTES, 'UTF-8') ?>
                     </h3>
                     <span class="ht-lab-badge"><?= htmlspecialchars((string)($hojaTecnicaConfig['codigo_hc'] ?? 'HC'), ENT_QUOTES, 'UTF-8') ?></span>
-                    <span style="font-size: 12.5px; color: #64748b;"><?= htmlspecialchars((string)($hojaTecnicaConfig['norma'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
+                    <span style="font-size: 12px; color: #64748b;"><?= htmlspecialchars((string)($hojaTecnicaConfig['norma'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
+                    <?php if ($esModoRevisionSoloLectura): ?>
+                        <span class="rev-readonly-badge" style="padding: 2px 9px; font-size: 11px;">
+                            <i class="fa-solid fa-lock"></i> Solo lectura
+                        </span>
+                        <span id="ht-contador-captura" style="font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;"></span>
+                    <?php endif; ?>
                 </div>
-                <p style="margin: 5px 0 0 0; font-size: 13px; color: #475569;">
-                    <?= htmlspecialchars((string)($hojaTecnicaConfig['subtitulo'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                <p style="margin: 5px 0 0 0; font-size: 12.5px; color: #475569;">
+                    <?php if ($esModoRevisionSoloLectura): ?>
+                        Mediciones crudas registradas por el técnico de laboratorio. En revisión no son editables; si requiere correcciones, utilice <strong>Devolver al Técnico</strong>.
+                    <?php else: ?>
+                        <?= htmlspecialchars((string)($hojaTecnicaConfig['subtitulo'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                    <?php endif; ?>
                 </p>
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <?php if (!empty($hojaTecnicaConfig['permite_agregar_filas']) && !$esModoHistorico): ?>
+                <?php if (!empty($hojaTecnicaConfig['permite_agregar_filas']) && !$esModoHistorico && !$esModoRevisionSoloLectura): ?>
                     <button type="button" class="btn-matriz-secondary" onclick="agregarFilaHojaTecnica()" style="background: #ffffff; color: #1F3864; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;">
                         + Agregar <?= htmlspecialchars((string)($hojaTecnicaConfig['etiqueta_fila'] ?? 'fila'), ENT_QUOTES, 'UTF-8') ?>
                     </button>
                 <?php endif; ?>
-                <button type="button" id="btn-toggle-ht-body" class="btn-matriz-secondary" onclick="togglePanelHojaTecnica()" style="background: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                <button type="button" id="btn-toggle-ht-body" class="btn-matriz-secondary" onclick="togglePanelHojaTecnica()" style="background: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
                     Ocultar captura técnica
                 </button>
             </div>
@@ -1211,36 +1879,52 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     <?php endif; ?>
 
     <!-- SECCIÓN 1B: GRILLA DE CAPTURA Y MEDICIONES (INFORME OFICIAL RT-FM-22) -->
-    <div class="seccion-form" style="margin-bottom: 24px; padding: 22px; border-radius: 8px; border: 1px solid #cbd5e1; border-top: 4px solid var(--cycsa-azul, #103487); background: #ffffff;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px;">
-            <h3 style="margin: 0; color: #1e293b; font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
-                <i class="fa-solid fa-table-cells" style="color: var(--cycsa-azul);"></i> <?= $esSupervisor ? 'Grilla de Captura y Mediciones de Ensayo' : 'Resultados Técnicos del Ensayo (Solo Datos de Técnico)' ?>
+    <div class="seccion-form" style="margin-bottom: 24px; padding: 20px 22px; border-radius: 10px; border: 1px solid #cbd5e1; border-top: 4px solid #1F3864; background: #ffffff;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px;">
+            <h3 style="margin: 0; color: #0f172a; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-table-cells" style="color: #1F3864;"></i>
+                <?php if ($esCompactacionVista): ?>
+                    Visualización de Matriz de Compactación (Datos de Recepción / Campo)
+                <?php elseif ($esModoRevisionSoloLectura): ?>
+                    Vista Consolidada de la Matriz (Recepción + Laboratorio + Cálculos)
+                <?php elseif ($esSupervisor): ?>
+                    Grilla de Captura y Mediciones de Ensayo
+                <?php else: ?>
+                    Resultados Técnicos del Ensayo (Solo Datos de Técnico)
+                <?php endif; ?>
             </h3>
             <span style="font-size: 12px; color: #64748b; font-weight: 600;">
-                <i class="fa-solid fa-keyboard me-1"></i> <?= $esSupervisor ? 'Ingrese lecturas y réplicas directamente en la tabla' : 'Solo lectura · Se calcula automáticamente desde Captura Técnica' ?>
+                <?php if ($esCompactacionVista): ?>
+                    <i class="fa-solid fa-eye me-1" style="color:#1F3864;"></i> Solo visualización · Sin captura por técnico de laboratorio
+                <?php elseif ($esModoRevisionSoloLectura): ?>
+                    <i class="fa-solid fa-eye me-1" style="color:#1F3864;"></i> Solo lectura · Verificación previa a aprobación
+                <?php elseif ($esSupervisor): ?>
+                    <i class="fa-solid fa-keyboard me-1"></i> Ingrese lecturas y réplicas directamente en la tabla
+                <?php else: ?>
+                    <i class="fa-solid fa-calculator me-1"></i> Solo lectura · Se calcula automáticamente desde Captura Técnica
+                <?php endif; ?>
             </span>
         </div>
         <!-- CONTENEDOR DE LA TABLA DINÁMICA -->
             <?php if (!empty($tieneCamposRecepcion) && $esSupervisor): ?>
-            <div id="recepcion-vs-tecnico-bar" style="margin: 0 0 14px; padding: 12px 15px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 9px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
-                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px;">
-                    <span style="display:inline-flex; align-items:center; gap:6px; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:999px; font-weight:800;">
-                        <i class="fa-solid fa-inbox"></i> LLENA RECEPCIÓN (O/S RT-FM-13)
+            <div id="recepcion-vs-tecnico-bar" style="margin: 0 0 14px; padding: 10px 14px; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px;">
+                    <span style="display:inline-flex; align-items:center; gap:6px; background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; padding:3px 10px; border-radius:999px; font-weight:700;">
+                        <i class="fa-solid fa-inbox"></i> Recepción (RT-FM-13): <?= (int)($muestrasRecepcionCompletas ?? 0) ?>/<?= count($muestrasSeteadas ?? []) ?>
                     </span>
-                    <span style="color:#475569;">Pre-cargado desde Recepción (<strong><?= (int)($muestrasRecepcionCompletas ?? 0) ?>/<?= count($muestrasSeteadas ?? []) ?></strong> muestras).</span>
-                    <span style="display:inline-flex; align-items:center; gap:6px; background:#eff6ff; color:#103487; border:1px solid #bfdbfe; padding:4px 10px; border-radius:999px; font-weight:800;">
-                        <i class="fa-solid fa-flask"></i> Viene del laboratorio
+                    <span style="display:inline-flex; align-items:center; gap:6px; background:#eff6ff; color:#1F3864; border:1px solid #bfdbfe; padding:3px 10px; border-radius:999px; font-weight:700;">
+                        <i class="fa-solid fa-flask"></i> Captura Técnica
                     </span>
-                    <span style="display:inline-flex; align-items:center; gap:6px; background:#f8fafc; color:#0f172a; border:1px solid #cbd5e1; padding:4px 10px; border-radius:999px; font-weight:800;">
-                        <i class="fa-solid fa-calculator"></i> Calculado · Solo lectura
+                    <span style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; color:#334155; border:1px solid #cbd5e1; padding:3px 10px; border-radius:999px; font-weight:700;">
+                        <i class="fa-solid fa-calculator"></i> Calculado
                     </span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <button type="button" id="btn-toggle-plegar-recepcion" class="btn-matriz-secondary" onclick="togglePlegarColumnasRecepcion()" style="background:#ffffff; color:#103487; border-color:#cbd5e1; font-weight:700; font-size:13px;">
-                        <i class="fa-solid fa-table-columns"></i> Plegar columnas de recepción
+                    <button type="button" id="btn-toggle-plegar-recepcion" class="btn-matriz-secondary" onclick="togglePlegarColumnasRecepcion()" style="background:#ffffff; color:#1F3864; border-color:#cbd5e1; font-weight:700; font-size:12.5px; padding:6px 12px;">
+                        <i class="fa-solid fa-eye-slash"></i> Plegar columnas de recepción
                     </button>
-                    <?php if ($esSupervisor && !$esModoHistorico): ?>
-                    <button type="button" id="btn-toggle-recepcion-lock" class="btn-matriz-secondary" onclick="toggleEdicionRecepcionMatriz()" style="background:#fff; color:#334155; border-color:#cbd5e1; font-weight:700; font-size:13px;">
+                    <?php if ($esSupervisor && !$esModoHistorico && !$esModoRevisionSoloLectura): ?>
+                    <button type="button" id="btn-toggle-recepcion-lock" class="btn-matriz-secondary" onclick="toggleEdicionRecepcionMatriz()" style="background:#fff; color:#334155; border-color:#cbd5e1; font-weight:700; font-size:12.5px; padding:6px 12px;">
                         <i class="fa-solid fa-lock"></i> Desbloquear casillas de Recepción
                     </button>
                     <?php endif; ?>
@@ -1253,7 +1937,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                     Las filas marcadas como <strong>RÉPLICA CR</strong> fueron seleccionadas desde la Hoja de Solicitud RT-FM-13 para capturar sus mediciones de forma independiente.
                 </div>
             </div>
-            <?php if ($esSupervisor):
+            <?php if ($esSupervisor && !$esModoRevisionSoloLectura):
                 $disclaimerDefaultCap = (string)($schemaInfo['disclaimer'] ?? 'Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente');
                 $disclaimerActualCap = (array_key_exists('disclaimer_personalizado', $metadatos) && $metadatos['disclaimer_personalizado'] !== null)
                     ? (string)$metadatos['disclaimer_personalizado']
@@ -1291,10 +1975,56 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                     </tbody>
                 </table>
             </div>
-            <?php if ($esSupervisor): ?>
-            <div style="margin-top: 12px; color: #475569; font-size: 12px;">
-                <div>Firmante oficial: <?= htmlspecialchars($schemaInfo['firmante_nombre'] ?? 'Ing. Noel Quintana Lira') ?> — <?= htmlspecialchars($schemaInfo['firmante_cargo'] ?? 'Gerente General') ?></div>
+            <?php if ($esSupervisor):
+                $firmantesVista = resolverFirmantesInforme($detalle);
+            ?>
+            <div style="margin-top: 12px; color: #475569; font-size: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <div><strong><?= htmlspecialchars($firmantesVista['revisado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesVista['revisado_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
+                <div><strong><?= htmlspecialchars($firmantesVista['aprobado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesVista['aprobado_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
             </div>
+            <?php endif; ?>
+
+            <?php if ($esSupervisor && $esModoRevisionSoloLectura):
+                $disclaimerDefaultCap = (string)($schemaInfo['disclaimer'] ?? 'Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente');
+                $disclaimerActualCap = (array_key_exists('disclaimer_personalizado', $metadatos) && $metadatos['disclaimer_personalizado'] !== null)
+                    ? (string)$metadatos['disclaimer_personalizado']
+                    : $disclaimerDefaultCap;
+                $notasDefaultCap = (isset($schemaInfo['notas']) && is_array($schemaInfo['notas'])) ? $schemaInfo['notas'] : [];
+                $notasActualesCap = !empty($metadatos['notas_informe_personalizadas'])
+                    ? (is_array($metadatos['notas_informe'] ?? null) ? $metadatos['notas_informe'] : [])
+                    : $notasDefaultCap;
+                $notasTextoCap = implode("\n", array_map(static fn($n) => trim((string)$n), $notasActualesCap));
+            ?>
+            <details id="panel-notas-matriz-arriba" class="rev-editorial-details" style="margin-top: 16px; margin-bottom: 0;">
+                <summary>
+                    <span class="d-flex align-items-center gap-2">
+                        <i class="fa-solid fa-note-sticky" style="color: #1F3864;"></i>
+                        <span>Notas y Cláusula Oficial del Informe (Editorial)</span>
+                    </span>
+                    <span style="font-size: 11.5px; padding: 3px 10px; border-radius: 999px; background: #ffffff; color: #475569; border: 1px solid #cbd5e1; font-weight: 600;">
+                        <i class="fa-solid fa-chevron-down me-1"></i> Desplegar / editar texto
+                    </span>
+                </summary>
+                <div style="padding: 14px 16px;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px;">
+                        <div>
+                            <label for="meta_disclaimer_personalizado" style="font-size: 11.5px; font-weight: 700; color: #374151; display: block; margin-bottom: 4px;">Cláusula oficial / Responsabilidad:</label>
+                            <textarea name="metadatos[disclaimer_personalizado]" id="meta_disclaimer_personalizado" rows="3" class="meta-input-web" style="height:auto; resize: vertical;"><?= htmlspecialchars($disclaimerActualCap, ENT_QUOTES, 'UTF-8') ?></textarea>
+                        </div>
+                        <div>
+                            <label for="meta_notas_informe" style="font-size: 11.5px; font-weight: 700; color: #374151; display: block; margin-bottom: 4px;">Notas del ensayo (una por línea):</label>
+                            <textarea name="metadatos[notas_informe]" id="meta_notas_informe" rows="3" class="meta-input-web" style="height:auto; resize: vertical;" placeholder='Ej. Nota: Ensayos realizados in Situ: Ensayo "CYCSA-PE-09" "CYCSA-PE-27"'><?= htmlspecialchars($notasTextoCap, ENT_QUOTES, 'UTF-8') ?></textarea>
+                        </div>
+                    </div>
+                    <?php if (!$esModoHistorico): ?>
+                    <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+                        <button type="button" onclick="guardarMatrizFullSubmit()" style="background:#1F3864; color:#fff; border:none; border-radius:7px; padding:7px 14px; font-size:12.5px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-floppy-disk"></i> Guardar notas y cláusula
+                        </button>
+                    </div>
+                    <?php endif; ?>
+                </div>
+            </details>
             <?php endif; ?>
 
             <!-- ALERTA DE PÉRDIDA POR LAVADO -->
@@ -1326,6 +2056,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     const MUESTRAS_SETEADAS = <?= json_encode($muestrasSeteadas ?? [], JSON_UNESCAPED_UNICODE) ?>;
     const ES_MODO_HISTORICO = <?= $esModoHistorico ? 'true' : 'false' ?>;
     const ES_SUPERVISOR = <?= $esSupervisor ? 'true' : 'false' ?>;
+    const ES_MODO_REVISION_SOLO_LECTURA = <?= $esModoRevisionSoloLectura ? 'true' : 'false' ?>;
     const LAB_DIVISOR_KGCM2 = <?= json_encode(\Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::obtenerFloat('cilindros_divisor_kgcm2', 14.2029)) ?>;
     const LAB_REDONDEAR_PSI_10 = <?= \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::obtenerBool('cilindros_redondear_psi_10', true) ? 'true' : 'false' ?>;
     const PREFIJO_OFICIAL = <?= json_encode($prefijoMuestraOS ?? determinarPrefijoMuestraOS($detalle)) ?>;
@@ -1336,7 +2067,9 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     const CAPTURA_TECNICA_INICIAL = <?= json_encode($capturaTecnicaInicial ?? [], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     let capturaTecnicaFilas = [];
     let permitirEdicionRecepcionMatriz = false;
-    let columnasRecepcionPlegadas = true;
+    // En Revisión de Supervisor (Operaciones), mostrar SIEMPRE visibles las columnas de Recepción junto con Captura Técnica.
+    // Para técnicos ciegos (/captura-tecnica), mantenerlas plegadas/ocultas según ISO/IEC 17025.
+    let columnasRecepcionPlegadas = !ES_SUPERVISOR;
     let replicasHabilitadas = false;
     let columnaCodigoReplica = null;
     let columnaNombreReplica = null;
@@ -1942,7 +2675,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     }
 
     function toggleEdicionRecepcionMatriz() {
-        if (!ES_SUPERVISOR || ES_MODO_HISTORICO) return;
+        if (!ES_SUPERVISOR || ES_MODO_HISTORICO || ES_MODO_REVISION_SOLO_LECTURA) return;
         permitirEdicionRecepcionMatriz = !permitirEdicionRecepcionMatriz;
         document.querySelectorAll('#tabla-body input[data-recepcion-prellena="1"]').forEach(inp => {
             inp.readOnly = !permitirEdicionRecepcionMatriz;
@@ -2103,6 +2836,25 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                             input.readOnly = !permitirEdicionRecepcionMatriz;
                         }
                     }
+                }
+
+                if (ES_MODO_REVISION_SOLO_LECTURA) {
+                    const rolColRev = CLASIFICACION_COLUMNAS[col] || 'tecnico';
+                    input.readOnly = true;
+                    input.tabIndex = -1;
+                    input.placeholder = '—';
+                    input.classList.add('matriz-input-review-ro');
+                    if (rolColRev === 'recepcion') {
+                        input.classList.add('is-rec-cell');
+                    } else if (calcCol === 'Código laboratorio' || rolColRev === 'identidad' || rolColRev === 'identificacion') {
+                        input.classList.add('is-code-cell');
+                    } else {
+                        input.classList.add('is-calc-cell');
+                    }
+                    input.addEventListener('keydown', e => { if (e.key !== 'Tab') e.preventDefault(); });
+                    input.addEventListener('paste', e => e.preventDefault());
+                    input.addEventListener('drop', e => e.preventDefault());
+                    input.addEventListener('mousedown', e => { e.preventDefault(); input.blur(); });
                 }
 
                 if (ES_MODO_HISTORICO) {
@@ -3043,6 +3795,15 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
         });
         thead.appendChild(trH);
 
+        let filasConMediciones = 0;
+        const formatearFechaRo = (val) => {
+            const s = String(val || '').trim();
+            if (!s) return '';
+            const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}:\d{2}))?/);
+            if (!m) return s;
+            return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : `${m[3]}/${m[2]}/${m[1]}`;
+        };
+
         tbody.innerHTML = '';
         capturaTecnicaFilas.forEach((rowData, rIdx) => {
             const tr = document.createElement('tr');
@@ -3053,6 +3814,12 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 tr.dataset.esReplica = '1';
                 tr.style.background = '#f0fdfa';
             }
+
+            const camposNoSelect = camposIn.filter(x => x.tipo !== 'select');
+            const filaTieneMedicion = camposNoSelect.length > 0
+                ? camposNoSelect.some(x => rowData[x.clave] !== undefined && rowData[x.clave] !== null && String(rowData[x.clave]).trim() !== '')
+                : camposIn.some(x => rowData[x.clave] !== undefined && rowData[x.clave] !== null && String(rowData[x.clave]).trim() !== '');
+            if (filaTieneMedicion) filasConMediciones++;
 
             const tdCod = document.createElement('td');
             tdCod.className = 'ht-code-cell';
@@ -3067,6 +3834,25 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
 
             camposIn.forEach(c => {
                 const td = document.createElement('td');
+                if (ES_MODO_REVISION_SOLO_LECTURA) {
+                    let valRaw = rowData[c.clave] !== undefined && rowData[c.clave] !== null ? String(rowData[c.clave]).trim() : '';
+                    if (c.tipo === 'select' && !filaTieneMedicion && (valRaw === '' || valRaw === String(c.default || ''))) {
+                        valRaw = '';
+                    } else if (c.tipo === 'datetime' || c.tipo === 'date') {
+                        valRaw = formatearFechaRo(valRaw);
+                    }
+                    const sp = document.createElement('span');
+                    sp.className = 'ht-ro-val'
+                        + (c.tipo === 'select' || c.tipo === 'texto' ? ' is-text' : '')
+                        + (valRaw === '' ? ' is-empty' : '');
+                    sp.dataset.htKeyRo = c.clave;
+                    sp.dataset.htRow = rIdx;
+                    sp.textContent = valRaw !== '' ? valRaw : '—';
+                    td.appendChild(sp);
+                    tr.appendChild(td);
+                    return;
+                }
+
                 let el;
                 if (c.tipo === 'select') {
                     el = document.createElement('select');
@@ -3118,6 +3904,17 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
 
             camposCalc.forEach(c => {
                 const td = document.createElement('td');
+                const valCalc = rowData[c.clave] !== undefined && rowData[c.clave] !== null ? String(rowData[c.clave]).trim() : '';
+                if (ES_MODO_REVISION_SOLO_LECTURA) {
+                    const spCalc = document.createElement('span');
+                    spCalc.className = 'ht-ro-calc' + (valCalc === '' ? ' is-empty' : '');
+                    spCalc.dataset.htCalcKey = c.clave;
+                    spCalc.dataset.htRow = rIdx;
+                    spCalc.textContent = valCalc !== '' ? valCalc : '—';
+                    td.appendChild(spCalc);
+                    tr.appendChild(td);
+                    return;
+                }
                 const inp = document.createElement('input');
                 inp.type = 'text';
                 inp.readOnly = true;
@@ -3128,16 +3925,26 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 inp.placeholder = c.placeholder || '--';
                 inp.dataset.htCalcKey = c.clave;
                 inp.dataset.htRow = rIdx;
-                inp.value = rowData[c.clave] !== undefined && rowData[c.clave] !== null ? String(rowData[c.clave]) : '';
+                inp.value = valCalc;
                 td.appendChild(inp);
                 tr.appendChild(td);
             });
 
             tbody.appendChild(tr);
         });
+
+        const elContadorHt = document.getElementById('ht-contador-captura');
+        if (elContadorHt) {
+            const totalHt = capturaTecnicaFilas.length;
+            elContadorHt.textContent = `${filasConMediciones}/${totalHt} con mediciones técnicas`;
+            elContadorHt.style.background = filasConMediciones > 0 ? '#dcfce7' : '#fff7ed';
+            elContadorHt.style.color = filasConMediciones > 0 ? '#166534' : '#9a3412';
+            elContadorHt.style.borderColor = filasConMediciones > 0 ? '#bbf7d0' : '#fed7aa';
+        }
     }
 
     function agregarFilaHojaTecnica() {
+        if (ES_MODO_REVISION_SOLO_LECTURA || ES_MODO_HISTORICO) return;
         const cfg = HOJA_TECNICA_CONFIG || {};
         const idx = capturaTecnicaFilas.length + 1;
         const etq = cfg.etiqueta_fila || 'Fila';
@@ -3151,6 +3958,9 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     }
 
     function leerFilasCapturaTecnicaActual() {
+        if (ES_MODO_REVISION_SOLO_LECTURA) {
+            return Array.isArray(capturaTecnicaFilas) ? capturaTecnicaFilas.map(r => ({ ...r })) : [];
+        }
         const tbody = document.getElementById('ht-tabla-body');
         if (!tbody) return [];
         const out = [];
@@ -3160,7 +3970,7 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
                 base[el.dataset.htKey] = el.value;
             });
             tr.querySelectorAll('[data-ht-calc-key]').forEach(el => {
-                base[el.dataset.htCalcKey] = el.value;
+                base[el.dataset.htCalcKey] = el.tagName === 'INPUT' ? el.value : (el.textContent === '—' ? '' : el.textContent);
             });
             out.push(base);
         });
@@ -3176,7 +3986,14 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
 
         const setCalc = (tr, key, val) => {
             const inp = tr.querySelector(`[data-ht-calc-key="${key}"]`);
-            if (inp) inp.value = (val !== null && val !== undefined && val !== '') ? String(val) : '';
+            if (!inp) return;
+            const txt = (val !== null && val !== undefined && val !== '') ? String(val) : '';
+            if (inp.tagName === 'INPUT') {
+                inp.value = txt;
+            } else {
+                inp.textContent = txt !== '' ? txt : '—';
+                inp.classList.toggle('is-empty', txt === '');
+            }
         };
 
         const proctorPuntos = [];
@@ -3863,33 +4680,51 @@ $capturaTecnicaInicial = $capturaTecnicaInicial ?? [];
     </div>
 </div>
 
-<!-- MODAL SUPERVISOR: DEVOLVER MATRIZ TÉCNICA -->
+<!-- MODAL SUPERVISOR: DEVOLVER REVISIÓN (RECEPCIÓN, CAPTURA TÉCNICA O AMBAS) -->
 <div id="modalDevolverMatriz" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.6); z-index:9999; backdrop-filter:blur(3px);">
-    <div style="background:white; border-radius:12px; max-width:520px; margin:80px auto; padding:24px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.15); border:1px solid #e2e8f0; font-family:inherit;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; border-bottom:1px solid #fee2e2; padding-bottom:12px;">
+    <div style="background:white; border-radius:12px; max-width:540px; margin:70px auto; padding:24px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.15); border:1px solid #e2e8f0; font-family:inherit;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid #fee2e2; padding-bottom:12px;">
             <h3 style="margin:0; color:#b91c1c; font-size:17px; font-weight:700; display:flex; align-items:center; gap:8px;">
-                <i class="fa-solid fa-rotate-left" style="color:#dc2626;"></i> Devolver Matriz Técnica (Observaciones)
+                <i class="fa-solid fa-rotate-left" style="color:#dc2626;"></i> Devolver Revisión para Corrección
             </h3>
             <button type="button" onclick="cerrarModalDevolverEnMatriz()" style="background:none; border:none; font-size:22px; cursor:pointer; color:#94a3b8;">&times;</button>
         </div>
-        <p style="font-size:13.5px; color:#475569; margin:0 0 15px 0; line-height:1.5;">
-            Indique claramente las observaciones o anomalías encontradas para que el personal técnico realice las correcciones requeridas.
+        <p style="font-size:13px; color:#475569; margin:0 0 14px 0; line-height:1.45;">
+            Seleccione qué parte debe corregirse. La solicitud pasará automáticamente a <strong>Devueltas</strong> y la persona correspondiente deberá modificar sus datos y reenviar a revisión.
         </p>
         <form method="POST" action="/Cycsa/publico/operaciones/devolver-matriz-producto">
             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
             <input type="hidden" name="id_detalle" value="<?= $detalle['id'] ?>">
             <input type="hidden" name="id_hoja" value="<?= $idHojaMatAct ?>">
             <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $detalle['id'] ?><?= $qsHojaMatAct ?>">
-            
-            <div style="margin-bottom:16px;">
-                <label style="font-size:12.5px; font-weight:700; color:#1e293b; display:block; margin-bottom:6px;">Motivo u Observaciones Técnicas * :</label>
-                <textarea name="motivo_devolucion" required rows="4" style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #f87171; border-radius:6px; font-size:13.5px; font-family:inherit; resize:vertical;" placeholder="Ej: Corregir el valor de carga en la probeta #2. Se observa discrepancia con la aguja de la prensa."></textarea>
+
+            <div style="margin-bottom:14px;">
+                <label style="font-size:12px; font-weight:700; color:#1e293b; display:block; margin-bottom:7px;">¿A qué área devolver para corrección? *</label>
+                <div style="display:flex; flex-direction:column; gap:7px;">
+                    <label style="display:flex; align-items:center; gap:8px; padding:8px 11px; border:1px solid #cbd5e1; border-radius:7px; cursor:pointer; font-size:13px; background:#f8fafc;">
+                        <input type="radio" name="destino_devolucion" id="rad_dev_captura" value="captura" checked style="accent-color:#dc2626;">
+                        <span><strong>Captura Técnica (Técnico)</strong> — Corregir lecturas, medidas o resultados del ensayo</span>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; padding:8px 11px; border:1px solid #cbd5e1; border-radius:7px; cursor:pointer; font-size:13px; background:#f8fafc;">
+                        <input type="radio" name="destino_devolucion" id="rad_dev_recepcion" value="recepcion" style="accent-color:#dc2626;">
+                        <span><strong>Recepción (RT-FM-13)</strong> — Corregir datos de recepción de las muestras</span>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; padding:8px 11px; border:1px solid #cbd5e1; border-radius:7px; cursor:pointer; font-size:13px; background:#f8fafc;">
+                        <input type="radio" name="destino_devolucion" id="rad_dev_ambas" value="ambas" style="accent-color:#dc2626;">
+                        <span><strong>Ambas áreas (Recepción y Captura Técnica)</strong> — Corregir ambos apartados</span>
+                    </label>
+                </div>
             </div>
-            
-            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+
+            <div style="margin-bottom:16px;">
+                <label style="font-size:12.5px; font-weight:700; color:#1e293b; display:block; margin-bottom:6px;">Motivo u Observaciones * (mínimo 5 caracteres):</label>
+                <textarea name="motivo_devolucion" required minlength="5" rows="3" style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #f87171; border-radius:6px; font-size:13.5px; font-family:inherit; resize:vertical;" placeholder="Ej: Corregir fecha de fabricación en Recepción / revisar carga de la muestra MC-0064-26 en Captura Técnica."></textarea>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
                 <button type="button" onclick="cerrarModalDevolverEnMatriz()" class="btn-matriz-back" style="cursor:pointer; margin:0; padding:9px 18px;">Cancelar</button>
                 <button type="submit" class="btn-matriz-primary" style="background:#dc2626; border-color:#dc2626; cursor:pointer; padding:9px 20px;">
-                    <i class="fa-solid fa-rotate-left"></i> Devolver Matriz al Laboratorio
+                    <i class="fa-solid fa-rotate-left"></i> Devolver para Corrección
                 </button>
             </div>
         </form>
@@ -3903,7 +4738,10 @@ function abrirModalAprobarEnMatriz() {
 function cerrarModalAprobarEnMatriz() {
     document.getElementById('modalAprobarMatriz').style.display = 'none';
 }
-function abrirModalDevolverEnMatriz() {
+function abrirModalDevolverEnMatriz(destinoDefault) {
+    const dest = (destinoDefault === 'recepcion' || destinoDefault === 'ambas') ? destinoDefault : 'captura';
+    const rad = document.getElementById('rad_dev_' + dest);
+    if (rad) rad.checked = true;
     document.getElementById('modalDevolverMatriz').style.display = 'block';
 }
 function cerrarModalDevolverEnMatriz() {

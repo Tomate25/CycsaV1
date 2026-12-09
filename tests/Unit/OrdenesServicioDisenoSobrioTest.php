@@ -58,5 +58,12 @@ class OrdenesServicioDisenoSobrioTest extends TestCase
         $this->assertStringContainsString('DOCUMENTOS VINCULADOS A LA ORDEN DE SERVICIO', $detSrc);
         $this->assertStringContainsString('CONTACTOS DEL CLIENTE', $detSrc);
         $this->assertStringContainsString('AUTORIZACIÓN Y RECEPCIÓN', $detSrc);
+
+        // Verificar que editar.php no incluye el bloque de agregar productos del catálogo
+        $editSrc = (string)file_get_contents($vistas['editar.php']);
+        $this->assertStringNotContainsString('Agregar Más Productos / Ensayos del Catálogo a esta O/S', $editSrc, 'editar.php no debe mostrar el bloque de agregar productos del catálogo');
+        $this->assertStringNotContainsString('id="os_edit_select_cat"', $editSrc, 'editar.php no debe incluir el selector de catálogo #os_edit_select_cat');
+        $this->assertStringNotContainsString('id="os_edit_filtro_cat"', $editSrc, 'editar.php no debe incluir el buscador de catálogo #os_edit_filtro_cat');
+        $this->assertStringContainsString('id="tabla-ensayos-edit-os"', $editSrc, 'editar.php debe conservar la tabla de activar/desactivar ensayos existentes');
     }
 }

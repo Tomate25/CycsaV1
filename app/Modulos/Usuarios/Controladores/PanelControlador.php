@@ -33,6 +33,7 @@ class PanelControlador extends ControladorBase {
         // 1. Cotizaciones y Gestión Comercial
         if (tienePermiso('cotizaciones', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'cotizaciones',
                 'nombre' => 'Cotizaciones',
                 'link' => '/Cycsa/publico/cotizaciones',
                 'icon' => 'fa-solid fa-file-invoice-dollar',
@@ -42,6 +43,7 @@ class PanelControlador extends ControladorBase {
         }
         if (tienePermiso('ordenes_servicio', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'ordenes_servicio',
                 'nombre' => 'Órdenes de Servicio',
                 'link' => '/Cycsa/publico/ordenes-servicio',
                 'icon' => 'fa-solid fa-file-contract',
@@ -51,6 +53,7 @@ class PanelControlador extends ControladorBase {
         }
         if (tienePermiso('ventas', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'ventas',
                 'nombre' => 'Ventas',
                 'link' => '/Cycsa/publico/ventas',
                 'icon' => 'fa-solid fa-cash-register',
@@ -62,6 +65,7 @@ class PanelControlador extends ControladorBase {
         $esTecCiegoPanel = function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025();
         if (tienePermiso('operaciones', 'ver') || tienePermiso('operaciones', 'crear_editar') || tienePermiso('laboratorio', 'ver') || $esTecCiegoPanel) {
             $cajon_aplicaciones[] = [
+                'key' => 'captura_tecnica',
                 'nombre' => 'Captura Técnica',
                 'link' => '/Cycsa/publico/captura-tecnica',
                 'icon' => 'fa-solid fa-pen-to-square',
@@ -69,9 +73,20 @@ class PanelControlador extends ControladorBase {
                 'color' => 'linear-gradient(135deg, #1F3864, #103487)',
             ];
         }
-        // 2.1 Módulo Operaciones deshabilitado por política operativa: toda la gestión operativa de ensayos se realiza en Laboratorio.
+        // 2.1 Operaciones LIMS (Visualización de documentos completos, revisión y entrega)
+        if (tienePermiso('operaciones', 'ver') && !$esTecCiegoPanel) {
+            $cajon_aplicaciones[] = [
+                'key' => 'operaciones',
+                'nombre' => 'Operaciones LIMS',
+                'link' => '/Cycsa/publico/operaciones',
+                'icon' => 'fa-solid fa-gears',
+                'desc' => 'Visualización de documentos oficiales RT-FM-22 completos, revisión de supervisión y entrega al cliente.',
+                'color' => 'linear-gradient(135deg, #0284c7, #0369a1)',
+            ];
+        }
         if (tienePermiso('control_calidad', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'control_calidad',
                 'nombre' => 'Control de Calidad',
                 'link' => '/Cycsa/publico/control-calidad',
                 'icon' => 'fa-solid fa-code-compare',
@@ -82,6 +97,7 @@ class PanelControlador extends ControladorBase {
         // 4. Laboratorio (Ensayes y Rupturas)
         if (tienePermiso('laboratorio', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'laboratorio',
                 'nombre' => 'Laboratorio',
                 'link' => '/Cycsa/publico/laboratorio',
                 'icon' => 'fa-solid fa-flask',
@@ -91,6 +107,7 @@ class PanelControlador extends ControladorBase {
         }
         if (tienePermiso('equipos_bodegas', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'equipos_bodegas',
                 'nombre' => 'Bodegas y Traslados',
                 'link' => '/Cycsa/publico/equipos-bodegas',
                 'icon' => 'fa-solid fa-warehouse',
@@ -102,6 +119,7 @@ class PanelControlador extends ControladorBase {
         // 4.1 Compras y Proveedores
         if (tienePermiso('compras', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'compras',
                 'nombre' => 'Compras y Proveedores',
                 'link' => '/Cycsa/publico/compras/proveedores',
                 'icon' => 'fa-solid fa-cart-shopping',
@@ -113,6 +131,7 @@ class PanelControlador extends ControladorBase {
         // 4.2 Inventario y Kárdex
         if (tienePermiso('inventario', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'inventario',
                 'nombre' => 'Inventario y Kárdex',
                 'link' => '/Cycsa/publico/inventario',
                 'icon' => 'fa-solid fa-boxes-stacked',
@@ -123,6 +142,7 @@ class PanelControlador extends ControladorBase {
         // 5. Contabilidad ERP
         if (tienePermiso('contabilidad', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'contabilidad',
                 'nombre' => 'Contabilidad ERP',
                 'link' => '/Cycsa/publico/contabilidad/cuentas',
                 'icon' => 'fa-solid fa-calculator',
@@ -133,6 +153,7 @@ class PanelControlador extends ControladorBase {
         // 5.1 Nómina & RRHH
         if (tienePermiso('nomina', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'nomina',
                 'nombre' => 'Nómina & RRHH',
                 'link' => '/Cycsa/publico/nomina',
                 'icon' => 'fa-solid fa-file-invoice-dollar',
@@ -144,6 +165,7 @@ class PanelControlador extends ControladorBase {
         // 5.2 Activos Fijos
         if (tienePermiso('activos_fijos', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'activos_fijos',
                 'nombre' => 'Activos Fijos',
                 'link' => '/Cycsa/publico/activos-fijos',
                 'icon' => 'fa-solid fa-truck-ramp-box',
@@ -155,6 +177,7 @@ class PanelControlador extends ControladorBase {
         // 5.3 Préstamos Bancarios
         if (tienePermiso('prestamos', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'prestamos',
                 'nombre' => 'Préstamos Bancarios',
                 'link' => '/Cycsa/publico/prestamos',
                 'icon' => 'fa-solid fa-building-columns',
@@ -166,6 +189,7 @@ class PanelControlador extends ControladorBase {
         // 5.4 Proyectos y Obras
         if (tienePermiso('proyectos', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'proyectos',
                 'nombre' => 'Proyectos y Obras',
                 'link' => '/Cycsa/publico/proyectos',
                 'icon' => 'fa-solid fa-helmet-safety',
@@ -177,6 +201,7 @@ class PanelControlador extends ControladorBase {
         // 6. Centro de Reportes CYCSA
         if (tienePermiso('reportes', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'reportes',
                 'nombre' => 'Centro de Reportes',
                 'link' => '/Cycsa/publico/reportes',
                 'icon' => 'fa-solid fa-chart-pie',
@@ -188,6 +213,7 @@ class PanelControlador extends ControladorBase {
         // 6.1 Remisiones de Informes (RG-FM-41 / RLAB) y Control PT-13 ISO 17025
         if (tienePermiso('ordenes_servicio', 'ver') || tienePermiso('operaciones', 'ver') || tienePermiso('recepcion', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'remisiones',
                 'nombre' => 'Remisiones y PT-13',
                 'link' => '/Cycsa/publico/remisiones',
                 'icon' => 'fa-solid fa-file-export',
@@ -199,6 +225,7 @@ class PanelControlador extends ControladorBase {
         // 6. Productos / Ensayos
         if (tienePermiso('productos', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'productos',
                 'nombre' => 'Productos / Ensayos',
                 'link' => '/Cycsa/publico/productos',
                 'icon' => 'fa-solid fa-flask-vial',
@@ -209,6 +236,7 @@ class PanelControlador extends ControladorBase {
         // 7. Clientes
         if (tienePermiso('clientes', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'clientes',
                 'nombre' => 'Clientes',
                 'link' => '/Cycsa/publico/clientes',
                 'icon' => 'fa-solid fa-address-book',
@@ -219,6 +247,7 @@ class PanelControlador extends ControladorBase {
         // 8. Usuarios (solo para administradores)
         if ($esAdmin) {
             $cajon_aplicaciones[] = [
+                'key' => 'usuarios',
                 'nombre' => 'Gestión de Usuarios',
                 'link' => '/Cycsa/publico/usuarios',
                 'icon' => 'fa-solid fa-users',
@@ -230,6 +259,7 @@ class PanelControlador extends ControladorBase {
         // 9. Ajustes y Bitácora solo para administradores
         if ($esAdmin) {
             $cajon_aplicaciones[] = [
+                'key' => 'configuracion',
                 'nombre' => 'Condiciones Comerciales',
                 'link' => '/Cycsa/publico/configuracion',
                 'icon' => 'fa-solid fa-sliders',
@@ -237,6 +267,7 @@ class PanelControlador extends ControladorBase {
                 'color' => 'linear-gradient(135deg, #0d9488, #0f766e)', // Teal
             ];
             $cajon_aplicaciones[] = [
+                'key' => 'bitacora',
                 'nombre' => 'Bitácora de Auditoría',
                 'link' => '/Cycsa/publico/panel/bitacora',
                 'icon' => 'fa-solid fa-list-check',
@@ -248,6 +279,7 @@ class PanelControlador extends ControladorBase {
         // 10. Plantillas y Formatos ISO 17025
         if (tienePermiso('plantillas', 'ver')) {
             $cajon_aplicaciones[] = [
+                'key' => 'plantillas',
                 'nombre' => 'Plantillas de Ensayos',
                 'link' => '/Cycsa/publico/plantillas',
                 'icon' => 'fa-solid fa-shapes',
@@ -255,12 +287,32 @@ class PanelControlador extends ControladorBase {
                 'color' => 'linear-gradient(135deg, #103487, #2563eb)',
             ];
             $cajon_aplicaciones[] = [
+                'key' => 'formatos_pdf',
                 'nombre' => 'Formatos e Informes PDF',
                 'link' => '/Cycsa/publico/configuracion/plantillas-ensayos',
                 'icon' => 'fa-solid fa-file-pdf',
                 'desc' => 'Live Studio RT-FM-22, orientación, reordenamiento y métodos ASTM.',
                 'color' => 'linear-gradient(135deg, #b91c1c, #991b1b)',
             ];
+        }
+
+        // Aplicar orden personalizado del Cajón de Aplicaciones (preferencia personal > orden global > defecto)
+        $tieneOrdenPersonalizado = false;
+        $tieneOrdenGlobal = false;
+        try {
+            $dbOrden = Conexion::obtenerInstancia();
+            $infoOrden = self::obtenerOrdenCajonParaUsuario($dbOrden, (int)($_SESSION['usuario_id'] ?? 0));
+            $tieneOrdenPersonalizado = !empty($infoOrden['tiene_personal']);
+            $tieneOrdenGlobal = !empty($infoOrden['tiene_global']);
+            if (!empty($infoOrden['orden'])) {
+                $cajon_aplicaciones = self::aplicarOrdenPersonalizado($cajon_aplicaciones, $infoOrden['orden']);
+            }
+        } catch (\Throwable $e) {
+            error_log("PanelControlador orden cajón: " . $e->getMessage());
+        }
+
+        if (empty($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
         }
 
         // Si no tiene aplicaciones habilitadas, permitimos cargar el panel informando la falta de módulos asignados.
@@ -379,6 +431,9 @@ class PanelControlador extends ControladorBase {
             'rol_id' => $_SESSION['usuario_rol'],
             'esAdmin' => $esAdmin,
             'cajon_aplicaciones' => $cajon_aplicaciones,
+            'tiene_orden_personalizado' => $tieneOrdenPersonalizado,
+            'tiene_orden_global' => $tieneOrdenGlobal,
+            'csrf_token' => $_SESSION['csrf_token'] ?? '',
             'kpis' => [
                 'total_cotizaciones' => $total_cotizaciones,
                 'total_clientes' => $total_clientes,
@@ -391,6 +446,220 @@ class PanelControlador extends ControladorBase {
             'distribucion_prioridad' => $prioridades_dist,
             'recientes' => $recientes
         ]);
+    }
+
+    /**
+     * Garantiza la existencia de la tabla de orden del Cajón de Aplicaciones.
+     * id_usuario = 0 almacena el orden global predeterminado; id_usuario > 0 almacena la preferencia personal.
+     */
+    public static function asegurarTablaOrdenCajon(PDO $db): void {
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS `cajon_aplicaciones_orden` (
+                `id_usuario` INT NOT NULL,
+                `orden_json` TEXT NOT NULL,
+                `actualizado_por` INT NULL,
+                `actualizado_en` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id_usuario`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+    }
+
+    /**
+     * Normaliza una lista de claves de módulo (solo slugs válidos, sin duplicados).
+     *
+     * @param mixed $raw
+     * @return array<int, string>
+     */
+    public static function normalizarOrdenClaves($raw): array {
+        if (is_string($raw)) {
+            $dec = json_decode($raw, true);
+            $raw = is_array($dec) ? $dec : [];
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+        $limpias = [];
+        $vistos = [];
+        foreach ($raw as $item) {
+            if (!is_string($item) && !is_int($item)) {
+                continue;
+            }
+            $slug = strtolower(trim((string)$item));
+            if ($slug === '' || !preg_match('/^[a-z0-9_-]{1,64}$/', $slug)) {
+                continue;
+            }
+            if (!isset($vistos[$slug])) {
+                $vistos[$slug] = true;
+                $limpias[] = $slug;
+            }
+        }
+        return $limpias;
+    }
+
+    /**
+     * Aplica un orden personalizado sobre la lista de aplicaciones permitidas del usuario.
+     * Respeta RBAC (nunca agrega módulos no permitidos) y conserva al final cualquier módulo nuevo.
+     *
+     * @param array<int, array<string, mixed>> $apps
+     * @param array<int, string> $ordenGuardado
+     * @return array<int, array<string, mixed>>
+     */
+    public static function aplicarOrdenPersonalizado(array $apps, array $ordenGuardado): array {
+        $clavesOrden = self::normalizarOrdenClaves($ordenGuardado);
+        if (empty($clavesOrden) || count($apps) <= 1) {
+            return array_values($apps);
+        }
+
+        $porClave = [];
+        $sinClave = [];
+        foreach ($apps as $app) {
+            $k = strtolower(trim((string)($app['key'] ?? '')));
+            if ($k === '') {
+                $sinClave[] = $app;
+            } else {
+                $porClave[$k] = $app;
+            }
+        }
+
+        $resultado = [];
+        $usados = [];
+        foreach ($clavesOrden as $k) {
+            if (isset($porClave[$k]) && !isset($usados[$k])) {
+                $resultado[] = $porClave[$k];
+                $usados[$k] = true;
+            }
+        }
+        foreach ($apps as $app) {
+            $k = strtolower(trim((string)($app['key'] ?? '')));
+            if ($k !== '' && !isset($usados[$k])) {
+                $resultado[] = $app;
+                $usados[$k] = true;
+            }
+        }
+        foreach ($sinClave as $app) {
+            $resultado[] = $app;
+        }
+        return $resultado;
+    }
+
+    /**
+     * Consulta el orden vigente para el usuario (prioridad: personal > global > defecto).
+     *
+     * @return array{orden: array<int, string>, tiene_personal: bool, tiene_global: bool}
+     */
+    public static function obtenerOrdenCajonParaUsuario(PDO $db, int $idUsuario): array {
+        $res = ['orden' => [], 'tiene_personal' => false, 'tiene_global' => false];
+        try {
+            $chk = $db->query("SHOW TABLES LIKE 'cajon_aplicaciones_orden'");
+            if (!$chk || !$chk->fetch(PDO::FETCH_COLUMN)) {
+                return $res;
+            }
+            $stmt = $db->prepare("SELECT id_usuario, orden_json FROM cajon_aplicaciones_orden WHERE id_usuario IN (0, :uid)");
+            $stmt->execute(['uid' => max(0, $idUsuario)]);
+            $filas = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $ordenPersonal = [];
+            $ordenGlobal = [];
+            foreach ($filas as $f) {
+                $uidRow = (int)($f['id_usuario'] ?? -1);
+                $arr = self::normalizarOrdenClaves($f['orden_json'] ?? '');
+                if ($uidRow === $idUsuario && $idUsuario > 0 && !empty($arr)) {
+                    $ordenPersonal = $arr;
+                    $res['tiene_personal'] = true;
+                } elseif ($uidRow === 0 && !empty($arr)) {
+                    $ordenGlobal = $arr;
+                    $res['tiene_global'] = true;
+                }
+            }
+            $res['orden'] = !empty($ordenPersonal) ? $ordenPersonal : $ordenGlobal;
+        } catch (\Throwable $e) {
+            return $res;
+        }
+        return $res;
+    }
+
+    /**
+     * Endpoint AJAX (POST /panel/guardar-orden-cajon) para guardar o restablecer el orden de módulos.
+     */
+    public function guardarOrdenCajon(Peticion $peticion, Respuesta $respuesta): void {
+        if (session_status() === PHP_SESSION_NONE) {
+            @session_start();
+        }
+        $idUsuario = (int)($_SESSION['usuario_id'] ?? 0);
+        if ($idUsuario <= 0) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Sesión no autenticada o expirada.'], 401);
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        $csrfRecibido = (string)($datos['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+        $csrfSesion = (string)($_SESSION['csrf_token'] ?? '');
+        if ($csrfSesion === '' || $csrfRecibido === '' || !hash_equals($csrfSesion, $csrfRecibido)) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+            return;
+        }
+
+        $esAdmin = ((int)($_SESSION['usuario_rol'] ?? 0) === 1);
+        $accion = strtolower(trim((string)($datos['accion'] ?? 'guardar')));
+        $aplicarGlobal = $esAdmin && !empty($datos['aplicar_global']) && (string)$datos['aplicar_global'] !== '0';
+
+        try {
+            $db = Conexion::obtenerInstancia();
+            self::asegurarTablaOrdenCajon($db);
+
+            if ($accion === 'restablecer') {
+                $stmtDel = $db->prepare("DELETE FROM cajon_aplicaciones_orden WHERE id_usuario = :uid");
+                $stmtDel->execute(['uid' => $idUsuario]);
+                if ($aplicarGlobal) {
+                    $db->exec("DELETE FROM cajon_aplicaciones_orden WHERE id_usuario = 0");
+                }
+                $respuesta->enviarJson([
+                    'status' => 'success',
+                    'message' => $aplicarGlobal
+                        ? 'Orden del Cajón de Aplicaciones restablecido para todos los usuarios.'
+                        : 'Orden personal del Cajón de Aplicaciones restablecido al valor predeterminado.',
+                ]);
+                return;
+            }
+
+            $ordenLimpio = self::normalizarOrdenClaves($datos['orden'] ?? ($datos['orden_json'] ?? []));
+            if (empty($ordenLimpio)) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Debe proporcionar al menos un módulo para guardar el orden.'], 422);
+                return;
+            }
+
+            $jsonOrden = json_encode($ordenLimpio, JSON_UNESCAPED_UNICODE);
+            $sqlUpsert = "
+                INSERT INTO cajon_aplicaciones_orden (id_usuario, orden_json, actualizado_por)
+                VALUES (:uid, :orden_json, :por)
+                ON DUPLICATE KEY UPDATE orden_json = VALUES(orden_json), actualizado_por = VALUES(actualizado_por)
+            ";
+            $stmtUp = $db->prepare($sqlUpsert);
+            $stmtUp->execute([
+                'uid' => $idUsuario,
+                'orden_json' => $jsonOrden,
+                'por' => $idUsuario,
+            ]);
+
+            if ($aplicarGlobal) {
+                $stmtUp->execute([
+                    'uid' => 0,
+                    'orden_json' => $jsonOrden,
+                    'por' => $idUsuario,
+                ]);
+            }
+
+            $respuesta->enviarJson([
+                'status' => 'success',
+                'orden' => $ordenLimpio,
+                'global_aplicado' => $aplicarGlobal,
+                'message' => $aplicarGlobal
+                    ? 'Orden guardado para tu cuenta y aplicado como predeterminado para todos los usuarios.'
+                    : 'Orden del Cajón de Aplicaciones guardado correctamente.',
+            ]);
+        } catch (\Throwable $e) {
+            error_log("PanelControlador guardarOrdenCajon: " . $e->getMessage());
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'No se pudo guardar el orden del Cajón de Aplicaciones.'], 500);
+        }
     }
 
     public function bitacora(Peticion $peticion, Respuesta $respuesta) {

@@ -13,6 +13,7 @@ namespace Cycsa\Modulos\Cotizaciones\Servicios;
 class AnexoServicioMensualServicio
 {
     public const TIPO_ANEXO = 'anexo_alcance_mensual';
+    public const TIPO_ANEXO_PUNTUAL = 'anexo_alcance_puntual';
     public const MARCADOR_OBSERVACION_INCLUIDO = 'Incluido en Servicio Mensual';
 
     public static function construirDescripcionComercialPorDias(int $dias): string
@@ -52,12 +53,19 @@ class AnexoServicioMensualServicio
         $stmtCot = $db->prepare("SELECT id, es_mensual, incluir_anexo_tecnico, anexo_tecnico FROM cotizaciones WHERE id = :id LIMIT 1");
         $stmtCot->execute(['id' => $idCotizacion]);
         $cot = $stmtCot->fetch(\PDO::FETCH_ASSOC);
-        if (!$cot || empty($cot['es_mensual']) || (int)$cot['es_mensual'] !== 1) {
+        if (!$cot) {
+            return 0;
+        }
+        $esMensualCot = !empty($cot['es_mensual']) && (int)$cot['es_mensual'] === 1;
+        $rawAnexo = (string)($cot['anexo_tecnico'] ?? '');
+        $tieneAnexoEstructurado = !empty($cot['incluir_anexo_tecnico']) && self::esAnexoMensualJson($rawAnexo);
+        if (!$esMensualCot && !$tieneAnexoEstructurado) {
             return 0;
         }
 
-        $rawAnexo = (string)($cot['anexo_tecnico'] ?? '');
-        $anexo = self::esAnexoMensualJson($rawAnexo) ? self::decodificar($rawAnexo) : self::plantillaPorDefecto();
+        $anexo = self::esAnexoMensualJson($rawAnexo)
+            ? self::decodificar($rawAnexo, $esMensualCot)
+            : ($esMensualCot ? self::plantillaPorDefecto() : self::plantillaPorDefectoPuntual());
         $ensayosAll = is_array($anexo['ensayos'] ?? null) ? $anexo['ensayos'] : [];
         $ensayosActivos = array_values(array_filter(
             $ensayosAll,
@@ -100,9 +108,11 @@ class AnexoServicioMensualServicio
             ORDER BY id ASC
         ")->fetchAll(\PDO::FETCH_ASSOC);
 
+        $indexById = [];
         $indexNombre = [];
         $prodsNorm = [];
         foreach ($productos as $p) {
+            $indexById[(int)$p['id']] = $p;
             $nc = self::normalizarClaveBusqueda((string)($p['nombre_comercial'] ?? ''));
             $es = self::normalizarClaveBusqueda((string)($p['ensayo_servicio'] ?? ''));
             if ($nc !== '' && !isset($indexNombre[$nc])) {
@@ -146,12 +156,24 @@ class AnexoServicioMensualServicio
         foreach ($ensayosActivos as $ens) {
             $ensNombre = trim((string)($ens['ensayo'] ?? ''));
             $ensNorm = self::normalizarClaveBusqueda($ensNombre);
-            if ($ensNorm === '' || isset($existDescNorm[$ensNorm])) {
+            $idProdDirecto = !empty($ens['id_producto']) ? (int)$ens['id_producto'] : 0;
+
+            if ($idProdDirecto > 0 && isset($existProdIds[$idProdDirecto])) {
+                continue;
+            }
+            if ($idProdDirecto <= 0 && ($ensNorm === '' || isset($existDescNorm[$ensNorm]))) {
                 continue;
             }
 
+            // 0. Coincidencia directa por ID del catálogo de productos
+            $prodMatch = ($idProdDirecto > 0 && isset($indexById[$idProdDirecto]))
+                ? $indexById[$idProdDirecto]
+                : null;
+
             // 1. Coincidencia exacta normalizada
-            $prodMatch = $indexNombre[$ensNorm] ?? null;
+            if ($prodMatch === null) {
+                $prodMatch = $indexNombre[$ensNorm] ?? null;
+            }
 
             // 2. Coincidencia parcial / por prefijo o norma ASTM (ej. "ASTM C39", "ASTM D6938")
             if ($prodMatch === null) {
@@ -250,6 +272,7 @@ class AnexoServicioMensualServicio
     {
         return [
             'tipo' => self::TIPO_ANEXO,
+            'modalidad' => 'mensual',
             'titulo' => 'CYCSA  |  ANEXO TÉCNICO – ALCANCE MENSUAL',
             'descripcion_servicio' => 'Servicio mensual de laboratorio in situ (30 días) para muestreo, ejecución de ensayos de suelos, concreto y emisión de informes de ensayos para el control de calidad del proyecto.',
             'condiciones' => [
@@ -301,6 +324,160 @@ class AnexoServicioMensualServicio
         ];
     }
 
+    /**
+     * Retorna la estructura oficial por defecto del Anexo de Servicio Puntual.
+     * Los productos/ensayos se agregan y quitan directamente desde el Catálogo de Productos.
+     *
+     * @return array<string, mixed>
+     */
+    public static function plantillaPorDefectoPuntual(): array
+    {
+        return [
+            'tipo' => self::TIPO_ANEXO_PUNTUAL,
+            'modalidad' => 'puntual',
+            'titulo' => 'CYCSA  |  ANEXO TÉCNICO – ALCANCE PUNTUAL',
+            'descripcion_servicio' => 'Servicio puntual de laboratorio y/o campo para muestreo, ejecución de ensayos y emisión de informes de resultados conforme a las normas ASTM/AASHTO aplicables y al alcance detallado en la presente oferta.',
+            'condiciones' => [
+                ['label' => 'Alcance:', 'valor' => 'Aplica únicamente a los productos y ensayos detallados en la lista de ensayos del presente anexo y/o en la tabla económica de la cotización.'],
+                ['label' => 'Recepción de muestras:', 'valor' => 'Las muestras deberán entregarse debidamente identificadas conforme a los requisitos de cada norma técnica aplicable.'],
+                ['label' => 'Emisión de informes:', 'valor' => 'Los informes de ensayo se entregan en formato digital (.PDF) al correo electrónico designado por el cliente.'],
+                ['label' => 'Exclusiones:', 'valor' => 'Ensayos, muestreos o movilizaciones adicionales no contemplados en esta oferta se cotizarán por separado.'],
+            ],
+            'ensayos_intro' => 'Incluye la ejecución de los siguientes productos y ensayos del catálogo CYCSA:',
+            'ensayos' => [],
+            'recursos_entrega' => "Informe de ensayos en formato digital (.PDF).\nCYCSA ejecutará los ensayos incluidos bajo controles de calidad y trazabilidad metrológica conforme a ISO/IEC 17025.",
+            'responsabilidades_cliente' => 'El cliente deberá suministrar la información técnica completa del proyecto, identificación correcta de muestras y acceso seguro al sitio en caso de ensayos o muestreos en campo.',
+            'incluir_seguridad_radiologica' => false,
+            'seguridad_radiologica_intro' => 'Densímetro nuclear: En caso de incluir ensayos con densímetro nuclear, el Cliente deberá garantizar condiciones adecuadas de seguridad física y protección radiológica durante la ejecución o resguardo temporal del equipo:',
+            'seguridad_radiologica_puntos' => [
+                '1. Mantener el perímetro despejado de personal ajeno durante las mediciones en campo.',
+                '2. En caso de resguardo temporal en obra, asignar un espacio seguro con control de llaves y señalización radiológica.',
+            ],
+            'seguridad_radiologica_cierre' => 'El equipo debe ser utilizado únicamente en el proyecto para el cual ha sido contratado.',
+        ];
+    }
+
+    /**
+     * Vincula automáticamente los ensayos del anexo con el catálogo activo de productos (`productos`),
+     * enriqueciendo cada ítem con `id_producto`, `codigo_servicio` y `norma_astm` cuando existe coincidencia.
+     *
+     * @param array<string, mixed> $anexo
+     * @param array<int, array<string, mixed>> $productos
+     * @return array<string, mixed>
+     */
+    public static function vincularEnsayosConCatalogo(array $anexo, array $productos): array
+    {
+        if (empty($anexo['ensayos']) || !is_array($anexo['ensayos']) || empty($productos)) {
+            return $anexo;
+        }
+
+        $indexById = [];
+        $indexNombre = [];
+        $prodsNorm = [];
+        foreach ($productos as $p) {
+            if (!is_array($p) || empty($p['id'])) {
+                continue;
+            }
+            $idP = (int)$p['id'];
+            $indexById[$idP] = $p;
+            $nc = self::normalizarClaveBusqueda((string)($p['nombre_comercial'] ?? ''));
+            $es = self::normalizarClaveBusqueda((string)($p['ensayo_servicio'] ?? ''));
+            if ($nc !== '' && !isset($indexNombre[$nc])) {
+                $indexNombre[$nc] = $p;
+            }
+            if ($es !== '' && !isset($indexNombre[$es])) {
+                $indexNombre[$es] = $p;
+            }
+            $prodsNorm[] = [
+                'prod' => $p,
+                'nc' => $nc,
+                'es' => $es,
+                'norma' => self::normalizarClaveBusqueda((string)($p['norma_astm'] ?? '')),
+            ];
+        }
+
+        foreach ($anexo['ensayos'] as &$ens) {
+            if (!is_array($ens)) {
+                continue;
+            }
+            $idActual = !empty($ens['id_producto']) ? (int)$ens['id_producto'] : 0;
+            $prodMatch = ($idActual > 0 && isset($indexById[$idActual])) ? $indexById[$idActual] : null;
+
+            if ($prodMatch === null) {
+                $ensNorm = self::normalizarClaveBusqueda((string)($ens['ensayo'] ?? ''));
+                if ($ensNorm !== '') {
+                    $prodMatch = $indexNombre[$ensNorm] ?? null;
+                    if ($prodMatch === null) {
+                        $astmTokens = [];
+                        if (preg_match_all('/astm\s+[a-z]\s*\d+/i', $ensNorm, $mAstm)) {
+                            foreach ($mAstm[0] as $tok) {
+                                $astmTokens[] = (string)preg_replace('/\s+/', ' ', strtolower(trim($tok)));
+                            }
+                        }
+                        $mejorScore = 0;
+                        foreach ($prodsNorm as $pn) {
+                            $score = 0;
+                            if ($pn['nc'] !== '' && (str_contains($pn['nc'], $ensNorm) || str_contains($ensNorm, $pn['nc']))) {
+                                $score += 100;
+                            }
+                            foreach ($astmTokens as $tk) {
+                                $tkCompact = str_replace(' ', '', $tk);
+                                $hay = str_replace(' ', '', $pn['nc'] . ' ' . $pn['norma']);
+                                if ($tkCompact !== '' && str_contains($hay, $tkCompact)) {
+                                    $score += 40;
+                                }
+                            }
+                            if (str_contains($pn['nc'], 'considerando') || str_contains($pn['nc'], 'laboratorio por dia') || str_contains($pn['nc'], 'laboratorio puntual')) {
+                                $score -= 50;
+                            }
+                            if ($score > $mejorScore) {
+                                $mejorScore = $score;
+                                $prodMatch = $pn['prod'];
+                            }
+                        }
+                        if ($mejorScore < 40) {
+                            $prodMatch = null;
+                        }
+                    }
+                }
+            }
+
+            if ($prodMatch !== null) {
+                $ens['id_producto'] = (int)$prodMatch['id'];
+                if (empty($ens['codigo_servicio']) && !empty($prodMatch['codigo_servicio'])) {
+                    $ens['codigo_servicio'] = trim((string)$prodMatch['codigo_servicio']);
+                }
+                if (empty($ens['norma_astm']) && !empty($prodMatch['norma_astm'])) {
+                    $ens['norma_astm'] = trim((string)$prodMatch['norma_astm']);
+                }
+                if (empty($ens['categoria']) && !empty($prodMatch['matriz_tipo'])) {
+                    $ens['categoria'] = trim((string)$prodMatch['matriz_tipo']);
+                }
+            }
+        }
+        unset($ens);
+
+        return $anexo;
+    }
+
+    public static function esAnexoPuntualJson(?string $raw): bool
+    {
+        if ($raw === null) {
+            return false;
+        }
+        $trim = trim($raw);
+        if ($trim === '' || $trim[0] !== '{') {
+            return false;
+        }
+        $dec = json_decode($trim, true);
+        if (!is_array($dec)) {
+            return false;
+        }
+        $tipo = (string)($dec['tipo'] ?? '');
+        return $tipo === self::TIPO_ANEXO_PUNTUAL
+            || ($tipo === self::TIPO_ANEXO && (($dec['modalidad'] ?? '') === 'puntual'));
+    }
+
     public static function esAnexoMensualJson(?string $raw): bool
     {
         if ($raw === null) {
@@ -311,17 +488,20 @@ class AnexoServicioMensualServicio
             return false;
         }
         $dec = json_decode($trim, true);
-        return is_array($dec) && ($dec['tipo'] ?? '') === self::TIPO_ANEXO;
+        return is_array($dec) && in_array(($dec['tipo'] ?? ''), [self::TIPO_ANEXO, self::TIPO_ANEXO_PUNTUAL], true);
     }
 
     /**
-     * Decodifica el JSON del Anexo Mensual o devuelve la plantilla por defecto.
+     * Decodifica el JSON del Anexo Técnico (Mensual o Puntual) o devuelve la plantilla por defecto según modalidad.
      *
      * @return array<string, mixed>
      */
-    public static function decodificar(?string $raw): array
+    public static function decodificar(?string $raw, bool $esMensual = true): array
     {
-        $def = self::plantillaPorDefecto();
+        $esPuntualRaw = self::esAnexoPuntualJson($raw);
+        $def = ($esPuntualRaw || !$esMensual)
+            ? self::plantillaPorDefectoPuntual()
+            : self::plantillaPorDefecto();
         if (!self::esAnexoMensualJson($raw)) {
             return $def;
         }
@@ -333,15 +513,23 @@ class AnexoServicioMensualServicio
     }
 
     /**
-     * Construye la estructura normalizada del Anexo Mensual desde los campos POST del formulario.
+     * Construye la estructura normalizada del Anexo Técnico (Mensual o Puntual) desde los campos POST del formulario.
      *
      * @param array<string, mixed> $datos
      * @return array<string, mixed>
      */
-    public static function construirDesdePost(array $datos): array
+    public static function construirDesdePost(array $datos, ?bool $esMensual = null): array
     {
-        $def = self::plantillaPorDefecto();
         $am = isset($datos['anexo_mensual']) && is_array($datos['anexo_mensual']) ? $datos['anexo_mensual'] : [];
+        if ($esMensual === null) {
+            if (array_key_exists('es_mensual', $datos)) {
+                $rawM = $datos['es_mensual'];
+                $esMensual = ($rawM === 1 || $rawM === '1' || $rawM === 'on' || $rawM === true);
+            } else {
+                $esMensual = (($am['modalidad'] ?? 'mensual') !== 'puntual');
+            }
+        }
+        $def = $esMensual ? self::plantillaPorDefecto() : self::plantillaPorDefectoPuntual();
         if (empty($am)) {
             return $def;
         }
@@ -355,42 +543,64 @@ class AnexoServicioMensualServicio
         $radIntro = trim((string)($am['seguridad_radiologica_intro'] ?? $def['seguridad_radiologica_intro']));
         $radCierre = trim((string)($am['seguridad_radiologica_cierre'] ?? $def['seguridad_radiologica_cierre']));
 
-        // Condiciones (pares etiqueta/valor)
+        // Condiciones (pares etiqueta/valor) — iterando por claves reales para soportar eliminaciones intermedias
         $condiciones = [];
         $condLabels = is_array($am['cond_label'] ?? null) ? $am['cond_label'] : [];
         $condValores = is_array($am['cond_valor'] ?? null) ? $am['cond_valor'] : [];
-        $maxC = max(count($condLabels), count($condValores));
-        for ($i = 0; $i < $maxC; $i++) {
-            $lbl = trim((string)($condLabels[$i] ?? ''));
-            $val = trim((string)($condValores[$i] ?? ''));
+        $keysC = array_values(array_unique(array_merge(array_keys($condLabels), array_keys($condValores))));
+        foreach ($keysC as $kc) {
+            $lbl = trim((string)($condLabels[$kc] ?? ''));
+            $val = trim((string)($condValores[$kc] ?? ''));
             if ($lbl !== '' || $val !== '') {
                 $condiciones[] = ['label' => $lbl, 'valor' => $val];
             }
         }
-        if (empty($condiciones)) {
+        if (empty($condiciones) && empty($am['condiciones_presente'])) {
             $condiciones = $def['condiciones'];
         }
 
-        // Ensayos incluidos
+        // Ensayos / Productos incluidos (soporta id_producto del catálogo y claves no contiguas tras agregar/quitar)
         $ensayos = [];
         $ensCats = is_array($am['ensayo_categoria'] ?? null) ? $am['ensayo_categoria'] : [];
         $ensNoms = is_array($am['ensayo_nombre'] ?? null) ? $am['ensayo_nombre'] : [];
         $ensActivos = is_array($am['ensayo_incluido'] ?? null) ? $am['ensayo_incluido'] : [];
-        $maxE = max(count($ensCats), count($ensNoms));
-        for ($i = 0; $i < $maxE; $i++) {
-            $cat = trim((string)($ensCats[$i] ?? ''));
-            $nom = trim((string)($ensNoms[$i] ?? ''));
+        $ensProdIds = is_array($am['ensayo_id_producto'] ?? null) ? $am['ensayo_id_producto'] : [];
+        $ensCodigos = is_array($am['ensayo_codigo'] ?? null) ? $am['ensayo_codigo'] : [];
+        $ensNormas = is_array($am['ensayo_norma'] ?? null) ? $am['ensayo_norma'] : [];
+        $keysE = array_values(array_unique(array_merge(
+            array_keys($ensCats),
+            array_keys($ensNoms),
+            array_keys($ensProdIds)
+        )));
+        foreach ($keysE as $ke) {
+            $cat = trim((string)($ensCats[$ke] ?? ''));
+            $nom = trim((string)($ensNoms[$ke] ?? ''));
             if ($cat === '' && $nom === '') {
                 continue;
             }
-            $activo = !empty($ensActivos[$i]) && (string)$ensActivos[$i] !== '0';
-            $ensayos[] = [
+            $activo = !array_key_exists($ke, $ensActivos)
+                ? true
+                : (!empty($ensActivos[$ke]) && (string)$ensActivos[$ke] !== '0');
+            $prodId = !empty($ensProdIds[$ke]) ? (int)$ensProdIds[$ke] : 0;
+            $cod = trim((string)($ensCodigos[$ke] ?? ''));
+            $nor = trim((string)($ensNormas[$ke] ?? ''));
+            $item = [
                 'categoria' => $cat !== '' ? $cat : 'General',
                 'ensayo' => $nom,
                 'incluido' => $activo,
             ];
+            if ($prodId > 0) {
+                $item['id_producto'] = $prodId;
+            }
+            if ($cod !== '') {
+                $item['codigo_servicio'] = $cod;
+            }
+            if ($nor !== '') {
+                $item['norma_astm'] = $nor;
+            }
+            $ensayos[] = $item;
         }
-        if (empty($ensayos)) {
+        if (empty($ensayos) && empty($am['ensayos_presente']) && $esMensual) {
             $ensayos = $def['ensayos'];
         }
 
@@ -410,7 +620,8 @@ class AnexoServicioMensualServicio
         }
 
         return [
-            'tipo' => self::TIPO_ANEXO,
+            'tipo' => $esMensual ? self::TIPO_ANEXO : self::TIPO_ANEXO_PUNTUAL,
+            'modalidad' => $esMensual ? 'mensual' : 'puntual',
             'titulo' => $titulo !== '' ? $titulo : $def['titulo'],
             'descripcion_servicio' => $desc !== '' ? $desc : $def['descripcion_servicio'],
             'condiciones' => $condiciones,
@@ -430,7 +641,10 @@ class AnexoServicioMensualServicio
      */
     public static function codificar(array $anexo): string
     {
-        $anexo['tipo'] = self::TIPO_ANEXO;
+        $esPuntual = (($anexo['modalidad'] ?? '') === 'puntual')
+            || (($anexo['tipo'] ?? '') === self::TIPO_ANEXO_PUNTUAL);
+        $anexo['tipo'] = $esPuntual ? self::TIPO_ANEXO_PUNTUAL : self::TIPO_ANEXO;
+        $anexo['modalidad'] = $esPuntual ? 'puntual' : 'mensual';
         return (string)json_encode($anexo, JSON_UNESCAPED_UNICODE);
     }
 
@@ -576,12 +790,12 @@ class AnexoServicioMensualServicio
         $html .= '</table>';
 
         // 3. Ensayos incluidos en el servicio
-        $html .= '<div class="anx-mensual-sec">3. Ensayos incluidos en el servicio.</div>';
+        $html .= '<div class="anx-mensual-sec">3. Productos y ensayos incluidos en el servicio.</div>';
         if ($ensIntro !== '') {
             $html .= '<div class="anx-mensual-body"><p>' . nl2br($esc($ensIntro)) . '</p></div>';
         }
         $html .= '<table class="anx-mensual-table">';
-        $html .= '<thead><tr><th class="anx-mensual-num">N.º</th><th class="anx-mensual-cat">Categoría</th><th>Ensayo incluido.</th></tr></thead>';
+        $html .= '<thead><tr><th class="anx-mensual-num">N.º</th><th class="anx-mensual-cat">Categoría</th><th>Producto / Ensayo incluido.</th></tr></thead>';
         $html .= '<tbody>';
         $n = 1;
         foreach ($ensayosIncluidos as $ens) {
@@ -595,6 +809,9 @@ class AnexoServicioMensualServicio
             $html .= '<td class="anx-mensual-cat">' . $esc($cat) . '</td>';
             $html .= '<td>' . $esc($nom) . '</td>';
             $html .= '</tr>';
+        }
+        if ($n === 1) {
+            $html .= '<tr><td colspan="3" style="text-align:center; color:#64748b;">Según detalle de productos y servicios de la oferta económica.</td></tr>';
         }
         $html .= '</tbody></table>';
 
@@ -650,7 +867,7 @@ class AnexoServicioMensualServicio
             if (!$incluir) {
                 return '';
             }
-            $anexo = self::decodificar($raw);
+            $anexo = self::decodificar($raw, $esMensual);
             return '<style>' . self::renderEstilos($esPdf) . '</style>' . self::renderHtml($anexo, $esPdf);
         }
 

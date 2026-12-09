@@ -6,6 +6,7 @@ use Cycsa\Nucleo\ControladorBase;
 use Cycsa\Nucleo\Peticion;
 use Cycsa\Nucleo\Respuesta;
 use Cycsa\Modulos\Operaciones\Modelos\OperacionModelo;
+use Cycsa\Modulos\Operaciones\Servicios\LotesProximosEnsayoServicio;
 use Cycsa\Modulos\Operaciones\Modelos\CierreOperacionLims;
 use Cycsa\Nucleo\Conexion;
 use Cycsa\Modulos\Operaciones\Servicios\InformeLaboratorioServicio;
@@ -20,11 +21,15 @@ class OperacionesControlador extends ControladorBase {
         }
     }
 
-    private function verificarPermiso(Respuesta $respuesta, string $accion = 'ver'): void {
+    private function verificarPermiso(Respuesta $respuesta, string $accion = 'ver'): bool {
         if (!tienePermiso('operaciones', $accion)) {
             $respuesta->redirigir('/Cycsa/publico/panel');
-            exit;
+            if (!defined('PHPUNIT_RUNNING')) {
+                exit;
+            }
+            return false;
         }
+        return true;
     }
 
     /**
@@ -36,13 +41,10 @@ class OperacionesControlador extends ControladorBase {
             $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
             return;
         }
-        // Acceso al módulo Operaciones bloqueado para todos los usuarios: canalizar exclusivamente a Laboratorio.
-        if (tienePermiso('laboratorio', 'ver')) {
-            $respuesta->redirigir('/Cycsa/publico/laboratorio');
-        } else {
-            $respuesta->redirigir('/Cycsa/publico/panel');
+        // Acceso al módulo Operaciones protegido por RBAC (técnicos ciegos ya fueron canalizados arriba)
+        if (!$this->verificarPermiso($respuesta, 'ver')) {
+            return;
         }
-        return;
 
         $modelo = new OperacionModelo();
         $busqueda = $_GET['q'] ?? '';
@@ -66,6 +68,7 @@ class OperacionesControlador extends ControladorBase {
         $conteosTabs = $modelo->obtenerConteosTabsOS();
         
         $db = Conexion::obtenerInstancia();
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
         $stmtCxcCodes = $db->query("SELECT * FROM cuentas_por_cobrar");
         $cxcRecords = $stmtCxcCodes->fetchAll(PDO::FETCH_ASSOC);
         $cxcMap = [];
@@ -82,6 +85,20 @@ class OperacionesControlador extends ControladorBase {
             'informes' => 0,
         ];
 
+        $solicitudesRecepcionRevision = [];
+        $solicitudesCapturaRevision = [];
+        $solicitudesDevueltas = [];
+        $solicitudesAprobadas = [];
+
+        // Mapa de usuarios para mostrar quién envió a revisión
+        $mapaUsuarios = [];
+        try {
+            foreach ($db->query("SELECT id, nombre FROM usuarios")->fetchAll(PDO::FETCH_ASSOC) as $uRow) {
+                $mapaUsuarios[(int)$uRow['id']] = (string)($uRow['nombre'] ?? '');
+            }
+        } catch (\Throwable $e) {
+        }
+
         foreach ($ordenesActivas as &$o) {
             $o = $this->enriquecerOrdenBaseOperacion($db, $modelo, $o, $cxcMap);
             $o = array_merge($o, $this->construirStepperDeterministicoOS($db, $o, $o['items'], $o['hojas_solicitud']));
@@ -96,8 +113,257 @@ class OperacionesControlador extends ControladorBase {
             if (empty($o['tecnico_100'])) {
                 $conteoEnsayosPendientes++;
             }
+
+            $idOSIt = (int)($o['id'] ?? 0);
+            $codigoOSIt = (string)($o['codigo_os'] ?? ('O/S #' . $idOSIt));
+            $clienteOSIt = (string)($o['cliente_nombre'] ?? '');
+            $proyectoOSIt = (string)($o['nombre_proyecto'] ?? '');
+
+            // Mapear estado de revisión de recepción por hoja de esta O/S
+            $hojasOS = is_array($o['hojas_solicitud'] ?? null) ? $o['hojas_solicitud'] : [];
+            $estadoRecPorHoja = [];
+            foreach ($hojasOS as $hsRow) {
+                $hid = (int)($hsRow['id'] ?? 0);
+                if ($hid <= 0) continue;
+                $estRec = obtenerEstadoRevisionRecepcionHoja($hsRow);
+                $estadoRecPorHoja[$hid] = $estRec;
+
+                $mArrHs = json_decode((string)($hsRow['muestras_json'] ?? '[]'), true) ?: [];
+                $cantMuestrasHs = count($mArrHs);
+                $enviadoPorNom = !empty($hsRow['enviado_revision_recepcion_por'])
+                    ? ($mapaUsuarios[(int)$hsRow['enviado_revision_recepcion_por']] ?? 'Recepción')
+                    : (string)($hsRow['nombre_recibe_cycsa'] ?? 'Recepción');
+
+                $entryHoja = [
+                    'tipo' => 'recepcion',
+                    'id_os' => $idOSIt,
+                    'codigo_os' => $codigoOSIt,
+                    'cliente_nombre' => $clienteOSIt,
+                    'nombre_proyecto' => $proyectoOSIt,
+                    'id_hoja' => $hid,
+                    'numero_registro' => (string)($hsRow['numero_registro'] ?? ('#' . $hid)),
+                    'descripcion' => (string)($hsRow['descripcion_ensayo'] ?? 'Hoja RT-FM-13 Multi-muestra'),
+                    'total_muestras' => $cantMuestrasHs,
+                    'estado_recepcion' => $estRec,
+                    'enviado_por' => $enviadoPorNom,
+                    'fecha_envio' => (string)($hsRow['fecha_envio_revision_recepcion'] ?? ($hsRow['fecha_hora_llegada_laboratorio'] ?? '')),
+                    'fecha_aprobacion' => (string)($hsRow['fecha_aprobacion_recepcion'] ?? ($hsRow['fecha_recepcion_completa'] ?? '')),
+                    'motivo_devolucion' => (string)($hsRow['motivo_devolucion_recepcion'] ?? ''),
+                    'nota_aprobacion' => (string)($hsRow['nota_aprobacion_recepcion'] ?? ''),
+                ];
+
+                if ($estRec === 'en_revision') {
+                    $solicitudesRecepcionRevision[] = $entryHoja;
+                } elseif ($estRec === 'devuelta') {
+                    $solicitudesDevueltas[] = $entryHoja;
+                }
+            }
+
+            // Pre-calcular mapa de ensayos válidos por Hoja (para detectar y organizar Multi-ensayos)
+            $itemsOS = is_array($o['items'] ?? null) ? $o['items'] : [];
+            $resumenEnsayosPorHoja = [];
+            foreach ($itemsOS as $itPre) {
+                if (!is_array($itPre)) continue;
+                if (array_key_exists('permitido', $itPre) && (int)$itPre['permitido'] !== 1) continue;
+                if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($itPre)) continue;
+                $hidPre = (int)($itPre['id_hoja'] ?? 0);
+                $kPre = $hidPre > 0 ? ('h_' . $hidPre) : ('os_' . $idOSIt);
+                if (!isset($resumenEnsayosPorHoja[$kPre])) {
+                    $resumenEnsayosPorHoja[$kPre] = ['total' => 0, 'aprobados' => 0, 'en_revision' => 0, 'devueltos' => 0, 'nombres' => [], 'primer_id_detalle' => 0];
+                }
+                $resumenEnsayosPorHoja[$kPre]['total']++;
+                if ((int)$resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] <= 0 && (int)($itPre['id'] ?? 0) > 0) {
+                    $resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] = (int)$itPre['id'];
+                }
+                $nomPre = trim((string)($itPre['descripcion_ensayo'] ?? ($itPre['nombre_comercial'] ?? 'Ensayo técnico')));
+                if ($nomPre !== '' && !in_array($nomPre, $resumenEnsayosPorHoja[$kPre]['nombres'], true)) {
+                    $resumenEnsayosPorHoja[$kPre]['nombres'][] = $nomPre;
+                }
+                $revPre = (isset($itPre['revision_info']) && is_array($itPre['revision_info']))
+                    ? $itPre['revision_info']
+                    : (function_exists('obtenerEstadoRevisionMatriz') ? obtenerEstadoRevisionMatriz($itPre['resultados_json'] ?? null) : ['estado' => 'pendiente']);
+                $estPre = (string)($revPre['estado'] ?? 'pendiente');
+                if ($estPre === 'aprobada') {
+                    $resumenEnsayosPorHoja[$kPre]['aprobados']++;
+                } elseif ($estPre === 'en_revision') {
+                    $resumenEnsayosPorHoja[$kPre]['en_revision']++;
+                } elseif ($estPre === 'devuelta') {
+                    $resumenEnsayosPorHoja[$kPre]['devueltos']++;
+                }
+            }
+
+            // Enriquecer solicitudes de Recepción de esta O/S con detección multi-ensayo
+            foreach ($solicitudesRecepcionRevision as &$srEnr) {
+                if ((int)$srEnr['id_os'] !== $idOSIt) continue;
+                $kSr = ((int)$srEnr['id_hoja'] > 0) ? ('h_' . (int)$srEnr['id_hoja']) : ('os_' . $idOSIt);
+                $infoSr = $resumenEnsayosPorHoja[$kSr] ?? ['total' => 1, 'nombres' => []];
+                $srEnr['total_ensayos_hoja'] = (int)$infoSr['total'];
+                $srEnr['es_multi_ensayo'] = ((int)$infoSr['total'] > 1);
+                $srEnr['ensayos_nombres'] = $infoSr['nombres'];
+                $srEnr['id_detalle_principal'] = (int)($infoSr['primer_id_detalle'] ?? 0);
+            }
+            unset($srEnr);
+
+            // Revisar matrices de Captura Técnica de esta O/S
+            $totalItemsValidos = 0;
+            $itemsAprobadosOS = 0;
+            foreach ($itemsOS as $it) {
+                if (!is_array($it)) continue;
+                if (array_key_exists('permitido', $it) && (int)$it['permitido'] !== 1) continue;
+                if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($it)) continue;
+                $totalItemsValidos++;
+
+                $idDetIt = (int)($it['id_detalle'] ?? ($it['id'] ?? 0));
+                $idHojaIt = (int)($it['id_hoja'] ?? 0);
+                $kHojaIt = $idHojaIt > 0 ? ('h_' . $idHojaIt) : ('os_' . $idOSIt);
+                $resHIt = $resumenEnsayosPorHoja[$kHojaIt] ?? ['total' => 1, 'aprobados' => 0, 'en_revision' => 0, 'devueltos' => 0, 'nombres' => []];
+                $revIt = (isset($it['revision_info']) && is_array($it['revision_info']))
+                    ? $it['revision_info']
+                    : (function_exists('obtenerEstadoRevisionMatriz') ? obtenerEstadoRevisionMatriz($it['resultados_json'] ?? null) : ['estado' => 'pendiente']);
+                $estMat = (string)($revIt['estado'] ?? 'pendiente');
+                $estRecHojaIt = $idHojaIt > 0 ? ($estadoRecPorHoja[$idHojaIt] ?? 'borrador') : (!empty($o['recepcion_completa_os']) ? 'aprobada' : 'borrador');
+                $ccInfoIt = function_exists('obtenerEstadoControlCalidadMatriz')
+                    ? obtenerEstadoControlCalidadMatriz($it['resultados_json'] ?? null)
+                    : ['puede_aprobar' => true, 'total_replicas' => 0, 'motivo_bloqueo' => ''];
+
+                $decodedIt = is_string($it['resultados_json'] ?? null) ? (json_decode((string)$it['resultados_json'], true) ?: []) : [];
+                $revRawIt = is_array($decodedIt['revision'] ?? null) ? $decodedIt['revision'] : [];
+
+                $entryMat = [
+                    'tipo' => 'captura',
+                    'id_os' => $idOSIt,
+                    'codigo_os' => $codigoOSIt,
+                    'cliente_nombre' => $clienteOSIt,
+                    'nombre_proyecto' => $proyectoOSIt,
+                    'id_hoja' => $idHojaIt,
+                    'id_detalle' => $idDetIt,
+                    'numero_registro' => (string)($it['hoja_numero_registro'] ?? ($idHojaIt > 0 ? ('#' . $idHojaIt) : '--')),
+                    'descripcion' => (string)($it['descripcion_ensayo'] ?? ($it['nombre_comercial'] ?? 'Ensayo técnico')),
+                    'codigo_servicio' => (string)($it['codigo_servicio'] ?? ''),
+                    'es_compactacion' => (function_exists('esItemCompactacion') && esItemCompactacion($it)),
+                    'total_ensayos_hoja' => (int)$resHIt['total'],
+                    'aprobados_hoja' => (int)$resHIt['aprobados'],
+                    'en_revision_hoja' => (int)$resHIt['en_revision'],
+                    'devueltos_hoja' => (int)$resHIt['devueltos'],
+                    'es_multi_ensayo' => ((int)$resHIt['total'] > 1),
+                    'estado_matriz' => $estMat,
+                    'estado_recepcion' => $estRecHojaIt,
+                    'enviado_por' => (string)($revRawIt['usuario_envio'] ?? ($decodedIt['usuario_captura_nombre'] ?? 'Técnico Laboratorio')),
+                    'fecha_envio' => (string)($revRawIt['fecha_envio_revision'] ?? ($revRawIt['fecha_revision'] ?? '')),
+                    'fecha_aprobacion' => (string)($revRawIt['fecha_aprobacion'] ?? ''),
+                    'motivo_devolucion' => (string)($revRawIt['motivo_devolucion'] ?? ''),
+                    'cc_puede_aprobar' => !empty($ccInfoIt['puede_aprobar']),
+                    'cc_motivo_bloqueo' => (string)($ccInfoIt['motivo_bloqueo'] ?? ''),
+                    'cc_total_replicas' => (int)($ccInfoIt['total_replicas'] ?? 0),
+                ];
+
+                $esCompIt = !empty($entryMat['es_compactacion']);
+                if ($esCompIt) {
+                    // En Compactación el técnico no rellena datos en Captura Técnica;
+                    // en Operaciones únicamente se visualizan los datos provenientes de Recepción/Campo.
+                    if ($estRecHojaIt === 'aprobada' || $estMat === 'aprobada') {
+                        $entryMat['estado_matriz'] = 'aprobada';
+                        $itemsAprobadosOS++;
+                        $solicitudesAprobadas[] = $entryMat;
+                    }
+                } elseif ($estMat === 'en_revision') {
+                    $solicitudesCapturaRevision[] = $entryMat;
+                } elseif ($estMat === 'devuelta') {
+                    $solicitudesDevueltas[] = $entryMat;
+                } elseif ($estMat === 'aprobada') {
+                    $itemsAprobadosOS++;
+                    $solicitudesAprobadas[] = $entryMat;
+                }
+            }
         }
         unset($o);
+
+        // Incluir hojas cuya Recepción ya fue aprobada (aunque Captura Técnica siga en curso) en la pestaña Aprobadas / Laboratorio
+        $clavesAprobYa = [];
+        foreach ($solicitudesAprobadas as $sa) {
+            $clavesAprobYa[$sa['id_os'] . ':' . $sa['id_hoja'] . ':' . ($sa['id_detalle'] ?? 0)] = true;
+        }
+        foreach ($ordenesActivas as $oApr) {
+            $hojasApr = is_array($oApr['hojas_solicitud'] ?? null) ? $oApr['hojas_solicitud'] : [];
+            foreach ($hojasApr as $hsApr) {
+                $hidApr = (int)($hsApr['id'] ?? 0);
+                if ($hidApr <= 0) continue;
+                if (obtenerEstadoRevisionRecepcionHoja($hsApr) !== 'aprobada') continue;
+                $yaEnMatriz = false;
+                foreach ($solicitudesAprobadas as $sa) {
+                    if ((int)$sa['id_hoja'] === $hidApr) {
+                        $yaEnMatriz = true;
+                        break;
+                    }
+                }
+                if (!$yaEnMatriz) {
+                    $solicitudesAprobadas[] = [
+                        'tipo' => 'recepcion_aprobada',
+                        'id_os' => (int)$oApr['id'],
+                        'codigo_os' => (string)($oApr['codigo_os'] ?? ''),
+                        'cliente_nombre' => (string)($oApr['cliente_nombre'] ?? ''),
+                        'nombre_proyecto' => (string)($oApr['nombre_proyecto'] ?? ''),
+                        'id_hoja' => $hidApr,
+                        'id_detalle' => (int)($hsApr['id_detalle_cotizacion'] ?? 0),
+                        'numero_registro' => (string)($hsApr['numero_registro'] ?? ('#' . $hidApr)),
+                        'descripcion' => (string)($hsApr['descripcion_ensayo'] ?? 'Hoja RT-FM-13'),
+                        'codigo_servicio' => '',
+                        'estado_matriz' => 'pendiente',
+                        'estado_recepcion' => 'aprobada',
+                        'enviado_por' => '',
+                        'fecha_envio' => (string)($hsApr['fecha_envio_revision_recepcion'] ?? ''),
+                        'fecha_aprobacion' => (string)($hsApr['fecha_aprobacion_recepcion'] ?? ($hsApr['fecha_recepcion_completa'] ?? '')),
+                        'motivo_devolucion' => '',
+                        'cc_puede_aprobar' => true,
+                        'cc_motivo_bloqueo' => '',
+                        'cc_total_replicas' => 0,
+                    ];
+                }
+            }
+        }
+
+        // Lotes próximos a ensayar (calculados según los días capturados por Recepción: 7, 14, 28, 56 días)
+        $periodoProximosParam = strtolower(trim((string)($_GET['periodo'] ?? '')));
+        $periodoProximosSolicitado = in_array($periodoProximosParam, ['vencidas', '7', '14', '28', '56', 'todos'], true)
+            ? $periodoProximosParam
+            : '7';
+        $resProximosOp = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+            'periodo' => $periodoProximosSolicitado,
+            'busqueda' => $busqueda,
+            'incluir_ensayados' => false,
+            'modo_ciego' => false,
+        ]);
+        if ($periodoProximosParam === '' && empty($resProximosOp['lotes'])) {
+            foreach (['14', '28', '56', 'todos'] as $pFallback) {
+                if ((int)($resProximosOp['conteos_periodos'][$pFallback] ?? 0) > 0) {
+                    $resProximosOp = LotesProximosEnsayoServicio::obtenerLotesProximosDesdeBD($db, [
+                        'periodo' => $pFallback,
+                        'busqueda' => $busqueda,
+                        'incluir_ensayados' => false,
+                        'modo_ciego' => false,
+                    ]);
+                    break;
+                }
+            }
+        }
+
+        // Vista activa del Centro de Visualizaciones, Revisión y Aprobación (paso final)
+        $vistaActiva = trim((string)($_GET['vista'] ?? ''));
+        if (!in_array($vistaActiva, ['proximos', 'revisiones', 'recepcion_revision', 'captura_revision', 'devueltas', 'aprobadas', 'todas'], true)) {
+            if (!empty($_GET['periodo'])) {
+                $vistaActiva = 'proximos';
+            } elseif (!empty($_GET['bandeja']) || !empty($_GET['tab']) || $busqueda !== '') {
+                $vistaActiva = 'todas';
+            } elseif (!empty($solicitudesRecepcionRevision) || !empty($solicitudesCapturaRevision)) {
+                $vistaActiva = 'revisiones';
+            } elseif (!empty($solicitudesDevueltas)) {
+                $vistaActiva = 'devueltas';
+            } elseif (!empty($resProximosOp['lotes'])) {
+                $vistaActiva = 'proximos';
+            } else {
+                $vistaActiva = 'revisiones';
+            }
+        }
 
         $conteosTabs['ensayos'] = $conteoEnsayosPendientes;
 
@@ -111,9 +377,18 @@ class OperacionesControlador extends ControladorBase {
         $bitacora_logs = obtenerBitacoraModulo('operaciones');
 
         $this->renderizar('operaciones/vistas/index', [
-            'titulo' => 'Operaciones LIMS - Cycsa',
+            'titulo' => 'Operaciones · Visualizaciones, Próximos y Aprobación LIMS - Cycsa',
             'cotizaciones' => $cotizacionesParaOS,
             'ordenes' => $ordenesActivas,
+            'vistaActiva' => $vistaActiva,
+            'lotesProximosEnsayo' => $resProximosOp['lotes'] ?? [],
+            'conteosPeriodosProximos' => $resProximosOp['conteos_periodos'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'muestrasPorPeriodoProximos' => $resProximosOp['muestras_por_periodo'] ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0],
+            'periodoProximosActivo' => $resProximosOp['periodo_activo'] ?? '7',
+            'solicitudesRecepcionRevision' => $solicitudesRecepcionRevision,
+            'solicitudesCapturaRevision' => $solicitudesCapturaRevision,
+            'solicitudesDevueltas' => $solicitudesDevueltas,
+            'solicitudesAprobadas' => $solicitudesAprobadas,
             'busqueda' => $busqueda,
             'tabActiva' => $tabActiva,
             'bandejaActiva' => $bandejaActiva,
@@ -1151,6 +1426,7 @@ class OperacionesControlador extends ControladorBase {
             'titulo' => 'Hoja de Solicitud de Servicio CYCSA-RT-FM-13',
             'os' => $os,
             'hoja' => $hoja,
+            'detalles' => $detalles,
             'tecnicos' => $tecnicos,
             'siguienteConsecutivo' => $siguienteConsecutivo,
             'prefijoMuestraOS' => $prefijoMuestraOS,
@@ -1559,13 +1835,9 @@ class OperacionesControlador extends ControladorBase {
             $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
             return;
         }
-        // Acceso al módulo Operaciones bloqueado para todos los usuarios: canalizar exclusivamente a Laboratorio.
-        if (tienePermiso('laboratorio', 'ver')) {
-            $respuesta->redirigir('/Cycsa/publico/laboratorio');
-        } else {
-            $respuesta->redirigir('/Cycsa/publico/panel');
+        if (!$this->verificarPermiso($respuesta, 'ver')) {
+            return;
         }
-        return;
 
         $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
         if ($idOS <= 0) {
@@ -2388,6 +2660,8 @@ class OperacionesControlador extends ControladorBase {
         $detalle['observaciones'] = $hoja['observaciones'] ?? ($detalle['observaciones'] ?? '');
         $detalle['id_hoja'] = (int)$hoja['id'];
         $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
+        $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hoja) ? $hoja['es_acreditado'] : null;
+        $detalle['hoja_acreditacion_productos_json'] = $hoja['acreditacion_productos_json'] ?? null;
         $etapaFlujo = !empty($hoja['etapa_flujo']) ? (string)$hoja['etapa_flujo'] : (string)($detalle['etapa_flujo'] ?? 'recepcion_borrador');
         $recepcionCompleta = isset($hoja['recepcion_completa']) ? (int)$hoja['recepcion_completa'] : (int)($detalle['recepcion_completa'] ?? 0);
         $detalle['etapa_flujo'] = $etapaFlujo;
@@ -2421,8 +2695,8 @@ class OperacionesControlador extends ControladorBase {
             }
 
             if (empty($muestrasSeteadas)) {
-                $_SESSION['error'] = 'Para ensayos in situ de la Orden de Servicio ' . ($detalle['codigo_os'] ?? 'O/S') . ', la Hoja de Solicitud (CYCSA-RT-FM-13) debe incluir las muestras o puntos de muestreo asignados a este producto antes de capturar la matriz técnica.';
-                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . (int)$detalle['id_os']);
+                $_SESSION['error'] = 'Para ensayos de compactación, la Hoja de Solicitud (CYCSA-RT-FM-13) debe incluir las muestras o puntos de muestreo asignados a este producto antes de capturar la matriz técnica.';
+                $respuesta->redirigir($modoSoloCapturaTecnica ? '/Cycsa/publico/captura-tecnica' : ('/Cycsa/publico/ordenes-servicio?id_os=' . (int)$detalle['id_os']));
                 return;
             }
         } else {
@@ -2596,6 +2870,69 @@ class OperacionesControlador extends ControladorBase {
         ];
         $esEnsayoRoturaLab = in_array((string)$archivoMd, $formatosRoturaLab, true);
 
+        $totalMuestrasHojaCompletaMatriz = count($muestrasSeteadas);
+        $lotesProximosHojaMatriz = [];
+        $loteProximoActivoMatriz = null;
+        $codigosLoteActivoMatriz = [];
+        if ($idHojaResolv > 0 && !$esCompactacion) {
+            $resLoteMat = LotesProximosEnsayoServicio::resolverLoteActivoDeHoja($db, $idHojaResolv, [
+                'id_detalle' => $idDetalle,
+                'fecha_ensayo' => $_GET['fecha_ensayo'] ?? null,
+                'edad_dias' => $_GET['edad_dias'] ?? null,
+                'lote_parte' => $_GET['lote_parte'] ?? null,
+                'todos' => !empty($_GET['todos']),
+                'incluir_ensayados' => true,
+            ]);
+            $lotesProximosHojaMatriz = $resLoteMat['lotes_hoja'] ?? [];
+            $loteProximoActivoMatriz = $resLoteMat['lote_activo'] ?? null;
+            $codigosLoteSetMat = $resLoteMat['codigos_lote_set'] ?? [];
+            if (!empty($resLoteMat['filtro_activo']) && !empty($codigosLoteSetMat)) {
+                $codigosLoteActivoMatriz = array_values($loteProximoActivoMatriz['codigos_muestras'] ?? []);
+                $muestrasFiltradasMat = array_values(array_filter(
+                    $muestrasSeteadas,
+                    static function (array $ms) use ($codigosLoteSetMat): bool {
+                        $c1 = (string)($ms['codigo_lab'] ?? '');
+                        $c2 = (string)($ms['codigo_campo'] ?? '');
+                        return LotesProximosEnsayoServicio::coincideCodigoConLote($c1, $codigosLoteSetMat)
+                            || ($c2 !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($c2, $codigosLoteSetMat));
+                    }
+                ));
+                if (!empty($muestrasFiltradasMat)) {
+                    $muestrasSeteadas = $muestrasFiltradasMat;
+                    if (isset($decResultados['filas']) && is_array($decResultados['filas'])) {
+                        $decResultados['filas'] = array_values(array_filter(
+                            $decResultados['filas'],
+                            static function ($f) use ($codigosLoteSetMat): bool {
+                                if (!is_array($f)) return false;
+                                $cf = (string)($f['Código laboratorio'] ?? ($f['Codigo laboratorio'] ?? ($f['codigo_lab'] ?? '')));
+                                return $cf !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cf, $codigosLoteSetMat);
+                            }
+                        ));
+                    } elseif (isset($decResultados[0]) && is_array($decResultados[0])) {
+                        $decResultados = array_values(array_filter(
+                            $decResultados,
+                            static function ($f) use ($codigosLoteSetMat): bool {
+                                if (!is_array($f)) return false;
+                                $cf = (string)($f['Código laboratorio'] ?? ($f['Codigo laboratorio'] ?? ($f['codigo_lab'] ?? '')));
+                                return $cf !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cf, $codigosLoteSetMat);
+                            }
+                        ));
+                    }
+                    if (isset($decResultados['captura_tecnica']) && is_array($decResultados['captura_tecnica'])) {
+                        $decResultados['captura_tecnica'] = array_values(array_filter(
+                            $decResultados['captura_tecnica'],
+                            static function ($ctRow) use ($codigosLoteSetMat): bool {
+                                if (!is_array($ctRow)) return false;
+                                $cc = (string)($ctRow['codigo_lab'] ?? '');
+                                return $cc !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cc, $codigosLoteSetMat);
+                            }
+                        ));
+                    }
+                    $detalle['resultados_json'] = json_encode($decResultados, JSON_UNESCAPED_UNICODE);
+                }
+            }
+        }
+
         $hojaTecnicaConfig = \Cycsa\Modulos\Operaciones\Servicios\HojaTecnicaMatrizServicio::obtenerDefinicionPorFormato((string)$archivoMd);
         $capturaTecnicaInicial = \Cycsa\Modulos\Operaciones\Servicios\HojaTecnicaMatrizServicio::hidratarCapturaTecnicaInicial(
             $db,
@@ -2659,8 +2996,65 @@ class OperacionesControlador extends ControladorBase {
             }
         }
 
+        $estadoRevisionRecepcion = obtenerEstadoRevisionRecepcionHoja($hoja);
+        $motivoDevolucionRecepcion = (string)($hoja['motivo_devolucion_recepcion'] ?? '');
+        $notaAprobacionRecepcion = (string)($hoja['nota_aprobacion_recepcion'] ?? '');
+        $estadoAprobacionCompleta = function_exists('verificarAprobacionCompletaParaInformes')
+            ? verificarAprobacionCompletaParaInformes($db, $idHojaResolv, $idDetalle)
+            : ['aprobado' => false, 'recepcion_aprobada' => ($estadoRevisionRecepcion === 'aprobada'), 'captura_aprobada' => false, 'motivo_bloqueo' => ''];
+
+        // Detectar y organizar ensayos hermanos de la misma Hoja / O/S (navegación Multi-ensayo)
+        $ensayosHermanos = [];
+        try {
+            $modeloOpNav = new OperacionModelo();
+            $itemsHermanosRaw = $modeloOpNav->obtenerItemsOS((int)($detalle['id_os'] ?? 0));
+            $itemsFiltradosNav = [];
+            foreach ($itemsHermanosRaw as $itNav) {
+                if (!is_array($itNav)) continue;
+                if (array_key_exists('permitido', $itNav) && (int)$itNav['permitido'] !== 1) continue;
+                if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($itNav)) continue;
+                $itemsFiltradosNav[] = $itNav;
+            }
+            if ($idHojaResolv > 0) {
+                $soloHojaNav = array_values(array_filter(
+                    $itemsFiltradosNav,
+                    static fn(array $x): bool => (int)($x['id_hoja'] ?? 0) === $idHojaResolv
+                ));
+                if (!empty($soloHojaNav)) {
+                    $itemsFiltradosNav = $soloHojaNav;
+                }
+            }
+            $vistosDetNav = [];
+            foreach ($itemsFiltradosNav as $itNav) {
+                $didNav = (int)($itNav['id_detalle'] ?? ($itNav['id'] ?? 0));
+                if ($didNav <= 0 || isset($vistosDetNav[$didNav])) continue;
+                $vistosDetNav[$didNav] = true;
+                $hidNav = (int)($itNav['id_hoja'] ?? $idHojaResolv);
+                $resJsonNav = $itNav['resultados_json'] ?? null;
+                if ($hidNav > 0 && function_exists('obtenerResultadosJsonMatriz')) {
+                    $resJsonNav = obtenerResultadosJsonMatriz($db, $didNav, $hidNav, is_string($resJsonNav) ? $resJsonNav : null);
+                }
+                $revNav = function_exists('obtenerEstadoRevisionMatriz')
+                    ? obtenerEstadoRevisionMatriz($resJsonNav)
+                    : ['estado' => 'pendiente'];
+                $ensayosHermanos[] = [
+                    'id_detalle' => $didNav,
+                    'id_hoja' => $hidNav,
+                    'descripcion_ensayo' => (string)($itNav['descripcion_ensayo'] ?? ($itNav['nombre_comercial'] ?? 'Ensayo técnico')),
+                    'codigo_servicio' => (string)($itNav['codigo_servicio'] ?? ''),
+                    'norma_astm' => (string)($itNav['norma_astm'] ?? ''),
+                    'es_compactacion' => (function_exists('esItemCompactacion') && esItemCompactacion($itNav)),
+                    'estado' => (string)($revNav['estado'] ?? 'pendiente'),
+                    'es_actual' => ($didNav === $idDetalle),
+                    'total_muestras' => max(1, (int)($itNav['cantidad'] ?? 1)),
+                ];
+            }
+        } catch (\Throwable $e) {
+            $ensayosHermanos = [];
+        }
+
         $this->renderizar('operaciones/vistas/captura_matriz', [
-            'titulo' => 'Captura de Matriz Técnica - ' . $detalle['descripcion_ensayo'],
+            'titulo' => 'Revisión y Matriz Técnica - ' . $detalle['descripcion_ensayo'],
             'detalle' => $detalle,
             'idDetalle' => $idDetalle,
             'columnas' => $columnas,
@@ -2679,10 +3073,20 @@ class OperacionesControlador extends ControladorBase {
             'prefijoMuestraOS' => $prefijoMuestraOS,
             'etapaFlujo' => $etapaFlujo,
             'recepcionCompleta' => $recepcionCompleta,
+            'estadoRevisionRecepcion' => $estadoRevisionRecepcion,
+            'motivoDevolucionRecepcion' => $motivoDevolucionRecepcion,
+            'notaAprobacionRecepcion' => $notaAprobacionRecepcion,
+            'estadoAprobacionCompleta' => $estadoAprobacionCompleta,
             'esEnsayoRoturaLab' => $esEnsayoRoturaLab,
+            'esCompactacion' => $esCompactacion,
+            'ensayosHermanos' => $ensayosHermanos,
             'hojaTecnicaConfig' => $hojaTecnicaConfig,
             'capturaTecnicaInicial' => $capturaTecnicaInicial,
             'modoSoloCapturaTecnica' => $modoSoloCapturaTecnica,
+            'loteProximoActivo' => $loteProximoActivoMatriz,
+            'lotesProximosHoja' => $lotesProximosHojaMatriz,
+            'codigosLoteActivo' => $codigosLoteActivoMatriz,
+            'totalMuestrasHojaCompleta' => $totalMuestrasHojaCompletaMatriz,
         ]);
     }
 
@@ -3085,6 +3489,104 @@ class OperacionesControlador extends ControladorBase {
                 ? $decExistente['versiones']
                 : [];
             $versionActual = (int)($decExistente['version_actual'] ?? 1);
+
+            // Fusión segura por lote: si se editó únicamente un lote próximo (ej. 5 muestras de 7 días de una hoja de 16),
+            // preservar intactas en BD todas las demás muestras de los otros lotes (14d, 28d, 56d) tanto en filas como en captura_tecnica.
+            $loteCodigosJsonPost = trim((string)($datos['lote_codigos_json'] ?? ''));
+            if ($loteCodigosJsonPost !== '') {
+                $loteCodigosArr = json_decode($loteCodigosJsonPost, true);
+                $codigosLotePostSet = [];
+                if (is_array($loteCodigosArr)) {
+                    foreach ($loteCodigosArr as $lcItem) {
+                        $lcUp = strtoupper(trim((string)$lcItem));
+                        if ($lcUp !== '') {
+                            $codigosLotePostSet[$lcUp] = true;
+                        }
+                    }
+                }
+                if (!empty($codigosLotePostSet)) {
+                    $enviadasPorCod = [];
+                    $enviadasSinCod = [];
+                    foreach ($filasDecodificadas as $fEnv) {
+                        if (!is_array($fEnv)) continue;
+                        $cEnv = strtoupper(trim((string)($fEnv['Código laboratorio'] ?? ($fEnv['Codigo laboratorio'] ?? ($fEnv['codigo_lab'] ?? '')))));
+                        if ($cEnv !== '') {
+                            $enviadasPorCod[$cEnv] = $fEnv;
+                        } else {
+                            $enviadasSinCod[] = $fEnv;
+                        }
+                    }
+                    $filasFusionadas = [];
+                    $consumidosEnv = [];
+                    foreach ($filasPreviasExistentes as $fPrev) {
+                        if (!is_array($fPrev)) continue;
+                        $cPrev = strtoupper(trim((string)($fPrev['Código laboratorio'] ?? ($fPrev['Codigo laboratorio'] ?? ($fPrev['codigo_lab'] ?? '')))));
+                        $esDelLote = $cPrev !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cPrev, $codigosLotePostSet);
+                        if ($esDelLote) {
+                            if (isset($enviadasPorCod[$cPrev])) {
+                                $filasFusionadas[] = $enviadasPorCod[$cPrev];
+                                $consumidosEnv[$cPrev] = true;
+                            } elseif (!str_ends_with($cPrev, '-CR')) {
+                                $filasFusionadas[] = $fPrev;
+                            }
+                        } else {
+                            $filasFusionadas[] = $fPrev;
+                        }
+                    }
+                    foreach ($enviadasPorCod as $cEnv => $fEnv) {
+                        if (!isset($consumidosEnv[$cEnv])) {
+                            $filasFusionadas[] = $fEnv;
+                        }
+                    }
+                    foreach ($enviadasSinCod as $fSin) {
+                        $filasFusionadas[] = $fSin;
+                    }
+                    $filasDecodificadas = normalizarReplicasMatriz($filasFusionadas);
+
+                    $capturaPrevDb = (isset($decExistente['captura_tecnica']) && is_array($decExistente['captura_tecnica']))
+                        ? $decExistente['captura_tecnica']
+                        : [];
+                    if (!empty($capturaPrevDb) || !empty($capturaTecnicaFinal)) {
+                        $ctEnvPorCod = [];
+                        $ctEnvSinCod = [];
+                        foreach ($capturaTecnicaFinal as $ctEnv) {
+                            if (!is_array($ctEnv)) continue;
+                            $cCt = strtoupper(trim((string)($ctEnv['codigo_lab'] ?? '')));
+                            if ($cCt !== '') {
+                                $ctEnvPorCod[$cCt] = $ctEnv;
+                            } else {
+                                $ctEnvSinCod[] = $ctEnv;
+                            }
+                        }
+                        $ctFusionada = [];
+                        $ctConsumidos = [];
+                        foreach ($capturaPrevDb as $ctPrev) {
+                            if (!is_array($ctPrev)) continue;
+                            $cPrevCt = strtoupper(trim((string)($ctPrev['codigo_lab'] ?? '')));
+                            $esDelLoteCt = $cPrevCt !== '' && LotesProximosEnsayoServicio::coincideCodigoConLote($cPrevCt, $codigosLotePostSet);
+                            if ($esDelLoteCt) {
+                                if (isset($ctEnvPorCod[$cPrevCt])) {
+                                    $ctFusionada[] = $ctEnvPorCod[$cPrevCt];
+                                    $ctConsumidos[$cPrevCt] = true;
+                                } elseif (!str_ends_with($cPrevCt, '-CR')) {
+                                    $ctFusionada[] = $ctPrev;
+                                }
+                            } else {
+                                $ctFusionada[] = $ctPrev;
+                            }
+                        }
+                        foreach ($ctEnvPorCod as $cCt => $ctEnv) {
+                            if (!isset($ctConsumidos[$cCt])) {
+                                $ctFusionada[] = $ctEnv;
+                            }
+                        }
+                        foreach ($ctEnvSinCod as $ctSin) {
+                            $ctFusionada[] = $ctSin;
+                        }
+                        $capturaTecnicaFinal = $ctFusionada;
+                    }
+                }
+            }
 
             // A1: Comparar pares de réplicas previos vs nuevos y resetear dictámenes obsoletos si cambiaron datos numéricos
             $filasPrevias = isset($decExistente['filas']) && is_array($decExistente['filas'])
@@ -3617,10 +4119,22 @@ class OperacionesControlador extends ControladorBase {
             }
 
             $revInfo = obtenerEstadoRevisionMatriz($detalle['resultados_json'] ?? '');
-            if (!$revInfo['tiene_resultados']) {
+            $esCompactacionApr = function_exists('esItemCompactacion') && esItemCompactacion($detalle);
+            if (!$revInfo['tiene_resultados'] && !$esCompactacionApr) {
                 $_SESSION['error'] = 'No se puede aprobar una matriz que aún no cuenta con resultados registrados.';
-                $respuesta->redirigir('/Cycsa/publico/operaciones');
+                $redirErr = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones');
+                $respuesta->redirigir($redirErr);
                 return;
+            }
+
+            // Aprobación unificada desde Documento Oficial: si el supervisor aprueba el documento final
+            // y la Recepción de esa hoja aún no estaba aprobada, aprobarla automáticamente en conjunto.
+            $aprobarRecepcionTambien = !empty($datos['aprobar_recepcion_tambien']) && (string)$datos['aprobar_recepcion_tambien'] !== '0';
+            if ($idHojaApr > 0 && ($aprobarRecepcionTambien || $esCompactacionApr)) {
+                $estRecPrev = is_array($hojaAprRes) ? obtenerEstadoRevisionRecepcionHoja($hojaAprRes) : '';
+                if ($estRecPrev !== 'aprobada') {
+                    $this->ejecutarAprobacionRecepcionHoja($db, $idHojaApr, (int)($_SESSION['usuario_id'] ?? 1), $nota);
+                }
             }
 
             // A2: Candado de Control de Calidad: Si existen réplicas (-CR), exigir que todas estén CONFORME
@@ -3665,13 +4179,57 @@ class OperacionesControlador extends ControladorBase {
                 'nota' => !empty($nota) ? $nota : 'Matriz técnica aprobada satisfactoriamente conforme a requisitos.'
             ];
 
+            // Capturar cargo/rol real del usuario que aprueba y, si Recepción fue revisada por otro usuario, preservarlo como revisor
+            $cargoAprobadorReal = '';
+            $revisorRecepcionNombre = '';
+            $revisorRecepcionCargo = '';
+            try {
+                $stmtCargo = $db->prepare("
+                    SELECT r.nombre AS rol_nombre
+                    FROM usuarios u
+                    LEFT JOIN roles r ON u.id_rol = r.id
+                    WHERE u.id = :uid LIMIT 1
+                ");
+                $stmtCargo->execute(['uid' => $usuarioIdSesion]);
+                $cargoRow = $stmtCargo->fetchColumn();
+                if ($cargoRow !== false && trim((string)$cargoRow) !== '') {
+                    $cargoAprobadorReal = trim((string)$cargoRow);
+                }
+                if ($idHojaApr > 0) {
+                    $stmtRecRev = $db->prepare("
+                        SELECT u.nombre, r.nombre AS rol_nombre
+                        FROM hojas_solicitud hs
+                        JOIN usuarios u ON u.id = hs.aprobado_recepcion_por
+                        LEFT JOIN roles r ON u.id_rol = r.id
+                        WHERE hs.id = :hid LIMIT 1
+                    ");
+                    $stmtRecRev->execute(['hid' => $idHojaApr]);
+                    $rrRow = $stmtRecRev->fetch(\PDO::FETCH_ASSOC);
+                    if ($rrRow && !empty($rrRow['nombre'])) {
+                        $revisorRecepcionNombre = trim((string)$rrRow['nombre']);
+                        $revisorRecepcionCargo = trim((string)($rrRow['rol_nombre'] ?? ''));
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+
             // Sección 4 y 10 Riesgo #4: Aprobación única del supervisor + blindaje contra suplantación por POST
             $revision['estado'] = 'aprobada';
             $revision['fecha_revision'] = $revision['fecha_revision'] ?? $fechaActual;
-            $revision['usuario_revisor'] = !empty($revision['usuario_revisor']) ? (string)$revision['usuario_revisor'] : $nombreAprobadorReal;
+            if (empty($revision['usuario_revisor'])) {
+                $revision['usuario_revisor'] = $revisorRecepcionNombre !== '' ? $revisorRecepcionNombre : $nombreAprobadorReal;
+                if ($revisorRecepcionNombre !== '' && $revisorRecepcionCargo !== '') {
+                    $revision['cargo_revisor'] = $revisorRecepcionCargo;
+                } elseif ($cargoAprobadorReal !== '') {
+                    $revision['cargo_revisor'] = $cargoAprobadorReal;
+                }
+            }
             $revision['usuario_revisor_id'] = !empty($revision['usuario_revisor_id']) ? (int)$revision['usuario_revisor_id'] : $usuarioIdSesion;
             $revision['usuario_aprobador'] = $nombreAprobadorReal;
             $revision['usuario_aprobador_id'] = $usuarioIdSesion;
+            if ($cargoAprobadorReal !== '') {
+                $revision['cargo_aprobador'] = $cargoAprobadorReal;
+            }
             $revision['fecha_aprobacion'] = $fechaActual;
             $revision['nota_aprobacion'] = $nota;
             $obsPendientesApr = trim((string)($datos['observaciones_pendientes'] ?? ($metadatos['observaciones_pendientes'] ?? ($revision['observaciones_pendientes'] ?? ''))));
@@ -3746,8 +4304,24 @@ class OperacionesControlador extends ControladorBase {
                 }
             }
 
-            $_SESSION['exito'] = "Matriz técnica aprobada con éxito. Ya se encuentra habilitada para emisión y envío al cliente." . $envioAutoMsg;
-            $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones');
+            // Verificar si Recepción también está aprobada para liberar completamente a Laboratorio/Informes
+            $estadoFinalInf = ($idHojaApr > 0 && function_exists('verificarAprobacionCompletaParaInformes'))
+                ? verificarAprobacionCompletaParaInformes($db, $idHojaApr, $idDetalle)
+                : ['aprobado' => true, 'recepcion_aprobada' => true];
+            if (!empty($estadoFinalInf['recepcion_aprobada']) && $idHojaApr > 0) {
+                try {
+                    $opModLab = new OperacionModelo();
+                    $opModLab->ingresarMuestrasHojaALaboratorio((int)$detalle['id_os'], $idHojaApr, $usuarioIdSesion, false);
+                } catch (\Throwable $e) {
+                }
+            }
+
+            $msgBaseApr = !empty($estadoFinalInf['aprobado'])
+                ? 'Matriz técnica aprobada con éxito. Recepción y Captura Técnica aprobadas: ya se encuentra habilitada en Laboratorio para ensayos y emisión de informes oficiales.'
+                : 'Matriz técnica aprobada con éxito. Aún falta aprobar los datos de Recepción en Operaciones para habilitar la emisión oficial de informes.';
+
+            $_SESSION['exito'] = $msgBaseApr . $envioAutoMsg;
+            $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=captura_revision');
             $respuesta->redirigir($redir);
         }
     }
@@ -3771,6 +4345,10 @@ class OperacionesControlador extends ControladorBase {
             $idDetalle = (int)($datos['id_detalle'] ?? 0);
             $idHojaPost = (int)($datos['id_hoja'] ?? 0);
             $motivo = trim($datos['motivo_devolucion'] ?? '');
+            $destinoDevolucion = strtolower(trim((string)($datos['destino_devolucion'] ?? 'captura')));
+            if (!in_array($destinoDevolucion, ['captura', 'recepcion', 'ambas'], true)) {
+                $destinoDevolucion = 'captura';
+            }
 
             // CSRF
             if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
@@ -3779,20 +4357,45 @@ class OperacionesControlador extends ControladorBase {
                 return;
             }
 
-            if ($idDetalle <= 0) {
+            if ($idDetalle <= 0 && $destinoDevolucion !== 'recepcion') {
                 $_SESSION['error'] = 'Detalle inválido.';
                 $respuesta->redirigir('/Cycsa/publico/operaciones');
                 return;
             }
 
-            if (empty($motivo)) {
-                $_SESSION['error'] = 'Debe indicar el motivo o las observaciones de la devolución técnica para que el personal de laboratorio sepa qué corregir.';
+            if (empty($motivo) || mb_strlen($motivo, 'UTF-8') < 5) {
+                $_SESSION['error'] = 'Debe indicar el motivo o las observaciones de la devolución (mínimo 5 caracteres) para que la persona responsable sepa qué corregir.';
                 $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones');
                 $respuesta->redirigir($redir);
                 return;
             }
 
             $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+            $usuarioIdSesion = (int)($_SESSION['usuario_id'] ?? 1);
+
+            // Si el supervisor devuelve únicamente los datos de Recepción desde la vista de revisión de matriz
+            if ($destinoDevolucion === 'recepcion') {
+                $idHojaTarget = $idHojaPost;
+                if ($idHojaTarget <= 0 && $idDetalle > 0) {
+                    $stOsD = $db->prepare("SELECT os.id FROM cotizacion_detalles cd JOIN ordenes_servicio os ON cd.id_cotizacion = os.id_cotizacion WHERE cd.id = :id LIMIT 1");
+                    $stOsD->execute(['id' => $idDetalle]);
+                    $idOsTmp = (int)$stOsD->fetchColumn();
+                    if ($idOsTmp > 0) {
+                        $hRes = resolverHojaPorDetalle($db, $idOsTmp, $idDetalle, 0);
+                        $idHojaTarget = (int)($hRes['id'] ?? 0);
+                    }
+                }
+                $resDevRec = $this->ejecutarDevolucionRecepcionHoja($db, $idHojaTarget, $usuarioIdSesion, $motivo);
+                if (($resDevRec['status'] ?? '') === 'success') {
+                    $_SESSION['exito'] = 'Datos de Recepción devueltos con observaciones. Recepción deberá corregirlos y reenviarlos a revisión.';
+                } else {
+                    $_SESSION['error'] = $resDevRec['message'] ?? 'No se pudo devolver Recepción.';
+                }
+                $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=devueltas');
+                $respuesta->redirigir($redir);
+                return;
+            }
+
             $stmt = $db->prepare("SELECT cd.*, os.codigo_os, os.id AS id_os 
                                   FROM cotizacion_detalles cd
                                   JOIN ordenes_servicio os ON cd.id_cotizacion = os.id_cotizacion
@@ -3812,6 +4415,9 @@ class OperacionesControlador extends ControladorBase {
 
             $hojaDevRes = resolverHojaPorDetalle($db, (int)$detalle['id_os'], $idDetalle, $idHojaPost);
             $idHojaDev = $idHojaPost > 0 ? $idHojaPost : (int)($hojaDevRes['id'] ?? 0);
+            if ($destinoDevolucion === 'ambas' && $idHojaDev > 0) {
+                $this->ejecutarDevolucionRecepcionHoja($db, $idHojaDev, $usuarioIdSesion, $motivo);
+            }
             if (function_exists('obtenerResultadosJsonMatriz')) {
                 $detalle['resultados_json'] = obtenerResultadosJsonMatriz($db, $idDetalle, $idHojaDev, isset($detalle['resultados_json']) ? (string)$detalle['resultados_json'] : null);
             }
@@ -3859,11 +4465,15 @@ class OperacionesControlador extends ControladorBase {
             $revision['historial'] = $historial;
 
             // 2. La versión de trabajo avanza a la siguiente para admitir correcciones independientes
+            // y versiona el código de todas las muestras al formato MX-XXXX-26-X (ej. MC-0001-26-1).
             $nuevaVersionActual = $versionActual + 1;
+            $filasVersionadas = function_exists('aplicarVersionadoACodigosMuestrasFilas')
+                ? aplicarVersionadoACodigosMuestrasFilas($filas, $nuevaVersionActual)
+                : $filas;
 
             $payload = [
                 'version_actual' => $nuevaVersionActual,
-                'filas' => $filas,
+                'filas' => $filasVersionadas,
                 'metadatos' => $metadatos,
                 'revision' => $revision,
                 'versiones' => $versiones,
@@ -3905,7 +4515,9 @@ class OperacionesControlador extends ControladorBase {
                 ]
             );
 
-            $_SESSION['exito'] = "Matriz técnica devuelta al laboratorio con las observaciones registradas.";
+            $_SESSION['exito'] = ($destinoDevolucion === 'ambas')
+                ? 'Datos de Recepción y resultados de Captura Técnica devueltos con observaciones. Cada responsable deberá corregir su parte y reenviar a revisión.'
+                : 'Resultados de Captura Técnica devueltos al técnico con las observaciones registradas.';
             $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones');
             $respuesta->redirigir($redir);
         }
@@ -4066,9 +4678,13 @@ class OperacionesControlador extends ControladorBase {
                 'campos_modificados' => $camposModificados
             ];
 
+            $filasVersionadasCorr = function_exists('aplicarVersionadoACodigosMuestrasFilas')
+                ? aplicarVersionadoACodigosMuestrasFilas($filas, $nuevaVersionActual)
+                : $filas;
+
             $payload = [
                 'version_actual' => $nuevaVersionActual,
-                'filas' => $filas,
+                'filas' => $filasVersionadasCorr,
                 'metadatos' => $metadatos,
                 'revision' => $revision,
                 'versiones' => $versiones,
@@ -4297,6 +4913,8 @@ class OperacionesControlador extends ControladorBase {
         if ($hojaRes) {
             $detalle['id_hoja'] = $idHojaRes;
             $detalle['numero_registro'] = $hojaRes['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hojaRes) ? $hojaRes['es_acreditado'] : null;
+            $detalle['hoja_acreditacion_productos_json'] = $hojaRes['acreditacion_productos_json'] ?? null;
             $detalle['procedencia_punto_muestreo'] = $hojaRes['procedencia_punto_muestreo'] ?? ($detalle['procedencia_punto_muestreo'] ?? '');
             $detalle['nombre_persona_entrega_muestra'] = $hojaRes['nombre_persona_entrega_muestra'] ?? ($detalle['nombre_persona_entrega_muestra'] ?? '');
             $detalle['fecha_hora_toma_muestra'] = $hojaRes['fecha_hora_toma_muestra'] ?? ($detalle['fecha_hora_toma_muestra'] ?? null);
@@ -4373,6 +4991,43 @@ class OperacionesControlador extends ControladorBase {
 
         $authPagoDoc = verificarAutorizacionPagoEnvio($detalle, $db);
         $pagoAutorizadoEnvio = !empty($authPagoDoc['autorizado']);
+        $estadoRecepcionDoc = is_array($hojaRes)
+            ? obtenerEstadoRevisionRecepcionHoja($hojaRes)
+            : ($idHojaRes > 0 ? 'borrador' : 'aprobada');
+        $motivoDevRecepcionDoc = is_array($hojaRes) ? trim((string)($hojaRes['motivo_devolucion_recepcion'] ?? '')) : '';
+        $esCompactacionDoc = function_exists('esItemCompactacion') && esItemCompactacion($detalle);
+
+        // Otros ensayos de la misma cotización/hoja para cambiar de documento sin salir del visualizador
+        $ensayosHojaDoc = [];
+        try {
+            $stmtOtros = $db->prepare("
+                SELECT cd.id, cd.descripcion_ensayo, cd.codigo_servicio, cd.resultados_json,
+                       p.nombre_comercial, p.ensayo_servicio, fe.archivo_markdown, fe.nombre AS formato_nombre
+                FROM cotizacion_detalles cd
+                LEFT JOIN productos p ON p.id = cd.id_producto
+                LEFT JOIN formatos_ensayos fe ON fe.id = p.formato_id
+                WHERE cd.id_cotizacion = :cot_id
+                ORDER BY cd.id ASC
+            ");
+            $stmtOtros->execute(['cot_id' => (int)($detalle['id_cotizacion'] ?? 0)]);
+            foreach ($stmtOtros->fetchAll(PDO::FETCH_ASSOC) ?: [] as $oDet) {
+                if (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($oDet)) {
+                    continue;
+                }
+                $rjOtro = function_exists('obtenerResultadosJsonMatriz')
+                    ? obtenerResultadosJsonMatriz($db, (int)$oDet['id'], $idHojaRes, isset($oDet['resultados_json']) ? (string)$oDet['resultados_json'] : null)
+                    : (string)($oDet['resultados_json'] ?? '');
+                $revOtro = obtenerEstadoRevisionMatriz($rjOtro);
+                $ensayosHojaDoc[] = [
+                    'id' => (int)$oDet['id'],
+                    'descripcion' => trim((string)($oDet['descripcion_ensayo'] ?: ($oDet['nombre_comercial'] ?: 'Ensayo'))),
+                    'estado' => (string)($revOtro['estado'] ?? 'pendiente'),
+                    'es_compactacion' => function_exists('esItemCompactacion') && esItemCompactacion($oDet),
+                ];
+            }
+        } catch (\Throwable $e) {
+            $ensayosHojaDoc = [];
+        }
 
         $this->renderizar('operaciones/vistas/documento_terminado', [
             'titulo' => 'Documento Oficial - ' . $detalle['codigo_os'] . ' · ' . $detalle['descripcion_ensayo'],
@@ -4386,6 +5041,10 @@ class OperacionesControlador extends ControladorBase {
             'versionActual' => $versionActual,
             'codigoInformeConsecutivo' => $codigoInformeConsecutivo,
             'pagoAutorizadoEnvio' => $pagoAutorizadoEnvio,
+            'estadoRecepcionDoc' => $estadoRecepcionDoc,
+            'motivoDevRecepcionDoc' => $motivoDevRecepcionDoc,
+            'esCompactacionDoc' => $esCompactacionDoc,
+            'ensayosHojaDoc' => $ensayosHojaDoc,
             'exito' => $_SESSION['exito'] ?? null,
             'error' => $_SESSION['error'] ?? null,
         ]);
@@ -4563,6 +5222,8 @@ class OperacionesControlador extends ControladorBase {
             $detalle['observaciones'] = $hoja['observaciones'] ?? ($detalle['observaciones'] ?? '');
             $detalle['id_hoja'] = (int)$hoja['id'];
             $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hoja) ? $hoja['es_acreditado'] : null;
+        $detalle['hoja_acreditacion_productos_json'] = $hoja['acreditacion_productos_json'] ?? null;
             $detalle['incluir_firma_adicional'] = (int)($hoja['incluir_firma_adicional'] ?? 0);
             $detalle['firma_adicional_nombre'] = trim((string)($hoja['firma_adicional_nombre'] ?? ''));
             $detalle['firma_adicional_cargo'] = trim((string)($hoja['firma_adicional_cargo'] ?? ''));
@@ -4813,6 +5474,8 @@ class OperacionesControlador extends ControladorBase {
             $detalle['observaciones'] = $hojaPdf['observaciones'] ?? ($detalle['observaciones'] ?? '');
             $detalle['id_hoja'] = (int)$hojaPdf['id'];
             $detalle['numero_registro'] = $hojaPdf['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hojaPdf) ? $hojaPdf['es_acreditado'] : null;
+            $detalle['hoja_acreditacion_productos_json'] = $hojaPdf['acreditacion_productos_json'] ?? null;
             $detalle['incluir_firma_adicional'] = (int)($hojaPdf['incluir_firma_adicional'] ?? 0);
             $detalle['firma_adicional_nombre'] = trim((string)($hojaPdf['firma_adicional_nombre'] ?? ''));
             $detalle['firma_adicional_cargo'] = trim((string)($hojaPdf['firma_adicional_cargo'] ?? ''));
@@ -4849,6 +5512,9 @@ class OperacionesControlador extends ControladorBase {
 
         // Soporte de filtrado selectivo por ?informe_id=X o ?muestra_ids=1,3,5 desde Laboratorio
         $codigoInformePdfOpcional = null;
+        $versionPdfOpcional = ((int)($versionSolicitada ?? 0)) > 0 ? (int)$versionSolicitada : (int)($versionActual ?? 0);
+        $sustituyeAPdfOpcional = null;
+        $motivoReemPdfOpcional = null;
         $informeIdPdf = (int)($_GET['informe_id'] ?? 0);
         $muestraIdsPdf = [];
         $rawMIdsPdf = $_GET['muestra_ids'] ?? null;
@@ -4867,6 +5533,15 @@ class OperacionesControlador extends ControladorBase {
                 if ($infPdfRow) {
                     if (!empty($infPdfRow['numero'])) {
                         $codigoInformePdfOpcional = (string)$infPdfRow['numero'];
+                    }
+                    if (!empty($infPdfRow['version'])) {
+                        $versionPdfOpcional = max($versionPdfOpcional, (int)$infPdfRow['version']);
+                    }
+                    if (!empty($infPdfRow['sustituye_a'])) {
+                        $sustituyeAPdfOpcional = (string)$infPdfRow['sustituye_a'];
+                    }
+                    if (!empty($infPdfRow['motivo_reemision'])) {
+                        $motivoReemPdfOpcional = (string)$infPdfRow['motivo_reemision'];
                     }
                     if (empty($muestraIdsPdf) && !empty($infPdfRow['muestras_ids_json'])) {
                         $decMIds = json_decode((string)$infPdfRow['muestras_ids_json'], true);
@@ -4889,7 +5564,7 @@ class OperacionesControlador extends ControladorBase {
                     SELECT rm.codigo_muestra, esp.codigo_lab
                     FROM recepcion_muestras rm
                     LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
-                    WHERE rm.id IN ({$phPdf})
+                    WHERE rm.id IN ({$phPdf}) AND COALESCE(rm.estado, '') != 'Anulada'
                     ORDER BY rm.orden_en_lote ASC, rm.id ASC
                 ");
                 $stmtSelPdf->execute($muestraIdsPdf);
@@ -4897,10 +5572,18 @@ class OperacionesControlador extends ControladorBase {
                 foreach ($stmtSelPdf->fetchAll(PDO::FETCH_ASSOC) as $rPdf) {
                     $c1 = strtoupper(trim((string)($rPdf['codigo_muestra'] ?? '')));
                     $c2 = strtoupper(trim((string)($rPdf['codigo_lab'] ?? '')));
-                    if ($c1 !== '') $codsPermPdf[$c1] = true;
+                    if ($c1 !== '') {
+                        $codsPermPdf[$c1] = true;
+                        if (function_exists('normalizarCodigoMuestraBasePHP')) {
+                            $codsPermPdf[normalizarCodigoMuestraBasePHP($c1)] = true;
+                        }
+                    }
                     if ($c2 !== '') {
                         $codsPermPdf[$c2] = true;
                         $codsPermPdf[preg_replace('/-C\d+$/i', '', $c2)] = true;
+                        if (function_exists('normalizarCodigoMuestraBasePHP')) {
+                            $codsPermPdf[normalizarCodigoMuestraBasePHP($c2)] = true;
+                        }
                     }
                 }
                 if (!empty($codsPermPdf)) {
@@ -4911,7 +5594,8 @@ class OperacionesControlador extends ControladorBase {
                         $colCod = obtenerColumnaCodigoMuestra($fila);
                         $c = strtoupper(trim((string)($colCod !== null ? ($fila[$colCod] ?? '') : ($fila['Código laboratorio'] ?? ($fila['codigo_lab'] ?? '')))));
                         $cBase = preg_replace('/-C\d+$/i', '', $c);
-                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]));
+                        $cNorm = function_exists('normalizarCodigoMuestraBasePHP') ? normalizarCodigoMuestraBasePHP($c) : $cBase;
+                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]) || isset($codsPermPdf[$cNorm]));
                     }));
                     $detalle['resultados_json'] = json_encode($decResPdf, JSON_UNESCAPED_UNICODE);
                 }
@@ -4925,6 +5609,9 @@ class OperacionesControlador extends ControladorBase {
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
             'codigo_informe' => $codigoInformePdfOpcional,
+            'version' => $versionPdfOpcional,
+            'sustituye_a' => $sustituyeAPdfOpcional,
+            'motivo_reemision' => $motivoReemPdfOpcional,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);
@@ -5025,6 +5712,8 @@ class OperacionesControlador extends ControladorBase {
             $detalle['observaciones'] = $hoja['observaciones'] ?? ($detalle['observaciones'] ?? '');
             $detalle['id_hoja'] = (int)$hoja['id'];
             $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hoja) ? $hoja['es_acreditado'] : null;
+        $detalle['hoja_acreditacion_productos_json'] = $hoja['acreditacion_productos_json'] ?? null;
             $detalle['incluir_firma_adicional'] = (int)($hoja['incluir_firma_adicional'] ?? 0);
             $detalle['firma_adicional_nombre'] = trim((string)($hoja['firma_adicional_nombre'] ?? ''));
             $detalle['firma_adicional_cargo'] = trim((string)($hoja['firma_adicional_cargo'] ?? ''));
@@ -5088,6 +5777,9 @@ class OperacionesControlador extends ControladorBase {
         $muestrasSeteadas = [];
         // Soporte de filtrado selectivo por ?informe_id=X o ?muestra_ids=1,3,5 desde Laboratorio
         $codigoInformePdfOpcional = null;
+        $versionPdfOpcional = ((int)($versionSolicitada ?? 0)) > 0 ? (int)$versionSolicitada : (int)($versionActual ?? 0);
+        $sustituyeAPdfOpcional = null;
+        $motivoReemPdfOpcional = null;
         $informeIdPdf = (int)($_GET['informe_id'] ?? 0);
         $muestraIdsPdf = [];
         $rawMIdsPdf = $_GET['muestra_ids'] ?? null;
@@ -5106,6 +5798,15 @@ class OperacionesControlador extends ControladorBase {
                 if ($infPdfRow) {
                     if (!empty($infPdfRow['numero'])) {
                         $codigoInformePdfOpcional = (string)$infPdfRow['numero'];
+                    }
+                    if (!empty($infPdfRow['version'])) {
+                        $versionPdfOpcional = max($versionPdfOpcional, (int)$infPdfRow['version']);
+                    }
+                    if (!empty($infPdfRow['sustituye_a'])) {
+                        $sustituyeAPdfOpcional = (string)$infPdfRow['sustituye_a'];
+                    }
+                    if (!empty($infPdfRow['motivo_reemision'])) {
+                        $motivoReemPdfOpcional = (string)$infPdfRow['motivo_reemision'];
                     }
                     if (empty($muestraIdsPdf) && !empty($infPdfRow['muestras_ids_json'])) {
                         $decMIds = json_decode((string)$infPdfRow['muestras_ids_json'], true);
@@ -5128,7 +5829,7 @@ class OperacionesControlador extends ControladorBase {
                     SELECT rm.codigo_muestra, esp.codigo_lab
                     FROM recepcion_muestras rm
                     LEFT JOIN especimenes esp ON esp.muestra_id = rm.id
-                    WHERE rm.id IN ({$phPdf})
+                    WHERE rm.id IN ({$phPdf}) AND COALESCE(rm.estado, '') != 'Anulada'
                     ORDER BY rm.orden_en_lote ASC, rm.id ASC
                 ");
                 $stmtSelPdf->execute($muestraIdsPdf);
@@ -5136,10 +5837,18 @@ class OperacionesControlador extends ControladorBase {
                 foreach ($stmtSelPdf->fetchAll(PDO::FETCH_ASSOC) as $rPdf) {
                     $c1 = strtoupper(trim((string)($rPdf['codigo_muestra'] ?? '')));
                     $c2 = strtoupper(trim((string)($rPdf['codigo_lab'] ?? '')));
-                    if ($c1 !== '') $codsPermPdf[$c1] = true;
+                    if ($c1 !== '') {
+                        $codsPermPdf[$c1] = true;
+                        if (function_exists('normalizarCodigoMuestraBasePHP')) {
+                            $codsPermPdf[normalizarCodigoMuestraBasePHP($c1)] = true;
+                        }
+                    }
                     if ($c2 !== '') {
                         $codsPermPdf[$c2] = true;
                         $codsPermPdf[preg_replace('/-C\d+$/i', '', $c2)] = true;
+                        if (function_exists('normalizarCodigoMuestraBasePHP')) {
+                            $codsPermPdf[normalizarCodigoMuestraBasePHP($c2)] = true;
+                        }
                     }
                 }
                 if (!empty($codsPermPdf)) {
@@ -5150,7 +5859,8 @@ class OperacionesControlador extends ControladorBase {
                         $colCod = obtenerColumnaCodigoMuestra($fila);
                         $c = strtoupper(trim((string)($colCod !== null ? ($fila[$colCod] ?? '') : ($fila['Código laboratorio'] ?? ($fila['codigo_lab'] ?? '')))));
                         $cBase = preg_replace('/-C\d+$/i', '', $c);
-                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]));
+                        $cNorm = function_exists('normalizarCodigoMuestraBasePHP') ? normalizarCodigoMuestraBasePHP($c) : $cBase;
+                        return $c !== '' && (isset($codsPermPdf[$c]) || isset($codsPermPdf[$cBase]) || isset($codsPermPdf[$cNorm]));
                     }));
                     $detalle['resultados_json'] = json_encode($decResPdf, JSON_UNESCAPED_UNICODE);
                 }
@@ -5164,6 +5874,9 @@ class OperacionesControlador extends ControladorBase {
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
             'codigo_informe' => $codigoInformePdfOpcional,
+            'version' => $versionPdfOpcional,
+            'sustituye_a' => $sustituyeAPdfOpcional,
+            'motivo_reemision' => $motivoReemPdfOpcional,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);
@@ -5598,6 +6311,407 @@ class OperacionesControlador extends ControladorBase {
         registrarBitacora('control_calidad', 'evaluar_replica', "Réplica {$codigoOriginal}-CR evaluada como {$estado}", $idDetalle);
         $_SESSION['exito'] = 'Evaluación de la réplica guardada correctamente.';
         $respuesta->redirigir('/Cycsa/publico/control-calidad/ver?id_detalle=' . $idDetalle);
+    }
+
+    /**
+     * Aprueba los datos de Recepción de una Hoja RT-FM-13 desde el Módulo Operaciones,
+     * liberando oficialmente las muestras hacia Laboratorio.
+     * Ruta: POST /operaciones/aprobar-recepcion
+     */
+    public function aprobarRecepcionHoja(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $rolActual = (int)($_SESSION['usuario_rol'] ?? 0);
+        if (!in_array($rolActual, [1, 2, 3], true) && !tienePermiso('operaciones', 'aprobar') && !tienePermiso('recepcion', 'aprobar')) {
+            if ($peticion->esAjax()) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'No tiene permisos de supervisión para aprobar datos de recepción.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'No tiene permisos de supervisión para aprobar datos de recepción.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            if ($peticion->esAjax()) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $nota = trim((string)($datos['nota_aprobacion'] ?? ''));
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 1);
+        $db = Conexion::obtenerInstancia();
+        $res = $this->ejecutarAprobacionRecepcionHoja($db, $idHoja, $usuarioId, $nota);
+
+        if ($peticion->esAjax()) {
+            $http = (int)($res['http_code'] ?? (($res['status'] ?? '') === 'success' ? 200 : 400));
+            unset($res['http_code']);
+            $respuesta->enviarJson($res, $http);
+            return;
+        }
+
+        if (($res['status'] ?? '') === 'success') {
+            $_SESSION['exito'] = $res['message'];
+        } else {
+            $_SESSION['error'] = $res['message'];
+        }
+        $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=recepcion_revision');
+        $respuesta->redirigir($redir);
+    }
+
+    /**
+     * Lógica transaccional y testable para aprobar los datos de Recepción de una hoja RT-FM-13.
+     */
+    public function ejecutarAprobacionRecepcionHoja(PDO $db, int $idHoja, int $usuarioId, string $nota = ''): array {
+        if ($idHoja <= 0) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 inválida.', 'http_code' => 400];
+        }
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        $modelo = new OperacionModelo();
+        $hoja = $modelo->obtenerHojaSolicitudPorId($idHoja);
+        if (!$hoja) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 no encontrada.', 'http_code' => 404];
+        }
+
+        $idOS = (int)$hoja['id_os'];
+        $os = $modelo->obtenerOSPorId($idOS);
+        if (!$os || !esOrdenServicioAprobada((string)($os['estado'] ?? ''))) {
+            return ['status' => 'error', 'message' => 'La Orden de Servicio debe estar aprobada para liberar los datos de recepción.', 'http_code' => 409];
+        }
+
+        $db->prepare("
+            UPDATE hojas_solicitud
+            SET estado_revision_recepcion = 'aprobada',
+                recepcion_completa = 1,
+                fecha_aprobacion_recepcion = NOW(),
+                aprobado_recepcion_por = :uid_apr,
+                nota_aprobacion_recepcion = :nota,
+                motivo_devolucion_recepcion = NULL,
+                fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
+                recepcion_completada_por = COALESCE(recepcion_completada_por, :uid_rec),
+                etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END
+            WHERE id = :id_hoja
+        ")->execute([
+            'uid_apr' => $usuarioId,
+            'nota' => $nota !== '' ? $nota : null,
+            'uid_rec' => $usuarioId,
+            'id_hoja' => $idHoja,
+        ]);
+
+        $resIngreso = $modelo->ingresarMuestrasHojaALaboratorio($idOS, $idHoja, $usuarioId, false);
+        registrarEventoOS('operaciones', 'aprobar_recepcion', "Datos de Recepción APROBADOS en Operaciones para Hoja RT-FM-13 #{$idHoja}" . ($nota !== '' ? " · Nota: {$nota}" : ''), $idOS, [
+            'entidad_tipo' => 'rtfm13',
+            'entidad_id' => $idHoja,
+            'id_referencia' => $idHoja,
+            'datos' => ['estado_revision_recepcion' => 'aprobada', 'ingreso_lab' => $resIngreso],
+        ]);
+
+        return [
+            'status' => 'success',
+            'message' => 'Datos de Recepción aprobados correctamente. Las muestras han ingresado a Laboratorio.',
+            'id_hoja' => $idHoja,
+            'estado_revision_recepcion' => 'aprobada',
+            'http_code' => 200,
+        ];
+    }
+
+    /**
+     * Devuelve los datos de Recepción de una Hoja RT-FM-13 con observaciones obligatorias.
+     * Ruta: POST /operaciones/devolver-recepcion
+     */
+    public function devolverRecepcionHoja(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $rolActual = (int)($_SESSION['usuario_rol'] ?? 0);
+        if (!in_array($rolActual, [1, 2, 3], true) && !tienePermiso('operaciones', 'aprobar') && !tienePermiso('recepcion', 'aprobar')) {
+            if ($peticion->esAjax()) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'No tiene permisos de supervisión para devolver datos de recepción.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'No tiene permisos de supervisión para devolver datos de recepción.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            if ($peticion->esAjax()) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=recepcion_revision');
+            return;
+        }
+
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $motivo = trim((string)($datos['motivo_devolucion'] ?? ''));
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 1);
+        $db = Conexion::obtenerInstancia();
+        $res = $this->ejecutarDevolucionRecepcionHoja($db, $idHoja, $usuarioId, $motivo);
+
+        if ($peticion->esAjax()) {
+            $http = (int)($res['http_code'] ?? (($res['status'] ?? '') === 'success' ? 200 : 400));
+            unset($res['http_code']);
+            $respuesta->enviarJson($res, $http);
+            return;
+        }
+
+        if (($res['status'] ?? '') === 'success') {
+            $_SESSION['exito'] = $res['message'];
+        } else {
+            $_SESSION['error'] = $res['message'];
+        }
+        $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=recepcion_revision');
+        $respuesta->redirigir($redir);
+    }
+
+    /**
+     * Lógica transaccional y testable para devolver los datos de Recepción a corrección.
+     */
+    public function ejecutarDevolucionRecepcionHoja(PDO $db, int $idHoja, int $usuarioId, string $motivo): array {
+        if ($idHoja <= 0) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 inválida.', 'http_code' => 400];
+        }
+        if (mb_strlen(trim($motivo), 'UTF-8') < 5) {
+            return ['status' => 'error', 'message' => 'Debe indicar el motivo de devolución (mínimo 5 caracteres).', 'http_code' => 422];
+        }
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        $modelo = new OperacionModelo();
+        $hoja = $modelo->obtenerHojaSolicitudPorId($idHoja);
+        if (!$hoja) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 no encontrada.', 'http_code' => 404];
+        }
+
+        $idOS = (int)$hoja['id_os'];
+        $db->prepare("
+            UPDATE hojas_solicitud
+            SET estado_revision_recepcion = 'devuelta',
+                recepcion_completa = 0,
+                motivo_devolucion_recepcion = :motivo,
+                etapa_flujo = 'recepcion_borrador'
+            WHERE id = :id_hoja
+        ")->execute([
+            'motivo' => trim($motivo),
+            'id_hoja' => $idHoja,
+        ]);
+
+        registrarEventoOS('operaciones', 'devolver_recepcion', "Datos de Recepción DEVUELTOS para corrección en Hoja RT-FM-13 #{$idHoja}. Motivo: " . trim($motivo), $idOS, [
+            'entidad_tipo' => 'rtfm13',
+            'entidad_id' => $idHoja,
+            'id_referencia' => $idHoja,
+            'datos' => ['estado_revision_recepcion' => 'devuelta', 'motivo' => trim($motivo)],
+        ]);
+
+        return [
+            'status' => 'success',
+            'message' => 'Datos de Recepción devueltos con observaciones para su corrección.',
+            'id_hoja' => $idHoja,
+            'estado_revision_recepcion' => 'devuelta',
+            'http_code' => 200,
+        ];
+    }
+
+    /**
+     * Entrega JSON con el detalle de muestras y valores de Recepción para el visor rápido de revisión en Operaciones.
+     * Ruta: GET /operaciones/detalle-recepcion-ajax?id_hoja=XX
+     */
+    public function detalleRecepcionRevisionAjax(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!$this->verificarPermiso($respuesta, 'ver')) {
+            return;
+        }
+        $idHoja = (int)($_GET['id_hoja'] ?? 0);
+        if ($idHoja <= 0) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Hoja RT-FM-13 inválida.'], 400);
+            return;
+        }
+        $db = Conexion::obtenerInstancia();
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        $modelo = new OperacionModelo();
+        $hoja = $modelo->obtenerHojaSolicitudPorId($idHoja);
+        if (!$hoja) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Hoja RT-FM-13 no encontrada.'], 404);
+            return;
+        }
+        $os = $modelo->obtenerOSPorId((int)$hoja['id_os']);
+        $pltModelo = new \Cycsa\Modulos\Configuracion\Modelos\PlantillaModelo();
+        $detalles = $pltModelo->obtenerDetallesPorHoja($idHoja);
+        $mapaRec = construirMapaDatosRecepcionPorHoja($db, $idHoja);
+
+        // Nombres de productos, columnas oficiales (Recepción + Captura Técnica) y resultados guardados por detalle
+        $mapaProdNombre = [];
+        $mapaProdColsRec = [];
+        $mapaProdColsTec = [];
+        $mapaProdComp = [];
+        $mapaProdEstadoCap = [];
+        $mapaProdDatosTecPorCod = [];
+        if ($os && !empty($os['id_cotizacion'])) {
+            $stP = $db->prepare("
+                SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.codigo_servicio, cd.norma_astm, cd.resultados_json,
+                       p.nombre_comercial, p.ensayo_servicio, p.formato_id,
+                       fe.archivo_markdown
+                FROM cotizacion_detalles cd
+                LEFT JOIN productos p ON p.id = cd.id_producto
+                LEFT JOIN formatos_ensayos fe ON fe.id = p.formato_id
+                WHERE cd.id_cotizacion = :cid
+            ");
+            $stP->execute(['cid' => (int)$os['id_cotizacion']]);
+            foreach ($stP->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+                $idPr = (int)$pr['id'];
+                $mapaProdNombre[$idPr] = trim((!empty($pr['codigo_servicio']) ? '[' . $pr['codigo_servicio'] . '] ' : '') . (string)($pr['descripcion_ensayo'] ?? ''));
+                $archivoMdPr = !empty($pr['archivo_markdown'])
+                    ? (string)$pr['archivo_markdown']
+                    : (function_exists('resolverArchivoMarkdownEnsayo') ? resolverArchivoMarkdownEnsayo($pr) : '');
+                $esCompPr = function_exists('esItemCompactacion') && esItemCompactacion($pr);
+                $mapaProdComp[$idPr] = $esCompPr;
+
+                $colsR = [];
+                $colsT = [];
+                $seenColsLower = [];
+                $agregarColUnica = static function (array &$dest, string $nombre) use (&$seenColsLower): void {
+                    $nom = trim($nombre);
+                    if ($nom === '' || str_starts_with($nom, '_')) return;
+                    $low = mb_strtolower($nom, 'UTF-8');
+                    if (in_array($low, ['código laboratorio', 'codigo laboratorio', 'codigo lab', 'código lab', 'codigo_muestra', 'codigo_lab', 'n°', 'no.', '#'], true)) {
+                        return;
+                    }
+                    if (!isset($seenColsLower[$low])) {
+                        $seenColsLower[$low] = true;
+                        $dest[] = $nom;
+                    }
+                };
+
+                if (function_exists('obtenerCamposRecepcionParaDetalle')) {
+                    $infoC = obtenerCamposRecepcionParaDetalle($db, $idPr, !empty($pr['id_producto']) ? (int)$pr['id_producto'] : null);
+                    foreach (($infoC['campos_recepcion'] ?? []) as $cf) {
+                        $nomC = is_array($cf) ? (string)($cf['nombre'] ?? ($cf['columna'] ?? '')) : (string)$cf;
+                        $agregarColUnica($colsR, $nomC);
+                    }
+                }
+
+                $colsFormato = $this->obtenerColumnasFormato($archivoMdPr, (string)($pr['descripcion_ensayo'] ?? ''));
+                foreach ($colsFormato as $colFmt) {
+                    $colStr = trim((string)$colFmt);
+                    if ($colStr === '') continue;
+                    $rolCol = function_exists('clasificarColumnaRecepcionOTecnico')
+                        ? clasificarColumnaRecepcionOTecnico($colStr, $archivoMdPr)
+                        : 'tecnico';
+                    if ($rolCol === 'identidad') {
+                        continue;
+                    } elseif ($rolCol === 'recepcion' || $esCompPr) {
+                        $agregarColUnica($colsR, $colStr);
+                    } else {
+                        $agregarColUnica($colsT, $colStr);
+                    }
+                }
+
+                $mapaProdColsRec[$idPr] = $colsR;
+                $mapaProdColsTec[$idPr] = $esCompPr ? [] : $colsT;
+
+                // Cargar resultados guardados de Captura Técnica / Matriz para (id_detalle, id_hoja)
+                $rawResPr = function_exists('obtenerResultadosJsonMatriz')
+                    ? obtenerResultadosJsonMatriz($db, $idPr, $idHoja, isset($pr['resultados_json']) ? (string)$pr['resultados_json'] : null)
+                    : (string)($pr['resultados_json'] ?? '');
+                $decResPr = $rawResPr !== '' ? (json_decode($rawResPr, true) ?: []) : [];
+                $revInfoPr = function_exists('obtenerEstadoRevisionMatriz') ? obtenerEstadoRevisionMatriz($rawResPr) : ['estado' => 'pendiente'];
+                $mapaProdEstadoCap[$idPr] = $esCompPr ? 'no_aplica' : (string)($revInfoPr['estado'] ?? 'pendiente');
+
+                $filasResPr = [];
+                if (isset($decResPr['filas']) && is_array($decResPr['filas'])) {
+                    $filasResPr = $decResPr['filas'];
+                } elseif (isset($decResPr[0]) && is_array($decResPr[0])) {
+                    $filasResPr = $decResPr;
+                }
+                $mapaCodRes = [];
+                foreach ($filasResPr as $fRes) {
+                    if (!is_array($fRes)) continue;
+                    $codF = '';
+                    foreach (['Código laboratorio', 'Codigo Lab', 'Código Lab', 'codigo_lab', 'codigo_muestra'] as $kCod) {
+                        if (!empty($fRes[$kCod])) {
+                            $codF = strtoupper(trim((string)$fRes[$kCod]));
+                            break;
+                        }
+                    }
+                    if ($codF !== '') {
+                        $mapaCodRes[$codF] = $fRes;
+                    }
+                }
+                $mapaProdDatosTecPorCod[$idPr] = $mapaCodRes;
+            }
+        }
+
+        $muestrasOut = [];
+        if (!empty($detalles)) {
+            foreach ($detalles as $d) {
+                $cod = trim((string)($d['codigo_muestra'] ?? ''));
+                $codUp = strtoupper($cod);
+                $detId = (int)($d['id_detalle_cotizacion'] ?? 0);
+                $muestrasOut[] = [
+                    'id_detalle' => $detId,
+                    'codigo_muestra' => $cod,
+                    'ubicacion' => (string)($d['descripcion_ubicacion'] ?? ''),
+                    'producto' => $detId > 0 ? ($mapaProdNombre[$detId] ?? ('Producto #' . $detId)) : 'Sin asignar',
+                    'es_compactacion' => $detId > 0 ? !empty($mapaProdComp[$detId]) : false,
+                    'estado_captura' => $detId > 0 ? ($mapaProdEstadoCap[$detId] ?? 'pendiente') : 'pendiente',
+                    'columnas_recepcion' => $detId > 0 ? ($mapaProdColsRec[$detId] ?? []) : [],
+                    'columnas_tecnico' => $detId > 0 ? ($mapaProdColsTec[$detId] ?? []) : [],
+                    'datos_recepcion' => $mapaRec[$codUp] ?? [],
+                    'datos_tecnico' => ($detId > 0 && isset($mapaProdDatosTecPorCod[$detId][$codUp])) ? $mapaProdDatosTecPorCod[$detId][$codUp] : [],
+                ];
+            }
+        } else {
+            $mArr = json_decode((string)($hoja['muestras_json'] ?? '[]'), true) ?: [];
+            foreach ($mArr as $m) {
+                $cod = trim((string)($m['nombre_muestra'] ?? ($m['codigo_muestra'] ?? '')));
+                $codUp = strtoupper($cod);
+                $detId = (int)($m['id_detalle_cotizacion'] ?? 0);
+                $muestrasOut[] = [
+                    'id_detalle' => $detId,
+                    'codigo_muestra' => $cod,
+                    'ubicacion' => (string)($m['descripcion'] ?? ''),
+                    'producto' => $detId > 0 ? ($mapaProdNombre[$detId] ?? ('Producto #' . $detId)) : 'Sin asignar',
+                    'es_compactacion' => $detId > 0 ? !empty($mapaProdComp[$detId]) : false,
+                    'estado_captura' => $detId > 0 ? ($mapaProdEstadoCap[$detId] ?? 'pendiente') : 'pendiente',
+                    'columnas_recepcion' => $detId > 0 ? ($mapaProdColsRec[$detId] ?? []) : [],
+                    'columnas_tecnico' => $detId > 0 ? ($mapaProdColsTec[$detId] ?? []) : [],
+                    'datos_recepcion' => $mapaRec[$codUp] ?? ($m['datos_recepcion'] ?? []),
+                    'datos_tecnico' => ($detId > 0 && isset($mapaProdDatosTecPorCod[$detId][$codUp])) ? $mapaProdDatosTecPorCod[$detId][$codUp] : [],
+                ];
+            }
+        }
+
+        $respuesta->enviarJson([
+            'status' => 'success',
+            'hoja' => [
+                'id' => $idHoja,
+                'id_os' => (int)$hoja['id_os'],
+                'codigo_os' => (string)($os['codigo_os'] ?? ''),
+                'cliente_nombre' => (string)($os['cliente_nombre'] ?? ($hoja['nombre_empresa_o_cliente'] ?? '')),
+                'nombre_proyecto' => (string)($os['nombre_proyecto'] ?? ''),
+                'numero_registro' => (string)($hoja['numero_registro'] ?? ('#' . $idHoja)),
+                'estado_revision_recepcion' => obtenerEstadoRevisionRecepcionHoja($hoja),
+                'motivo_devolucion_recepcion' => (string)($hoja['motivo_devolucion_recepcion'] ?? ''),
+                'nota_aprobacion_recepcion' => (string)($hoja['nota_aprobacion_recepcion'] ?? ''),
+                'fecha_llegada' => (string)($hoja['fecha_hora_llegada_laboratorio'] ?? ''),
+                'persona_entrega' => (string)($hoja['nombre_persona_entrega_muestra'] ?? ''),
+                'persona_recibe' => (string)($hoja['nombre_recibe_cycsa'] ?? ''),
+                'observaciones' => (string)($hoja['observaciones'] ?? ''),
+            ],
+            'muestras' => $muestrasOut,
+        ]);
     }
 
     /**

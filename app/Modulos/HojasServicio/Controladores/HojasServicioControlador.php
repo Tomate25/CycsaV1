@@ -41,16 +41,65 @@ class HojasServicioControlador extends ControladorBase {
     }
 
     /**
-     * Capa de retrocompatibilidad HTTP 302: Redirige accesos legados a /hojas-servicio/crear hacia el flujo modal real en Órdenes de Servicio.
+     * Capa de retrocompatibilidad HTTP 302: Redirige accesos legados a /hojas-servicio/crear hacia la pantalla completa RT-FM-13.
      */
     public function crearRedirect(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarSesion($respuesta);
         $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
         if ($idOS > 0) {
-            $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS);
+            $respuesta->redirigir('/Cycsa/publico/hojas-servicio/formulario?id_os=' . $idOS . '&nueva=1');
             return;
         }
         $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+    }
+
+    /**
+     * Pantalla completa dedicada para crear o editar la Hoja de Solicitud de Servicio (CYCSA-RT-FM-13)
+     * cargando todos los datos directamente desde el servidor (sin modal ni fetch AJAX inicial).
+     */
+    public function formulario(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $this->verificarPermiso($respuesta, 'ver');
+
+        $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
+        $idHoja = (int)($_GET['id_hoja'] ?? 0);
+        $esNueva = !empty($_GET['nueva']);
+
+        if ($idOS <= 0) {
+            $_SESSION['error'] = 'Debe especificar una Orden de Servicio válida para abrir la Hoja RT-FM-13.';
+            $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            return;
+        }
+
+        $payload = $this->construirPayloadHojaSolicitud($idOS, $idHoja, $esNueva);
+        if (($payload['status'] ?? 'error') !== 'success') {
+            $_SESSION['error'] = (string)($payload['message'] ?? 'No se pudieron cargar los datos de la Orden de Servicio.');
+            $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            return;
+        }
+
+        if (empty($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+
+        $modelo = new OperacionModelo();
+        $tecnicos = $modelo->obtenerTecnicosActivos();
+        $codigoOS = (string)($payload['os']['codigo_os'] ?? ('O/S #' . $idOS));
+
+        $this->renderizar('hojas_servicio/vistas/formulario_rtfm13', [
+            'titulo' => 'Hoja de Solicitud RT-FM-13 · ' . $codigoOS,
+            'datosInicialesRtFm13' => $payload,
+            'tecnicos' => $tecnicos,
+            'idOS' => $idOS,
+            'codigoOS' => $codigoOS,
+            'idHoja' => (int)($payload['id_hoja_actual'] ?? 0),
+            'esNueva' => !empty($payload['es_nueva']),
+            'csrfToken' => (string)$_SESSION['csrf_token'],
+            'volverUrl' => '/Cycsa/publico/ordenes-servicio/ver?id=' . $idOS,
+            'exito' => $_SESSION['exito'] ?? null,
+            'error' => $_SESSION['error'] ?? null,
+        ]);
+        unset($_SESSION['exito'], $_SESSION['error']);
     }
 
     /**
@@ -68,21 +117,28 @@ class HojasServicioControlador extends ControladorBase {
 
     public function hojaSolicitudDatosAjax(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarSesion($respuesta);
-        
+
         $idOS = (int)($_GET['id_os'] ?? 0);
         $idHoja = (int)($_GET['id_hoja'] ?? 0);
         $esNueva = !empty($_GET['nueva']);
 
+        $payload = $this->construirPayloadHojaSolicitud($idOS, $idHoja, $esNueva);
+        $respuesta->enviarJson($payload);
+    }
+
+    /**
+     * Construye en servidor el payload completo de una Hoja de Solicitud RT-FM-13
+     * (reutilizado tanto por la pantalla completa /hojas-servicio/formulario como por el endpoint JSON).
+     */
+    private function construirPayloadHojaSolicitud(int $idOS, int $idHoja = 0, bool $esNueva = false): array {
         if ($idOS <= 0) {
-            $respuesta->enviarJson(['status' => 'error', 'message' => 'Orden de Servicio inválida.']);
-            return;
+            return ['status' => 'error', 'message' => 'Orden de Servicio inválida.'];
         }
 
         $modelo = new OperacionModelo();
         $os = $modelo->obtenerOSPorId($idOS);
         if (!$os) {
-            $respuesta->enviarJson(['status' => 'error', 'message' => 'Orden de Servicio no encontrada.']);
-            return;
+            return ['status' => 'error', 'message' => 'Orden de Servicio no encontrada.'];
         }
 
         $todasHojas = $modelo->obtenerHojasSolicitudPorOS($idOS);
@@ -355,12 +411,14 @@ class HojasServicioControlador extends ControladorBase {
                 }
                 $eId = (int)($ens['id_producto'] ?? ($ens['producto_id'] ?? ($ens['id'] ?? 1)));
                 $eNom = $ens['nombre_ensayo'] ?? ($ens['ensayo_servicio'] ?? ($ens['descripcion_ensayo'] ?? 'Ensayo'));
+                $esAcredPjla = function_exists('esEnsayoAcreditadoPorDefecto') ? (esEnsayoAcreditadoPorDefecto($ens, []) ? 1 : 0) : 0;
                 $ensayosOS[] = [
                     'id' => $eId,
                     'id_detalle' => (int)($ens['id'] ?? 0),
                     'nombre' => $eNom,
                     'cantidad' => (float)($ens['cantidad'] ?? 1),
                     'permitido' => 1,
+                    'es_acreditable_pjla' => $esAcredPjla,
                     'plantillas_disponibles' => $pltModelo->obtenerPlantillasDisponiblesParaEnsayo($eId, $clienteId),
                     'plantilla_sugerida' => $pltModelo->obtenerPlantillaSugerida($eId, $clienteId)
                 ];
@@ -400,10 +458,38 @@ class HojasServicioControlador extends ControladorBase {
         $detallesCotizacionOS = [];
         $catalogoProductos = [];
         $ampliacionesHistorial = [];
+        $cotizacionAnexoInfo = [
+            'id_cotizacion' => 0,
+            'codigo' => (string)($osCompleta['cotizacion_codigo'] ?? ''),
+            'version' => max(1, (int)($osCompleta['cotizacion_version'] ?? 1)),
+            'es_mensual' => !empty($osCompleta['cotizacion_es_mensual']) ? 1 : (!empty($osCompleta['es_multimes']) ? 1 : 0),
+            'tiene_anexo' => false,
+            'anexo_html' => '',
+            'archivo_adjunto' => '',
+            'url_anexo_web' => '/Cycsa/publico/hojas-servicio/ver-anexo-cotizacion?id_os=' . $idOS,
+            'url_cotizacion_pdf' => '/Cycsa/publico/hojas-servicio/ver-cotizacion-pdf?id_os=' . $idOS,
+        ];
         try {
             $db = Conexion::obtenerInstancia();
             $idCotOS = (int)($osCompleta['id_cotizacion'] ?? ($os['id_cotizacion'] ?? 0));
             if ($idCotOS > 0) {
+                $cotizacionAnexoInfo['id_cotizacion'] = $idCotOS;
+                $cotModeloRef = new \Cycsa\Modulos\Cotizaciones\Modelos\CotizacionModelo();
+                $cotRowRef = $cotModeloRef->obtenerPorId($idCotOS);
+                if ($cotRowRef) {
+                    $cotizacionAnexoInfo['codigo'] = (string)($cotRowRef['codigo'] ?? $cotizacionAnexoInfo['codigo']);
+                    $cotizacionAnexoInfo['version'] = max(1, (int)($cotRowRef['version'] ?? 1));
+                    $cotizacionAnexoInfo['es_mensual'] = (!empty($cotRowRef['es_mensual']) && (int)$cotRowRef['es_mensual'] === 1) ? 1 : 0;
+                    if (!empty($cotRowRef['archivo_adjunto'])) {
+                        $cotizacionAnexoInfo['archivo_adjunto'] = '/Cycsa/publico/' . ltrim((string)$cotRowRef['archivo_adjunto'], '/');
+                    }
+                    if (class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+                        $anxHtml = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::renderDesdeCotizacion($cotRowRef, false);
+                        $cotizacionAnexoInfo['tiene_anexo'] = ($anxHtml !== '');
+                        $cotizacionAnexoInfo['anexo_html'] = $anxHtml;
+                    }
+                }
+
                 $stmtDetCot = $db->prepare("SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.cantidad, cd.precio_unitario, cd.subtotal, COALESCE(cd.unidad_medida, p.unidad_medida, 'Unidad') AS unidad_medida, COALESCE(cd.procedimiento, p.procedimiento_muestreo, p.norma_astm) AS procedimiento, COALESCE(cd.codigo_servicio, p.codigo_servicio) AS codigo_servicio FROM cotizacion_detalles cd LEFT JOIN productos p ON cd.id_producto = p.id WHERE cd.id_cotizacion = :id_cot ORDER BY cd.id ASC");
                 $stmtDetCot->execute(['id_cot' => $idCotOS]);
                 $detallesCotizacionOS = $stmtDetCot->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -432,13 +518,14 @@ class HojasServicioControlador extends ControladorBase {
             }
         }
 
-        $respuesta->enviarJson([
+        return [
             'status' => 'success',
             'producto_hoja_id' => $idProductoHoja,
             'plantilla_sugerida_hoja' => $pltSugeridaHoja,
             'es_compactacion_hoja' => $esCompactacionHoja,
             'alerta_alcance_mensual' => $alertaAlcanceMensual,
             'periodo_actual' => $periodoActual,
+            'cotizacion_anexo' => $cotizacionAnexoInfo,
             'vigencia_contrato' => $vigenciaContrato,
             'ampliaciones_historial' => $ampliacionesHistorial,
             'detalles_cotizacion_os' => $detallesCotizacionOS,
@@ -476,7 +563,7 @@ class HojasServicioControlador extends ControladorBase {
             'ensayos_disponibles_os' => $ensayosOS,
             'productos_permitidos_os' => $productosPermitidos,
             'productos_permitidos' => $productosPermitidos
-        ]);
+        ];
     }
 
     /**
@@ -623,19 +710,52 @@ class HojasServicioControlador extends ControladorBase {
         }
         $idsQuitar = array_values($idsQuitar);
 
+        $productosDesactivar = $payload['productos_desactivar'] ?? [];
+        if (is_string($productosDesactivar)) {
+            $productosDesactivar = json_decode($productosDesactivar, true) ?: [];
+        }
+        $idsDesactivar = [];
+        if (is_array($productosDesactivar)) {
+            foreach ($productosDesactivar as $pd) {
+                $idD = is_array($pd) ? (int)($pd['id_detalle'] ?? ($pd['id'] ?? 0)) : (int)$pd;
+                if ($idD > 0) {
+                    $idsDesactivar[$idD] = $idD;
+                }
+            }
+        }
+        $idsDesactivar = array_values($idsDesactivar);
+
+        $productosActivar = $payload['productos_activar'] ?? [];
+        if (is_string($productosActivar)) {
+            $productosActivar = json_decode($productosActivar, true) ?: [];
+        }
+        $idsActivar = [];
+        if (is_array($productosActivar)) {
+            foreach ($productosActivar as $paAct) {
+                $idA = is_array($paAct) ? (int)($paAct['id_detalle'] ?? ($paAct['id'] ?? 0)) : (int)$paAct;
+                if ($idA > 0) {
+                    $idsActivar[$idA] = $idA;
+                }
+            }
+        }
+        $idsActivar = array_values($idsActivar);
+
         $omitirPeriodo = !empty($payload['omitir_actualizacion_periodo']);
         $hayCambioPeriodo = !$omitirPeriodo && ($esMultimesNuevo === 1 && ($fechaFinNueva !== $fechaFinAnterior || $duracionNueva !== $duracionAnterior || $mesesAdicionales > 0));
-        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($idsQuitar));
+        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($idsQuitar) || !empty($idsDesactivar) || !empty($idsActivar));
 
         if (!$hayCambioPeriodo && !$hayCambiosProductos) {
             return ['ok' => false, 'http_code' => 422, 'message' => 'Debe indicar una ampliación de período o al menos un cambio en productos.'];
         }
 
-        // Validar que no se quiten todos los productos operativos de la O/S sin dejar al menos uno
-        if ($idCotizacion > 0 && !empty($idsQuitar)) {
+        // Validar que no se quiten/desactiven todos los productos operativos de la O/S sin dejar al menos uno activo
+        if ($idCotizacion > 0 && (!empty($idsQuitar) || !empty($idsDesactivar))) {
             $ensayosOperativosActuales = is_array($os['ensayos'] ?? null) ? $os['ensayos'] : [];
-            $idsOperativosActuales = array_values(array_filter(array_map(static fn($e) => (int)($e['id'] ?? 0), $ensayosOperativosActuales)));
-            $restantesOperativos = array_diff($idsOperativosActuales, $idsQuitar);
+            $idsActivosActuales = array_values(array_filter(array_map(static fn($e) => (int)($e['id'] ?? 0), $ensayosOperativosActuales)));
+            $idsActivosResultantes = array_values(array_unique(array_merge(
+                array_diff($idsActivosActuales, $idsQuitar, $idsDesactivar),
+                array_diff($idsActivar, $idsQuitar, $idsDesactivar)
+            )));
             $nuevosValidosCount = 0;
             if (is_array($productosAgregar)) {
                 foreach ($productosAgregar as $paChk) {
@@ -644,8 +764,8 @@ class HojasServicioControlador extends ControladorBase {
                     }
                 }
             }
-            if (count($restantesOperativos) + $nuevosValidosCount <= 0) {
-                return ['ok' => false, 'http_code' => 422, 'message' => 'La Orden de Servicio debe mantener al menos un producto/ensayo habilitado.'];
+            if (count($idsActivosResultantes) + $nuevosValidosCount <= 0) {
+                return ['ok' => false, 'http_code' => 422, 'message' => 'La Orden de Servicio debe mantener al menos un producto/ensayo activo.'];
             }
         }
 
@@ -654,6 +774,8 @@ class HojasServicioControlador extends ControladorBase {
             'modificados' => [],
             'agregados' => [],
             'quitados' => [],
+            'desactivados' => [],
+            'reactivados' => [],
         ];
 
         try {
@@ -935,8 +1057,54 @@ class HojasServicioControlador extends ControladorBase {
                 }
             }
 
-            // 4. Si hay whitelist de ensayos permitidos activa en esta O/S, habilitar automáticamente los productos recién agregados
-            if ($nuevosIdsDetalle !== []) {
+            // 4. Aplicar activaciones/desactivaciones en orden_servicio_ensayos_permitidos y habilitar los recién agregados
+            if ($idCotizacion > 0 && (!empty($idsDesactivar) || !empty($idsActivar))) {
+                try {
+                    $osModelo->asegurarTablaEnsayosPermitidos();
+                    $idsPermitidosPrev = $osModelo->obtenerIdsPermitidos($idOS);
+
+                    // Todos los detalles actuales de la cotización en BD (ya tras quitar y agregar)
+                    $stAllDets = $db->prepare("SELECT id, descripcion_ensayo FROM cotizacion_detalles WHERE id_cotizacion = :id_cot");
+                    $stAllDets->execute(['id_cot' => $idCotizacion]);
+                    $mapDescDet = [];
+                    foreach ($stAllDets->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rowD) {
+                        $mapDescDet[(int)$rowD['id']] = (string)($rowD['descripcion_ensayo'] ?? '');
+                    }
+
+                    // Base de activos antes de aplicar desactivar/activar
+                    $baseActivos = ($idsPermitidosPrev === null)
+                        ? array_keys($mapDescDet)
+                        : array_values(array_intersect(array_map('intval', $idsPermitidosPrev), array_keys($mapDescDet)));
+
+                    // Agregar nuevos recién insertados y los marcados para reactivar; quitar los marcados para desactivar
+                    $activosFinales = array_values(array_unique(array_merge($baseActivos, $nuevosIdsDetalle, $idsActivar)));
+                    $activosFinales = array_values(array_diff($activosFinales, $idsDesactivar));
+                    $activosFinales = array_values(array_intersect($activosFinales, array_keys($mapDescDet)));
+
+                    if (!empty($activosFinales)) {
+                        $osModelo->guardarEnsayosPermitidos($idOS, $activosFinales, $usuarioId > 0 ? $usuarioId : null);
+                    }
+
+                    foreach ($idsDesactivar as $idD) {
+                        if (isset($mapDescDet[$idD])) {
+                            $resumenCambios['desactivados'][] = [
+                                'id_detalle' => $idD,
+                                'descripcion' => $mapDescDet[$idD],
+                            ];
+                        }
+                    }
+                    foreach ($idsActivar as $idA) {
+                        if (isset($mapDescDet[$idA]) && !in_array($idA, $idsDesactivar, true)) {
+                            $resumenCambios['reactivados'][] = [
+                                'id_detalle' => $idA,
+                                'descripcion' => $mapDescDet[$idA],
+                            ];
+                        }
+                    }
+                } catch (\Throwable $ePermToggle) {
+                    error_log('Actualizar desactivados/reactivados en whitelist O/S: ' . $ePermToggle->getMessage());
+                }
+            } elseif ($nuevosIdsDetalle !== []) {
                 try {
                     $idsPermitidosActuales = $osModelo->obtenerIdsPermitidos($idOS);
                     if (is_array($idsPermitidosActuales) && $idsPermitidosActuales !== []) {
@@ -1435,28 +1603,33 @@ class HojasServicioControlador extends ControladorBase {
                     'datos' => ['id_hoja' => (int)($hoja['id'] ?? $idHojaGuardada)],
                 ]);
 
-                // Sección 1 y 10: La RT-FM-13 recién guardada permanece en etapa 'recepcion_borrador' (recepcion_completa = 0)
-                // y solo ingresa a Laboratorio cuando Recepción marca explícitamente "Recepción completa".
+                // Nuevo flujo operativo CYCSA: al ingresar las muestras en RT-FM-13 (O/S aprobada),
+                // se crean e ingresan inmediatamente en Laboratorio (sin esperar aprobación previa en Operaciones).
+                // Recepción conserva su etapa de captura de datos/días y Operaciones queda como paso final de visualización y aprobación.
                 $marcarCompletaExplicita = !empty($datos['recepcion_completa']) || !empty($datos['marcar_recepcion_completa']);
                 if (
-                    $marcarCompletaExplicita &&
                     $idHojaGuardada > 0 &&
                     !empty($muestrasSaneadas) &&
                     function_exists('esOrdenServicioAprobada') &&
                     esOrdenServicioAprobada((string)($os['estado'] ?? ''))
                 ) {
-                    try {
-                        $db->prepare("
-                            UPDATE hojas_solicitud
-                            SET recepcion_completa = 1,
-                                etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END,
-                                fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
-                                recepcion_completada_por = COALESCE(recepcion_completada_por, :uid)
-                            WHERE id = :id_hoja
-                        ")->execute(['uid' => $usuarioId, 'id_hoja' => (int)$idHojaGuardada]);
-                    } catch (\Throwable $e) {
+                    if ($marcarCompletaExplicita) {
+                        try {
+                            $db->prepare("
+                                UPDATE hojas_solicitud
+                                SET recepcion_completa = 1,
+                                    etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END,
+                                    fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
+                                    recepcion_completada_por = COALESCE(recepcion_completada_por, :uid)
+                                WHERE id = :id_hoja
+                            ")->execute(['uid' => $usuarioId, 'id_hoja' => (int)$idHojaGuardada]);
+                        } catch (\Throwable $e) {
+                        }
                     }
-                    $modelo->ingresarMuestrasHojaALaboratorio($idOS, (int)$idHojaGuardada, $usuarioId, false);
+                    $modelo->ingresarMuestrasHojaALaboratorio($idOS, (int)$idHojaGuardada, $usuarioId, false, [
+                        'mantener_borrador_recepcion' => !$marcarCompletaExplicita,
+                        'solo_edades_recepcion' => true,
+                    ]);
                 }
                 
                 // Nota: Si la O/S estaba "Observada", se mantiene su estado para que el usuario pueda enviarla a revisión formal con el botón correspondiente.
@@ -1471,8 +1644,8 @@ class HojasServicioControlador extends ControladorBase {
                     );
                     $tieneCamposRecepcion = !empty($infoRec['campos_recepcion']);
                     $redirectDestino = $tieneCamposRecepcion
-                        ? '/Cycsa/publico/ordenes-servicio?id_os=' . $idOS . '&recepcion_hoja=' . (int)$idHojaGuardada
-                        : '/Cycsa/publico/ordenes-servicio?id_os=' . $idOS;
+                        ? '/Cycsa/publico/ordenes-servicio/ver?id=' . $idOS . '&recepcion_hoja=' . (int)$idHojaGuardada
+                        : '/Cycsa/publico/ordenes-servicio/ver?id=' . $idOS;
                 }
                 $_SESSION['exito'] = 'Hoja de Solicitud de Servicio CYCSA-RT-FM-13 (Reg: ' . $numReg . ') guardada exitosamente y PDF generado. <a href="/Cycsa/publico/hojas-servicio/descargar?id_os=' . $idOS . '&id_hoja=' . $idHojaGuardada . '" target="_blank" class="alert-link text-decoration-underline ms-2"><i class="fa-solid fa-file-pdf"></i> Ver PDF Oficial</a>.';
                 $respuesta->redirigir($redirectDestino);
@@ -1968,6 +2141,7 @@ class HojasServicioControlador extends ControladorBase {
 
         $modelo = new OperacionModelo();
         $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
 
         $hoja = null;
         if ($idHoja > 0) {
@@ -1976,7 +2150,16 @@ class HojasServicioControlador extends ControladorBase {
                 $idOS = (int)$hoja['id_os'];
             }
         } elseif ($idOS > 0) {
-            $hoja = $modelo->obtenerHojaSolicitudPorOS($idOS);
+            $hojasTodasInit = $modelo->obtenerHojasSolicitudPorOS($idOS);
+            foreach ($hojasTodasInit as $hCand) {
+                if (obtenerEstadoRevisionRecepcionHoja($hCand) === 'devuelta') {
+                    $hoja = $hCand;
+                    break;
+                }
+            }
+            if (!$hoja) {
+                $hoja = $modelo->obtenerHojaSolicitudPorOS($idOS);
+            }
             if ($hoja) {
                 $idHoja = (int)$hoja['id'];
             }
@@ -2031,6 +2214,11 @@ class HojasServicioControlador extends ControladorBase {
                 'muestras_con_datos' => $completas,
                 'etapa_flujo' => $th['etapa_flujo'] ?? 'recepcion_borrador',
                 'recepcion_completa' => (int)($th['recepcion_completa'] ?? 0),
+                'estado_revision_recepcion' => obtenerEstadoRevisionRecepcionHoja($th),
+                'fecha_envio_revision_recepcion' => $th['fecha_envio_revision_recepcion'] ?? null,
+                'fecha_aprobacion_recepcion' => $th['fecha_aprobacion_recepcion'] ?? null,
+                'motivo_devolucion_recepcion' => $th['motivo_devolucion_recepcion'] ?? null,
+                'nota_aprobacion_recepcion' => $th['nota_aprobacion_recepcion'] ?? null,
                 'fecha_recepcion_completa' => $th['fecha_recepcion_completa'] ?? null,
                 'motivo_reapertura_recepcion' => $th['motivo_reapertura_recepcion'] ?? null,
                 'autorizacion_urgente_supervisor' => (int)($th['autorizacion_urgente_supervisor'] ?? 0),
@@ -2217,6 +2405,19 @@ class HojasServicioControlador extends ControladorBase {
             }
         }
 
+        $prefijoSugeridoRec = determinarPrefijoMuestraOS($os);
+        foreach ($muestrasSalida as $msPref) {
+            $cPref = strtoupper(trim((string)($msPref['codigo_muestra'] ?? '')));
+            if (str_starts_with($cPref, 'MS-')) {
+                $prefijoSugeridoRec = 'MS';
+                break;
+            }
+            if (str_starts_with($cPref, 'MC-')) {
+                $prefijoSugeridoRec = 'MC';
+                break;
+            }
+        }
+
         $respuesta->enviarJson([
             'status' => 'success',
             'os' => [
@@ -2231,8 +2432,14 @@ class HojasServicioControlador extends ControladorBase {
                 'descripcion_ensayo' => $hoja['descripcion_ensayo'] ?? (!empty($hoja['id_detalle_cotizacion']) ? ($infoFormato['formato_nombre'] ?: 'Ensayo') : 'Multi-producto / Por asignar'),
                 'formato_nombre' => $infoFormato['formato_nombre'] ?? '',
                 'codigo_formato' => $infoFormato['codigo_formato'] ?? '',
+                'prefijo_muestra' => $prefijoSugeridoRec,
                 'etapa_flujo' => $hoja['etapa_flujo'] ?? 'recepcion_borrador',
                 'recepcion_completa' => (int)($hoja['recepcion_completa'] ?? 0),
+                'estado_revision_recepcion' => obtenerEstadoRevisionRecepcionHoja($hoja),
+                'fecha_envio_revision_recepcion' => $hoja['fecha_envio_revision_recepcion'] ?? null,
+                'fecha_aprobacion_recepcion' => $hoja['fecha_aprobacion_recepcion'] ?? null,
+                'motivo_devolucion_recepcion' => $hoja['motivo_devolucion_recepcion'] ?? null,
+                'nota_aprobacion_recepcion' => $hoja['nota_aprobacion_recepcion'] ?? null,
                 'fecha_recepcion_completa' => $hoja['fecha_recepcion_completa'] ?? null,
                 'motivo_reapertura_recepcion' => $hoja['motivo_reapertura_recepcion'] ?? null,
                 'autorizacion_urgente_supervisor' => (int)($hoja['autorizacion_urgente_supervisor'] ?? 0),
@@ -2454,7 +2661,7 @@ class HojasServicioControlador extends ControladorBase {
                 asegurarMatricesPorHojaYProductos($db, $idOS, $idHoja);
             }
 
-            // 3. Sincronizar con matrices técnicas en Operaciones / Laboratorio (soporta multi-producto y por hoja)
+            // 3. Sincronizar con matrices técnicas y programación de días/edades en Operaciones / Laboratorio
             sincronizarDatosRecepcionEnMatriz($db, $idHoja, $datosPorCodigo);
 
             // 3b. Sincronizar 'Nombre muestra' (y campos adicionales) hacia cada matriz (hoja × producto) destino
@@ -2513,12 +2720,33 @@ class HojasServicioControlador extends ControladorBase {
             return;
         }
 
+        // Fuera de la transacción: asegurar que toda muestra de esta RT-FM-13 exista en Laboratorio
+        // (soporta hojas históricas creadas antes del auto-ingreso) y sincronizar sus días/edades
+        if (!empty($os) && function_exists('esOrdenServicioAprobada') && esOrdenServicioAprobada((string)($os['estado'] ?? ''))) {
+            try {
+                $resLabRec = $modelo->ingresarMuestrasHojaALaboratorio($idOS, $idHoja, (int)($_SESSION['usuario_id'] ?? 1), false, [
+                    'mantener_borrador_recepcion' => true,
+                    'solo_edades_recepcion' => true,
+                ]);
+                if (!empty($resLabRec['ok']) && empty($resLabRec['ya_existia'])) {
+                    sincronizarDatosRecepcionEnMatriz($db, $idHoja, $datosPorCodigo);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         $muestrasCompletas = count(array_filter($datosPorCodigo, static fn($d) => !empty($d)));
         registrarEventoOS('hojas_servicio', 'datos_recepcion', "Datos de recepción actualizados en Hoja RT-FM-13 #{$idHoja} ({$muestrasCompletas} muestra(s))", $idOS, [
             'entidad_tipo' => 'rtfm13',
             'entidad_id' => $idHoja,
             'id_referencia' => $idHoja,
         ]);
+
+        if (!empty($datos['enviar_recepcion_revision'])) {
+            $confirmarParcial = !empty($datos['confirmar_envio_parcial']);
+            $this->procesarEnvioRevisionRecepcionHoja($db, $hoja, $os, $datosPorCodigo, $respuesta, $esAjax, $confirmarParcial);
+            return;
+        }
 
         if (!empty($datos['marcar_recepcion_completa'])) {
             $this->procesarCierreRecepcionHoja($db, $modelo, $hoja, $os, $datos, $datosPorCodigo, $respuesta, $esAjax);
@@ -2539,6 +2767,207 @@ class HojasServicioControlador extends ControladorBase {
         }
 
         $_SESSION['exito'] = 'Datos de recepción guardados y sincronizados con Operaciones para la Hoja RT-FM-13.';
+        $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS);
+    }
+
+    /**
+     * Envía los datos de Recepción de una Hoja RT-FM-13 a Revisión en el Módulo Operaciones.
+     * No libera a Laboratorio ni permite emitir informes oficiales hasta que Operaciones apruebe.
+     */
+    public function enviarRecepcionARevision(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!tienePermiso('recepcion', 'crear_editar') && !tienePermiso('ordenes_servicio', 'crear_editar') && !tienePermiso('operaciones', 'crear_editar')) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'No tiene permisos para enviar datos de recepción a revisión.'], 403);
+            return;
+        }
+
+        $esAjax = !empty($_SERVER['HTTP_X_REQUESTED_WITH'])
+            || (strpos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false);
+
+        if (!$peticion->esPost()) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Método no permitido.'], 405);
+            } else {
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            }
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!empty($datos['muestras_recepcion_json']) || !empty($datos['recepcion']) || !empty($datos['muestras_destino_json'])) {
+            $_POST['enviar_recepcion_revision'] = 1;
+            $this->guardarDatosRecepcion($peticion, $respuesta);
+            return;
+        }
+
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+            } else {
+                $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            }
+            return;
+        }
+
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $modelo = new OperacionModelo();
+        $hoja = $idHoja > 0 ? $modelo->obtenerHojaSolicitudPorId($idHoja) : null;
+        if (!$hoja) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'Hoja RT-FM-13 no encontrada.'], 404);
+            } else {
+                $_SESSION['error'] = 'Hoja RT-FM-13 no encontrada.';
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            }
+            return;
+        }
+
+        $idOS = (int)$hoja['id_os'];
+        $os = $modelo->obtenerOSPorId($idOS);
+        if (!$os || !esOrdenServicioAprobada((string)($os['estado'] ?? ''))) {
+            if ($esAjax) {
+                $respuesta->enviarJson(['status' => 'error', 'message' => 'La Orden de Servicio debe estar aprobada para enviar recepción a revisión.'], 409);
+            } else {
+                $_SESSION['error'] = 'La Orden de Servicio debe estar aprobada para enviar recepción a revisión.';
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS);
+            }
+            return;
+        }
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        $confirmarParcial = !empty($datos['confirmar_envio_parcial']);
+        $this->procesarEnvioRevisionRecepcionHoja($db, $hoja, $os, [], $respuesta, $esAjax, $confirmarParcial);
+    }
+
+    private function procesarEnvioRevisionRecepcionHoja(
+        PDO $db,
+        array $hoja,
+        array $os,
+        array $datosPorCodigo,
+        Respuesta $respuesta,
+        bool $esAjax,
+        bool $confirmarEnvioParcial = false
+    ): void {
+        $idHoja = (int)$hoja['id'];
+        $idOS = (int)$os['id'];
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 1);
+
+        $validacion = validarCamposObligatoriosRecepcionHoja($db, $idHoja, $datosPorCodigo);
+        $muestrasCompletas = is_array($validacion['muestras_completas'] ?? null) ? $validacion['muestras_completas'] : [];
+        $muestrasEnBlanco = is_array($validacion['muestras_en_blanco'] ?? null) ? $validacion['muestras_en_blanco'] : [];
+        $faltantesEmpezadas = is_array($validacion['faltantes_empezadas'] ?? null) ? $validacion['faltantes_empezadas'] : [];
+        $esEnvioParcial = false;
+
+        if (!$validacion['completo']) {
+            if (!empty($faltantesEmpezadas)) {
+                $msgFaltantes = 'Faltan datos obligatorios en muestras iniciadas antes de enviar a revisión: ' . implode(', ', $faltantesEmpezadas);
+                if ($esAjax) {
+                    $respuesta->enviarJson([
+                        'status' => 'error',
+                        'code' => 'RECEPCION_INCOMPLETA',
+                        'message' => $msgFaltantes,
+                        'faltantes' => $faltantesEmpezadas,
+                    ], 422);
+                    return;
+                }
+                $_SESSION['error'] = $msgFaltantes;
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS . '&recepcion_hoja=' . $idHoja);
+                return;
+            }
+
+            if (empty($muestrasCompletas)) {
+                $msgVacia = 'Debe completar al menos una muestra con sus datos obligatorios de recepción antes de enviar a revisión.';
+                if ($esAjax) {
+                    $respuesta->enviarJson([
+                        'status' => 'error',
+                        'code' => 'RECEPCION_INCOMPLETA',
+                        'message' => $msgVacia,
+                        'faltantes' => $validacion['faltantes'],
+                    ], 422);
+                    return;
+                }
+                $_SESSION['error'] = $msgVacia;
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS . '&recepcion_hoja=' . $idHoja);
+                return;
+            }
+
+            if (!$confirmarEnvioParcial) {
+                $cantComp = count($muestrasCompletas);
+                $cantBlanco = count($muestrasEnBlanco);
+                $msgConfirm = "Hay {$cantComp} muestra(s) completa(s) y {$cantBlanco} en blanco sin llenar. ¿Desea enviar a revisión en Operaciones solo las {$cantComp} muestra(s) ya llenas y dejar las otras {$cantBlanco} pendientes?";
+                if ($esAjax) {
+                    $respuesta->enviarJson([
+                        'status' => 'needs_confirmation',
+                        'code' => 'RECEPCION_PARCIAL_CONFIRMAR',
+                        'message' => $msgConfirm,
+                        'muestras_completas_count' => $cantComp,
+                        'muestras_en_blanco_count' => $cantBlanco,
+                        'muestras_completas' => $muestrasCompletas,
+                        'muestras_en_blanco' => $muestrasEnBlanco,
+                    ], 409);
+                    return;
+                }
+                $_SESSION['error'] = $msgConfirm;
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS . '&recepcion_hoja=' . $idHoja);
+                return;
+            }
+
+            $esEnvioParcial = true;
+        }
+
+        $db->prepare("
+            UPDATE hojas_solicitud
+            SET estado_revision_recepcion = 'en_revision',
+                fecha_envio_revision_recepcion = NOW(),
+                enviado_revision_recepcion_por = :uid,
+                motivo_devolucion_recepcion = NULL,
+                recepcion_completa = 0
+            WHERE id = :id_hoja
+        ")->execute([
+            'uid' => $usuarioId,
+            'id_hoja' => $idHoja,
+        ]);
+
+        $cantCompFinal = count($muestrasCompletas);
+        $cantBlancoFinal = count($muestrasEnBlanco);
+        $descEvento = $esEnvioParcial
+            ? "Datos de Recepción enviados parcialmente a revisión en Operaciones para Hoja RT-FM-13 #{$idHoja} ({$cantCompFinal} completa(s), {$cantBlancoFinal} pendiente(s) en blanco)"
+            : "Datos de Recepción enviados a revisión en Operaciones para Hoja RT-FM-13 #{$idHoja}";
+
+        registrarEventoOS('hojas_servicio', 'enviar_recepcion_revision', $descEvento, $idOS, [
+            'entidad_tipo' => 'rtfm13',
+            'entidad_id' => $idHoja,
+            'id_referencia' => $idHoja,
+            'datos' => [
+                'estado_revision_recepcion' => 'en_revision',
+                'envio_parcial' => $esEnvioParcial,
+                'muestras_completas_count' => $cantCompFinal,
+                'muestras_en_blanco_count' => $cantBlancoFinal,
+            ],
+        ]);
+
+        $msgExito = $esEnvioParcial
+            ? "Se guardaron y enviaron {$cantCompFinal} muestra(s) completa(s) a revisión en Operaciones. Las {$cantBlancoFinal} muestra(s) en blanco quedan pendientes para llenarse cuando corresponda."
+            : 'Datos de recepción guardados y enviados a revisión en Operaciones. Una vez aprobados, se liberarán para Laboratorio e informes.';
+
+        if ($esAjax) {
+            $respuesta->enviarJson([
+                'status' => 'success',
+                'message' => $msgExito,
+                'id_hoja' => $idHoja,
+                'estado_revision_recepcion' => 'en_revision',
+                'etapa_flujo' => $hoja['etapa_flujo'] ?? 'recepcion_borrador',
+                'recepcion_completa' => 0,
+                'envio_parcial' => $esEnvioParcial,
+                'muestras_completas_count' => $cantCompFinal,
+                'muestras_en_blanco_count' => $cantBlancoFinal,
+            ]);
+            return;
+        }
+
+        $_SESSION['exito'] = $msgExito;
         $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS);
     }
 
@@ -2676,6 +3105,10 @@ class HojasServicioControlador extends ControladorBase {
         $stmtUpHoja = $db->prepare("
             UPDATE hojas_solicitud
             SET recepcion_completa = 1,
+                estado_revision_recepcion = 'aprobada',
+                fecha_aprobacion_recepcion = COALESCE(fecha_aprobacion_recepcion, NOW()),
+                aprobado_recepcion_por = COALESCE(aprobado_recepcion_por, :uid_apr),
+                motivo_devolucion_recepcion = NULL,
                 etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_borrador' THEN 'recepcion_completa' ELSE etapa_flujo END,
                 fecha_recepcion_completa = COALESCE(fecha_recepcion_completa, NOW()),
                 recepcion_completada_por = :uid,
@@ -2684,6 +3117,7 @@ class HojasServicioControlador extends ControladorBase {
             WHERE id = :id_hoja
         ");
         $stmtUpHoja->execute([
+            'uid_apr' => $usuarioId,
             'uid' => $usuarioId,
             'urg' => (!$validacion['completo'] && $forzarUrgente) ? 1 : 0,
             'murg' => (!$validacion['completo'] && $forzarUrgente) ? $motivoUrgente : null,
@@ -2835,5 +3269,467 @@ class HojasServicioControlador extends ControladorBase {
 
         $_SESSION['exito'] = 'Recepción reabierta para la Hoja RT-FM-13 #' . $idHoja . '.';
         $respuesta->redirigir('/Cycsa/publico/ordenes-servicio?id_os=' . $idOS . '&recepcion_hoja=' . $idHoja);
+    }
+
+    private function puedeConsultarDocumentosCotizacionEnRTFM13(): bool {
+        $rol = (int)($_SESSION['usuario_rol'] ?? 0);
+        if ($rol === 1) {
+            return true;
+        }
+        foreach (['recepcion', 'hojas_servicio', 'ordenes_servicio', 'laboratorio', 'operaciones', 'cotizaciones'] as $mod) {
+            if (function_exists('tienePermiso') && (tienePermiso($mod, 'ver') || tienePermiso($mod, 'crear_editar'))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Vista imprimible / lectura directa del Anexo Técnico de la Cotización vinculada a una O/S,
+     * accesible para quienes llenan el RT-FM-13 (Recepción, O/S, Laboratorio).
+     */
+    public function verAnexoCotizacion(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!$this->puedeConsultarDocumentosCotizacionEnRTFM13()) {
+            http_response_code(403);
+            echo 'No tiene permisos para consultar el Anexo Técnico de esta Orden de Servicio.';
+            return;
+        }
+
+        $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
+        if ($idOS <= 0) {
+            http_response_code(400);
+            echo 'Orden de Servicio inválida.';
+            return;
+        }
+
+        $osModelo = new \Cycsa\Modulos\OrdenesServicio\Modelos\OrdenServicioModelo();
+        $os = $osModelo->obtenerPorId($idOS);
+        if (!$os || empty($os['id_cotizacion'])) {
+            http_response_code(404);
+            echo 'No se encontró la cotización vinculada a esta Orden de Servicio.';
+            return;
+        }
+
+        $cotModelo = new \Cycsa\Modulos\Cotizaciones\Modelos\CotizacionModelo();
+        $cot = $cotModelo->obtenerPorId((int)$os['id_cotizacion']);
+        if (!$cot) {
+            http_response_code(404);
+            echo 'Cotización no encontrada.';
+            return;
+        }
+
+        $anexoHtml = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::renderDesdeCotizacion($cot, false);
+        $codigoCot = htmlspecialchars((string)($cot['codigo'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $codigoOs = htmlspecialchars((string)($os['codigo_os'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $proyecto = htmlspecialchars((string)($os['nombre_proyecto'] ?? ($cot['nombre_proyecto'] ?? '')), ENT_QUOTES, 'UTF-8');
+        $cliente = htmlspecialchars((string)($os['cliente_nombre'] ?? ($cot['cliente_nombre'] ?? '')), ENT_QUOTES, 'UTF-8');
+        $urlPdf = '/Cycsa/publico/hojas-servicio/ver-cotizacion-pdf?id_os=' . $idOS;
+        $adjuntoUrl = !empty($cot['archivo_adjunto']) ? ('/Cycsa/publico/' . ltrim((string)$cot['archivo_adjunto'], '/')) : '';
+
+        echo '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">'
+            . '<title>Anexo Técnico · ' . $codigoCot . ' · ' . $codigoOs . '</title>'
+            . '<style>'
+            . 'body{font-family:Inter,Arial,sans-serif;background:#f1f5f9;margin:0;padding:20px;color:#0f172a;}'
+            . '.wrap{max-width:960px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:22px 26px;box-shadow:0 8px 24px rgba(15,23,42,.06);}'
+            . '.bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:2px solid #1F3864;padding-bottom:12px;margin-bottom:18px;}'
+            . '.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:6px;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer;border:1px solid #cbd5e1;background:#f8fafc;color:#1F3864;}'
+            . '.btn-p{background:#1F3864;color:#fff;border-color:#1F3864;}'
+            . '@media print{.no-print{display:none!important;}body{background:#fff;padding:0;}.wrap{border:none;box-shadow:none;padding:0;}}'
+            . '</style></head><body><div class="wrap">'
+            . '<div class="bar">'
+            . '<div><div style="font-size:16px;font-weight:700;color:#1F3864;">Anexo Técnico · Cotización ' . $codigoCot . ' (' . $codigoOs . ')</div>'
+            . '<div style="font-size:12.5px;color:#475569;margin-top:2px;">Cliente: <strong>' . $cliente . '</strong> · Proyecto: ' . $proyecto . '</div></div>'
+            . '<div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">'
+            . '<a class="btn btn-p" href="' . htmlspecialchars($urlPdf, ENT_QUOTES, 'UTF-8') . '" target="_blank">Abrir PDF Cotización</a>'
+            . ($adjuntoUrl !== '' ? '<a class="btn" href="' . htmlspecialchars($adjuntoUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank">Archivo Adjunto</a>' : '')
+            . '<button type="button" class="btn" onclick="window.print()">Imprimir</button>'
+            . '</div></div>';
+
+        if ($anexoHtml !== '') {
+            echo $anexoHtml;
+        } else {
+            echo '<div style="padding:24px;text-align:center;color:#64748b;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;">'
+                . 'Esta cotización no tiene un Anexo Técnico estructurado incluido. Puede consultar el PDF oficial completo de la cotización con el botón superior.'
+                . '</div>';
+        }
+        echo '</div></body></html>';
+    }
+
+    /**
+     * Genera y entrega el PDF oficial de la Cotización (RG-FM-31 + Anexo Técnico) vinculada a la O/S,
+     * accesible para quienes llenan el RT-FM-13 sin requerir permiso comercial del módulo Cotizaciones.
+     */
+    public function verCotizacionPdf(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!$this->puedeConsultarDocumentosCotizacionEnRTFM13()) {
+            http_response_code(403);
+            echo 'No tiene permisos para ver el PDF de la cotización.';
+            return;
+        }
+
+        $idOS = (int)($_GET['id_os'] ?? ($_GET['id'] ?? 0));
+        if ($idOS <= 0) {
+            http_response_code(400);
+            echo 'Orden de Servicio inválida.';
+            return;
+        }
+
+        $osModelo = new \Cycsa\Modulos\OrdenesServicio\Modelos\OrdenServicioModelo();
+        $os = $osModelo->obtenerPorId($idOS);
+        if (!$os || empty($os['id_cotizacion'])) {
+            http_response_code(404);
+            echo 'Cotización vinculada no encontrada.';
+            return;
+        }
+
+        $cotModelo = new \Cycsa\Modulos\Cotizaciones\Modelos\CotizacionModelo();
+        $cotizacion = $cotModelo->obtenerPorId((int)$os['id_cotizacion']);
+        if (!$cotizacion) {
+            http_response_code(404);
+            echo 'Cotización no encontrada.';
+            return;
+        }
+
+        $detalles = $cotModelo->obtenerDetalles((int)$cotizacion['id']);
+        $pdfContenido = generarCotizacionPDF($cotizacion, $detalles);
+        $versionImpresa = max(1, (int)($cotizacion['version'] ?? 1));
+
+        if (!defined('PHPUNIT_RUNNING')) {
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="Cotizacion_' . ($cotizacion['codigo'] ?? $cotizacion['id']) . '_V' . $versionImpresa . '.pdf"');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('Expires: 0');
+            echo $pdfContenido;
+            exit;
+        }
+        echo $pdfContenido;
+    }
+
+    /**
+     * Agrega N muestras correlativas adicionales directamente a un producto específico
+     * dentro de una Hoja RT-FM-13 desde el flujo de Datos de Recepción (sin perder datos previos).
+     */
+    public function agregarMuestrasProducto(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!tienePermiso('recepcion', 'crear_editar') && !tienePermiso('ordenes_servicio', 'crear_editar') && !tienePermiso('operaciones', 'crear_editar')) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'No tiene permisos para agregar muestras en recepción.'], 403);
+            return;
+        }
+        if (!$peticion->esPost()) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Método no permitido.'], 405);
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            $respuesta->enviarJson(['status' => 'error', 'message' => 'Token CSRF inválido o sesión expirada.'], 403);
+            return;
+        }
+
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $idDetalleCot = (int)($datos['id_detalle_cotizacion'] ?? 0);
+        $cantidad = (int)($datos['cantidad'] ?? 0);
+        $prefijoParam = strtoupper(trim((string)($datos['prefijo'] ?? '')));
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $res = $this->ejecutarAgregarMuestrasAProducto($db, $idHoja, $idDetalleCot, $cantidad, $prefijoParam);
+        $httpCode = (int)($res['http_code'] ?? (($res['status'] ?? '') === 'success' ? 200 : 400));
+        unset($res['http_code']);
+        $respuesta->enviarJson($res, $httpCode);
+    }
+
+    /**
+     * Lógica transaccional y testable para agregar N muestras nuevas a un producto habilitado
+     * en una hoja RT-FM-13, conservando intactas todas las muestras y datos de recepción previos.
+     */
+    public function ejecutarAgregarMuestrasAProducto(
+        \PDO $db,
+        int $idHoja,
+        int $idDetalleCotizacion,
+        int $cantidad,
+        string $prefijoParam = ''
+    ): array {
+        if ($idHoja <= 0) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 inválida.', 'http_code' => 400];
+        }
+        if ($idDetalleCotizacion <= 0) {
+            return ['status' => 'error', 'message' => 'Debe seleccionar un producto / ensayo válido.', 'http_code' => 400];
+        }
+        if ($cantidad < 1 || $cantidad > 100) {
+            return ['status' => 'error', 'message' => 'La cantidad de muestras a agregar debe estar entre 1 y 100.', 'http_code' => 400];
+        }
+
+        \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
+        $modelo = new OperacionModelo();
+        $hoja = $modelo->obtenerHojaSolicitudPorId($idHoja);
+        if (!$hoja) {
+            return ['status' => 'error', 'message' => 'Hoja RT-FM-13 no encontrada.', 'http_code' => 404];
+        }
+
+        $idOS = (int)$hoja['id_os'];
+        $os = $modelo->obtenerOSPorId($idOS);
+        $estadoOS = (string)($os['estado'] ?? '');
+        if (!$os || in_array($estadoOS, ['Finalizado', 'Archivado', 'Cerrado'], true)) {
+            return ['status' => 'error', 'message' => 'La Orden de Servicio está cerrada o archivada y no admite nuevas muestras.', 'http_code' => 409];
+        }
+        if (!esOrdenServicioAprobada($estadoOS)) {
+            return ['status' => 'error', 'message' => 'La Orden de Servicio debe estar aprobada para agregar muestras.', 'http_code' => 409];
+        }
+
+        // Validar que el producto/detalle pertenece a la O/S y está habilitado
+        $stmtDet = $db->prepare("
+            SELECT id, id_producto, descripcion_ensayo, codigo_servicio
+            FROM cotizacion_detalles
+            WHERE id = :id_det AND id_cotizacion = :id_cot
+            LIMIT 1
+        ");
+        $stmtDet->execute([
+            'id_det' => $idDetalleCotizacion,
+            'id_cot' => (int)($os['id_cotizacion'] ?? 0),
+        ]);
+        $detalleRow = $stmtDet->fetch(PDO::FETCH_ASSOC);
+        if (!$detalleRow) {
+            return ['status' => 'error', 'message' => 'El producto seleccionado no pertenece a esta Orden de Servicio.', 'http_code' => 404];
+        }
+
+        $osModelo = new \Cycsa\Modulos\OrdenesServicio\Modelos\OrdenServicioModelo();
+        $idsPermitidos = $osModelo->obtenerIdsPermitidos($idOS);
+        if ($idsPermitidos !== null && !in_array($idDetalleCotizacion, $idsPermitidos, true)) {
+            return ['status' => 'error', 'message' => 'El producto seleccionado está desactivado en el período activo de la O/S.', 'http_code' => 409];
+        }
+
+        $pltModelo = new \Cycsa\Modulos\Configuracion\Modelos\PlantillaModelo();
+        $detallesExistentes = $pltModelo->obtenerDetallesPorHoja($idHoja);
+        $muestrasJsonArr = json_decode((string)($hoja['muestras_json'] ?? '[]'), true) ?: [];
+
+        // Determinar prefijo (MC / MS)
+        $prefijo = in_array($prefijoParam, ['MC', 'MS'], true) ? $prefijoParam : '';
+        if ($prefijo === '') {
+            foreach ($detallesExistentes as $dPref) {
+                $cUp = strtoupper(trim((string)($dPref['codigo_muestra'] ?? '')));
+                if (str_starts_with($cUp, 'MS-')) {
+                    $prefijo = 'MS';
+                    break;
+                }
+                if (str_starts_with($cUp, 'MC-')) {
+                    $prefijo = 'MC';
+                    break;
+                }
+            }
+        }
+        if ($prefijo === '') {
+            $prefijo = determinarPrefijoMuestraOS($os);
+        }
+        $tipoSecuencia = ($prefijo === 'MS') ? 'Laboratorio' : 'Campo';
+
+        $anio = (int)date('Y');
+        $anioShort = (int)date('y');
+        $nextCorr = max(1, (int)$modelo->obtenerSiguienteConsecutivoMuestra($anio, $prefijo, $idOS));
+
+        // Asegurar no colisionar con ningún código ya existente en la hoja o BD
+        $codigosExistentesSet = [];
+        $maxOrden = 0;
+        foreach ($detallesExistentes as $dEx) {
+            $maxOrden = max($maxOrden, (int)($dEx['orden'] ?? 0));
+            $cEx = strtoupper(trim((string)($dEx['codigo_muestra'] ?? '')));
+            if ($cEx !== '') {
+                $codigosExistentesSet[$cEx] = true;
+                if (preg_match('/^' . preg_quote($prefijo, '/') . '-(\d+)-(?:' . $anio . '|' . $anioShort . ')/i', $cEx, $mC)) {
+                    $nextCorr = max($nextCorr, ((int)$mC[1]) + 1);
+                }
+            }
+        }
+        foreach ($muestrasJsonArr as $mEx) {
+            if (!is_array($mEx)) continue;
+            $cEx = strtoupper(trim((string)($mEx['nombre_muestra'] ?? ($mEx['codigo_muestra'] ?? ''))));
+            if ($cEx !== '') {
+                $codigosExistentesSet[$cEx] = true;
+                if (preg_match('/^' . preg_quote($prefijo, '/') . '-(\d+)-(?:' . $anio . '|' . $anioShort . ')/i', $cEx, $mC)) {
+                    $nextCorr = max($nextCorr, ((int)$mC[1]) + 1);
+                }
+            }
+        }
+
+        // Resolver ensayo_id y plantilla sugerida para las nuevas muestras (con fallback seguro para FK NOT NULL)
+        $ensayoId = (int)($detalleRow['id_producto'] ?? 0);
+        if ($ensayoId <= 0) {
+            $ensayoId = 1;
+        }
+        $plantillaIdDb = null;
+        $versionIdDb = null;
+        $sug = $pltModelo->obtenerPlantillaSugerida($ensayoId);
+        if ($sug && !empty($sug['id'])) {
+            $plantillaIdDb = (int)$sug['id'];
+        }
+        if ($plantillaIdDb === null) {
+            foreach ($detallesExistentes as $dPlt) {
+                if ((int)($dPlt['id_detalle_cotizacion'] ?? 0) === $idDetalleCotizacion && !empty($dPlt['plantilla_id'])) {
+                    $plantillaIdDb = (int)$dPlt['plantilla_id'];
+                    break;
+                }
+            }
+        }
+        if ($plantillaIdDb === null) {
+            foreach ($detallesExistentes as $dPlt) {
+                if (!empty($dPlt['plantilla_id'])) {
+                    $plantillaIdDb = (int)$dPlt['plantilla_id'];
+                    break;
+                }
+            }
+        }
+        if ($plantillaIdDb === null) {
+            $pltFallback = (int)$db->query("SELECT id FROM plantillas ORDER BY id ASC LIMIT 1")->fetchColumn();
+            if ($pltFallback > 0) {
+                $plantillaIdDb = $pltFallback;
+            }
+        }
+        if ($plantillaIdDb !== null) {
+            $stV = $db->prepare("SELECT pv.id FROM plantillas p JOIN plantilla_versiones pv ON (p.id = pv.plantilla_id AND p.version_actual = pv.version) WHERE p.id = :pid LIMIT 1");
+            $stV->execute(['pid' => $plantillaIdDb]);
+            $versionIdDb = $stV->fetchColumn() ?: null;
+        }
+
+        $tieneColDetCot = false;
+        try {
+            $chkCol = $db->query("SHOW COLUMNS FROM hojas_solicitud_detalles LIKE 'id_detalle_cotizacion'");
+            $tieneColDetCot = (bool)($chkCol && $chkCol->fetch(PDO::FETCH_ASSOC));
+        } catch (\Throwable $e) {
+            $tieneColDetCot = false;
+        }
+
+        $descDefault = ($prefijo === 'MS') ? 'Muestra entregada en laboratorio' : 'Muestra tomada en campo';
+        $obsDefault = ($prefijo === 'MS') ? 'Recepción Lab Central' : 'Muestreo en Obra';
+
+        $codigosAgregados = [];
+        $ultimoCorrUsado = $nextCorr - 1;
+
+        $transaccionPropia = !$db->inTransaction();
+        if ($transaccionPropia) {
+            $db->beginTransaction();
+        }
+        try {
+            $sqlIns = $tieneColDetCot
+                ? "INSERT INTO hojas_solicitud_detalles (
+                        id_hoja_solicitud, id_detalle_cotizacion, orden, codigo_muestra, descripcion_ubicacion, observacion_edad, datos_recepcion_json,
+                        ensayo_id, plantilla_id, plantilla_version_id, seleccion_manual, motivo_cambio, bloqueado_recepcion
+                   ) VALUES (
+                        :hid, :id_det_cot, :ord, :cod, :desc, :obs, NULL,
+                        :eid, :pid, :vid, 0, NULL, 0
+                   )"
+                : "INSERT INTO hojas_solicitud_detalles (
+                        id_hoja_solicitud, orden, codigo_muestra, descripcion_ubicacion, observacion_edad, datos_recepcion_json,
+                        ensayo_id, plantilla_id, plantilla_version_id, seleccion_manual, motivo_cambio, bloqueado_recepcion
+                   ) VALUES (
+                        :hid, :ord, :cod, :desc, :obs, NULL,
+                        :eid, :pid, :vid, 0, NULL, 0
+                   )";
+            $stmtIns = $db->prepare($sqlIns);
+
+            for ($i = 0; $i < $cantidad; $i++) {
+                do {
+                    $codNuevo = sprintf('%s-%04d-%02d', $prefijo, $nextCorr, $anioShort);
+                    $ultimoCorrUsado = $nextCorr;
+                    $nextCorr++;
+                } while (isset($codigosExistentesSet[strtoupper($codNuevo)]));
+                $codigosExistentesSet[strtoupper($codNuevo)] = true;
+                $maxOrden++;
+
+                $paramsIns = [
+                    'hid' => $idHoja,
+                    'ord' => $maxOrden,
+                    'cod' => $codNuevo,
+                    'desc' => $descDefault,
+                    'obs' => $obsDefault,
+                    'eid' => $ensayoId,
+                    'pid' => $plantillaIdDb,
+                    'vid' => $versionIdDb,
+                ];
+                if ($tieneColDetCot) {
+                    $paramsIns['id_det_cot'] = $idDetalleCotizacion;
+                }
+                $stmtIns->execute($paramsIns);
+
+                $muestrasJsonArr[] = [
+                    'nombre_muestra' => $codNuevo,
+                    'codigo_muestra' => $codNuevo,
+                    'descripcion' => $descDefault,
+                    'info_importante' => $obsDefault,
+                    'id_detalle_cotizacion' => $idDetalleCotizacion,
+                    'ensayo_id' => $ensayoId,
+                    'plantilla_id' => $plantillaIdDb ?? 0,
+                    'es_replica' => 0,
+                ];
+                $codigosAgregados[] = $codNuevo;
+            }
+
+            // Actualizar muestras_json y reabrir a borrador de recepción para completar y revisar las muestras nuevas
+            $db->prepare("
+                UPDATE hojas_solicitud
+                SET muestras_json = :mjson,
+                    recepcion_completa = 0,
+                    estado_revision_recepcion = 'borrador',
+                    etapa_flujo = CASE WHEN etapa_flujo = 'recepcion_completa' THEN 'recepcion_borrador' ELSE etapa_flujo END
+                WHERE id = :hid
+            ")->execute([
+                'mjson' => json_encode(array_values($muestrasJsonArr), JSON_UNESCAPED_UNICODE),
+                'hid' => $idHoja,
+            ]);
+
+            // Sincronizar secuencia de muestras
+            if ($ultimoCorrUsado > 0) {
+                $db->prepare("
+                    INSERT INTO secuencias_muestras (anio, tipo_muestra, ultimo_correlativo)
+                    VALUES (:anio, :tipo, :corr)
+                    ON DUPLICATE KEY UPDATE ultimo_correlativo = GREATEST(ultimo_correlativo, :corr2)
+                ")->execute([
+                    'anio' => $anio,
+                    'tipo' => $tipoSecuencia,
+                    'corr' => $ultimoCorrUsado,
+                    'corr2' => $ultimoCorrUsado,
+                ]);
+            }
+
+            if (function_exists('asegurarMatricesPorHojaYProductos')) {
+                asegurarMatricesPorHojaYProductos($db, $idOS, $idHoja);
+            }
+
+            if ($transaccionPropia && $db->inTransaction()) {
+                $db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($transaccionPropia && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            error_log('Error al agregar muestras a producto en RT-FM-13 #' . $idHoja . ': ' . $e->getMessage());
+            return ['status' => 'error', 'message' => 'No se pudieron agregar las muestras: ' . $e->getMessage(), 'http_code' => 500];
+        }
+
+        // Sincronizar de inmediato las nuevas muestras agregadas hacia Laboratorio sin cerrar el borrador de Recepción
+        try {
+            $modelo->ingresarMuestrasHojaALaboratorio($idOS, $idHoja, (int)($_SESSION['usuario_id'] ?? 1), false, [
+                'mantener_borrador_recepcion' => true,
+                'solo_edades_recepcion' => true,
+            ]);
+        } catch (\Throwable $e) {
+        }
+
+        $descProd = (string)($detalleRow['descripcion_ensayo'] ?? 'Producto');
+        registrarEventoOS('hojas_servicio', 'agregar_muestras_recepcion', "Se agregaron {$cantidad} muestra(s) nueva(s) a '{$descProd}' en Hoja RT-FM-13 #{$idHoja}: " . implode(', ', $codigosAgregados), $idOS, [
+            'entidad_tipo' => 'rtfm13',
+            'entidad_id' => $idHoja,
+            'id_referencia' => $idHoja,
+        ]);
+
+        return [
+            'status' => 'success',
+            'message' => "Se agregaron {$cantidad} muestra(s) nueva(s) a {$descProd}. Complete sus datos de recepción.",
+            'id_hoja' => $idHoja,
+            'id_detalle_cotizacion' => $idDetalleCotizacion,
+            'cantidad_agregada' => count($codigosAgregados),
+            'codigos_agregados' => $codigosAgregados,
+            'http_code' => 200,
+        ];
     }
 }

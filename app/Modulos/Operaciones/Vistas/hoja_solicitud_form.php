@@ -508,6 +508,62 @@
                 </div>
             </div>
 
+            <?php
+                $esAcredFormGlobal = (isset($hoja['es_acreditado']) && (int)$hoja['es_acreditado'] === 1);
+                $mapaAcredForm = [];
+                if (!empty($hoja['acreditacion_productos_json'])) {
+                    $decAcredF = json_decode((string)$hoja['acreditacion_productos_json'], true);
+                    if (is_array($decAcredF)) {
+                        $mapaAcredForm = $decAcredF;
+                    }
+                }
+                $detallesFormAcred = isset($detalles) && is_array($detalles) ? $detalles : [];
+            ?>
+            <div style="margin-top:14px; padding:12px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #1F3864; border-radius:8px;">
+                <div style="font-size:12.5px; font-weight:700; color:#1F3864; margin-bottom:4px;">
+                    <i class="fa-solid fa-certificate"></i> Acreditación PJLA #134013 por Producto / Ensayo (CYCSA-RT-FM-22)
+                </div>
+                <div style="font-size:11.5px; color:#475569; margin-bottom:9px;">
+                    Marque cuáles ensayos salen con el <strong>formato oficial acreditado (con sello PJLA)</strong> y cuáles con el <strong>formato clásico sin logo</strong>.
+                </div>
+                <?php if (!empty($detallesFormAcred)): ?>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px;">
+                        <?php foreach ($detallesFormAcred as $detA):
+                            $idDetA = (int)($detA['id'] ?? 0);
+                            if ($idDetA <= 0) continue;
+                            $nomDetA = (string)($detA['descripcion_ensayo'] ?? ($detA['nombre_comercial'] ?? ('Ensayo #' . $idDetA)));
+                            $checkedDetA = array_key_exists((string)$idDetA, $mapaAcredForm)
+                                ? ((int)$mapaAcredForm[(string)$idDetA] === 1)
+                                : $esAcredFormGlobal;
+                            $esAcredAlcance = function_exists('esEnsayoAcreditadoPorDefecto') ? esEnsayoAcreditadoPorDefecto($detA, []) : false;
+                        ?>
+                            <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:#fff; border:1.5px solid <?= $checkedDetA ? '#16a34a' : '#cbd5e1' ?>; border-radius:6px; cursor:pointer; margin:0;">
+                                <input type="hidden" name="acreditacion_producto[<?= $idDetA ?>]" value="0">
+                                <input type="checkbox" name="acreditacion_producto[<?= $idDetA ?>]" value="1" <?= $checkedDetA ? 'checked' : '' ?> style="margin-top:3px; width:16px; height:16px; accent-color:#15803d;">
+                                <span>
+                                    <strong style="font-size:12px; color:#0f172a; display:block;"><?= htmlspecialchars($nomDetA, ENT_QUOTES, 'UTF-8') ?></strong>
+                                    <small style="color:<?= $checkedDetA ? '#166534' : '#475569' ?>; font-weight:600;"><?= $checkedDetA ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico sin logo' ?></small>
+                                    <?php if ($esAcredAlcance): ?>
+                                        <span style="display:inline-block; margin-left:4px; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8;">Alcance PJLA</span>
+                                    <?php endif; ?>
+                                </span>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                <?php else: ?>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer;">
+                            <input type="radio" name="es_acreditado" value="1" <?= $esAcredFormGlobal ? 'checked' : '' ?> style="margin-top:3px;">
+                            <span><strong style="font-size:12.5px; color:#166534;">Acreditado (PJLA #134013)</strong><br><small style="color:#475569;">Formato oficial acreditado con sello PJLA.</small></span>
+                        </label>
+                        <label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer;">
+                            <input type="radio" name="es_acreditado" value="0" <?= !$esAcredFormGlobal ? 'checked' : '' ?> style="margin-top:3px;">
+                            <span><strong style="font-size:12.5px; color:#1e293b;">No Acreditado</strong><br><small style="color:#475569;">Formato estándar anterior sin sello PJLA.</small></span>
+                        </label>
+                    </div>
+                <?php endif; ?>
+            </div>
+
             <?php $incFirmaAdForm = !empty($hoja['incluir_firma_adicional']); ?>
             <div style="margin-top:14px; padding:12px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
                 <input type="hidden" name="incluir_firma_adicional" id="hs_form_incluir_firma_adicional" value="<?= $incFirmaAdForm ? '1' : '0' ?>">

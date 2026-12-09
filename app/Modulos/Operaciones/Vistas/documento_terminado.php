@@ -12,6 +12,34 @@ $archivoMd = (string)($detalle['archivo_markdown'] ?? '');
 $revisionInfo = obtenerEstadoRevisionMatriz($detalle['resultados_json'] ?? '');
 $ccMatrizInfo = obtenerEstadoControlCalidadMatriz($detalle['resultados_json'] ?? '');
 $csrfToken = (string)($_SESSION['csrf_token'] ?? '');
+$estadoRecepcionDoc = (string)($estadoRecepcionDoc ?? ($idHojaActivo > 0 ? 'borrador' : 'aprobada'));
+$motivoDevRecepcionDoc = (string)($motivoDevRecepcionDoc ?? '');
+$esCompactacionDoc = !empty($esCompactacionDoc) || (function_exists('esItemCompactacion') && esItemCompactacion($detalle));
+$ensayosHojaDoc = is_array($ensayosHojaDoc ?? null) ? $ensayosHojaDoc : [];
+
+$recepcionAprobadaDoc = ($estadoRecepcionDoc === 'aprobada');
+$tecnicoAprobadoDoc = ($revisionInfo['estado'] === 'aprobada') || $esCompactacionDoc;
+$documentoCompletoAprobado = $recepcionAprobadaDoc && ($revisionInfo['estado'] === 'aprobada');
+$puedeAprobarDocumentoFinal = $esSupervisor
+    && !$documentoCompletoAprobado
+    && ($esCompactacionDoc || !empty($revisionInfo['tiene_resultados']) || !empty($revisionInfo['puede_aprobar']));
+$puedeDevolverDocumentoFinal = $esSupervisor && !$documentoCompletoAprobado;
+
+$etiquetaRecDoc = match ($estadoRecepcionDoc) {
+    'aprobada' => ['clase' => 'cy-pill-ok', 'texto' => 'Recepción: Aprobada'],
+    'en_revision' => ['clase' => 'cy-pill-warn', 'texto' => 'Recepción: En revisión'],
+    'devuelta' => ['clase' => 'cy-pill-danger', 'texto' => 'Recepción: Devuelta'],
+    default => ['clase' => 'cy-pill-pend', 'texto' => 'Recepción: Pendiente'],
+};
+$etiquetaTecDoc = $esCompactacionDoc
+    ? ['clase' => 'cy-pill-pend', 'texto' => 'Técnico: No aplica (Compactación)']
+    : match ((string)($revisionInfo['estado'] ?? 'pendiente')) {
+        'aprobada' => ['clase' => 'cy-pill-ok', 'texto' => 'Técnico: Aprobada'],
+        'en_revision' => ['clase' => 'cy-pill-warn', 'texto' => 'Técnico: En revisión'],
+        'devuelta' => ['clase' => 'cy-pill-danger', 'texto' => 'Técnico: Devuelta'],
+        'borrador' => ['clase' => 'cy-pill-warn', 'texto' => 'Técnico: En captura'],
+        default => ['clase' => 'cy-pill-pend', 'texto' => 'Técnico: Pendiente'],
+    };
 
 $filas = $filasDocumento ?? [];
 $columnas = $columnasDocumento ?? [];
@@ -33,6 +61,14 @@ $notasOficiales = !empty($metadatos['notas_informe_personalizadas'])
     ? (is_array($metadatos['notas_informe'] ?? null) ? $metadatos['notas_informe'] : [])
     : $notasDefault;
 $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n), $notasOficiales));
+$orientacionDoc = !empty($detalle['orientacion'])
+    ? strtolower(trim((string)$detalle['orientacion']))
+    : (!empty($schemaInfo['orientacion']) ? strtolower(trim((string)$schemaInfo['orientacion'])) : 'horizontal');
+$esVerticalDoc = ($orientacionDoc === 'vertical');
+$paginasDocOficial = function_exists('paginarFilasInformeOficial')
+    ? paginarFilasInformeOficial($filas, $esVerticalDoc, count($notasOficiales))
+    : [['pagina' => 1, 'total_paginas' => 1, 'offset_inicio' => 0, 'filas' => $filas, 'es_primera' => true, 'es_ultima' => true]];
+$totalPaginasDoc = count($paginasDocOficial);
 ?>
 <link rel="stylesheet" href="/Cycsa/publico/css/cycsa-sobrio.css">
 <style>
@@ -62,14 +98,14 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
     .doc-table-wrap { width: 100%; overflow-x: auto; border: 1px solid #cbd5e1; border-radius: 8px; }
     .doc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
     .doc-table thead th {
-        background: #f1f5f9; color: #0f172a; font-weight: 700; padding: 10px 10px;
-        border-bottom: 1px solid #cbd5e1; border-right: 1px solid #e2e8f0; text-align: center; white-space: nowrap;
+        background: #f1f5f9; color: #0f172a; font-weight: 700; padding: 10px 8px;
+        border-bottom: 1px solid #cbd5e1; border-right: 1px solid #e2e8f0; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
     }
     .doc-table thead tr.row-origen th { font-size: 11px; padding: 5px 8px; text-transform: uppercase; letter-spacing: 0.03em; }
     .doc-table thead tr.row-metodos th { font-size: 11.5px; background: #f8fafc; color: #1F3864; font-weight: 600; padding: 6px 8px; }
     .doc-table tbody td {
-        padding: 10px 10px; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #f1f5f9;
-        color: #111827; text-align: center; white-space: nowrap;
+        padding: 9px 8px; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #f1f5f9;
+        color: #111827; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
     }
     .doc-table tbody tr:nth-child(even) { background: #fafafa; }
     .doc-col-rec-badge { background: #fff7ed !important; color: #9a3412 !important; }
@@ -77,8 +113,22 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
     .doc-col-id-badge { background: #f1f5f9 !important; color: #334155 !important; }
     .doc-footer-notes { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 12.5px; color: #475569; line-height: 1.55; }
     .modal-premium { display: none; position: fixed; z-index: 1060; inset: 0; overflow: auto; background: rgba(17, 24, 39, 0.35); }
-    .modal-premium-content { background: #ffffff; margin: 5% auto; padding: 24px 28px; border: 1px solid #e2e8f0; border-radius: 10px; width: min(520px, 94vw); }
+    .modal-premium-content { background: #ffffff; margin: 5% auto; padding: 24px 28px; border: 1px solid #e2e8f0; border-radius: 10px; width: min(560px, 94vw); }
     .btn-cerrar { background: none; border: 0; color: #64748b; font-size: 20px; line-height: 1; cursor: pointer; padding: 4px 8px; }
+    .doc-dev-option {
+        display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+        border: 1.5px solid #cbd5e1; border-radius: 8px; cursor: pointer; margin-bottom: 8px;
+        background: #ffffff; transition: border-color 0.15s, background-color 0.15s;
+    }
+    .doc-dev-option:hover { border-color: #1F3864; background: #f8fafc; }
+    .doc-dev-option input[type="radio"] { margin-top: 3px; accent-color: #1F3864; }
+    .doc-dev-option.opt-rec { border-left: 4px solid #d97706; }
+    .doc-dev-option.opt-tec { border-left: 4px solid #1e40af; }
+    .doc-dev-option.opt-amb { border-left: 4px solid #b91c1c; }
+    .doc-ensayos-bar {
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;
+        padding: 8px 14px; margin-bottom: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
 </style>
 
 <div class="doc-term-wrap">
@@ -104,31 +154,40 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
             <div>
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <strong style="font-size: 16px; color: #111827;"><?= htmlspecialchars($codOS, ENT_QUOTES, 'UTF-8') ?></strong>
-                    <span class="cy-pill <?= ($revisionInfo['estado'] === 'aprobada') ? 'cy-pill-ok' : (($revisionInfo['estado'] === 'devuelta') ? 'cy-pill-danger' : (($revisionInfo['estado'] === 'en_revision') ? 'cy-pill-warn' : 'cy-pill-pend')) ?>">
-                        <?= htmlspecialchars((string)($revisionInfo['estado_label'] ?? 'Pendiente'), ENT_QUOTES, 'UTF-8') ?>
-                    </span>
-                    <span class="cy-meta">Documento consolidado · v<?= $versionActualNum ?></span>
+                    <span class="cy-pill <?= $etiquetaRecDoc['clase'] ?>"><?= htmlspecialchars($etiquetaRecDoc['texto'], ENT_QUOTES, 'UTF-8') ?></span>
+                    <span class="cy-pill <?= $etiquetaTecDoc['clase'] ?>"><?= htmlspecialchars($etiquetaTecDoc['texto'], ENT_QUOTES, 'UTF-8') ?></span>
+                    <span class="cy-meta">Documento oficial · <?= count($filas) ?> muestra(s) · <?= $totalPaginasDoc ?> hoja<?= $totalPaginasDoc === 1 ? '' : 's' ?> · v<?= $versionActualNum ?></span>
                 </div>
                 <div class="cy-meta"><?= htmlspecialchars($descEns, ENT_QUOTES, 'UTF-8') ?></div>
             </div>
         </div>
 
         <div class="d-flex align-items-center gap-2 flex-wrap">
-            <?php if ($esSupervisor && !empty($revisionInfo['puede_aprobar']) && $revisionInfo['estado'] !== 'aprobada'): ?>
+            <?php if ($puedeAprobarDocumentoFinal): ?>
                 <?php if ($ccMatrizInfo['tiene_replicas'] && !$ccMatrizInfo['puede_aprobar']): ?>
                     <button type="button" class="btn btn-outline-secondary btn-sm" disabled title="<?= htmlspecialchars((string)$ccMatrizInfo['motivo_bloqueo'], ENT_QUOTES, 'UTF-8') ?>">
                         <i class="fa-solid fa-lock me-1"></i> Aprobar (CC pendiente)
                     </button>
                 <?php else: ?>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('modalDocAprobar').style.display='block'">
+                    <button type="button" class="btn btn-primary btn-sm" id="btnDocAprobarFinal" onclick="document.getElementById('modalDocAprobar').style.display='block'">
                         <i class="fa-solid fa-circle-check me-1"></i> Aprobar documento
                     </button>
                 <?php endif; ?>
-                <?php if ($revisionInfo['estado'] !== 'devuelta'): ?>
-                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="document.getElementById('modalDocDevolver').style.display='block'">
-                        <i class="fa-solid fa-rotate-left me-1"></i> Devolver al técnico
+            <?php elseif ($esSupervisor && !$recepcionAprobadaDoc && $idHojaActivo > 0): ?>
+                <form method="POST" action="/Cycsa/publico/operaciones/aprobar-recepcion" class="m-0 d-inline">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="id_hoja" value="<?= $idHojaActivo ?>">
+                    <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetalleActivo ?><?= $qsHojaDoc ?>">
+                    <button type="submit" class="btn btn-outline-secondary btn-sm" title="Aprobar únicamente los datos de Recepción mientras el técnico completa su parte">
+                        <i class="fa-solid fa-check me-1"></i> Aprobar solo Recepción
                     </button>
-                <?php endif; ?>
+                </form>
+            <?php endif; ?>
+
+            <?php if ($puedeDevolverDocumentoFinal): ?>
+                <button type="button" class="btn btn-outline-danger btn-sm" id="btnDocDevolverResponsable" onclick="document.getElementById('modalDocDevolver').style.display='block'">
+                    <i class="fa-solid fa-rotate-left me-1"></i> Devolver para corregir
+                </button>
             <?php endif; ?>
 
             <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $idDetalleActivo ?><?= $qsHojaDoc ?>" target="_blank" class="btn btn-outline-secondary btn-sm">
@@ -158,16 +217,41 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
         </div>
     </div>
 
+    <?php if (count($ensayosHojaDoc) > 1): ?>
+    <div class="doc-ensayos-bar" id="barra-ensayos-documento">
+        <span style="font-size: 12.5px; font-weight: 700; color: #1F3864;">
+            <i class="fa-solid fa-layer-group me-1"></i> Ensayos de esta O/S (<?= count($ensayosHojaDoc) ?>):
+        </span>
+        <?php foreach ($ensayosHojaDoc as $eDoc):
+            $esActEDoc = ((int)$eDoc['id'] === $idDetalleActivo);
+            $urlEDoc = '/Cycsa/publico/operaciones/documento?id_detalle=' . (int)$eDoc['id'] . $qsHojaDoc;
+        ?>
+            <a href="<?= htmlspecialchars($urlEDoc, ENT_QUOTES, 'UTF-8') ?>"
+               style="padding: 4px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; text-decoration: none; border: 1px solid <?= $esActEDoc ? '#1F3864' : '#cbd5e1' ?>; background: <?= $esActEDoc ? '#1F3864' : '#f8fafc' ?>; color: <?= $esActEDoc ? '#ffffff' : '#334155' ?>;">
+                <?= htmlspecialchars((string)$eDoc['descripcion'], ENT_QUOTES, 'UTF-8') ?>
+            </a>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($estadoRecepcionDoc === 'devuelta' && $motivoDevRecepcionDoc !== ''): ?>
+    <div class="cy-note mb-3 d-flex align-items-start gap-2" role="alert" style="border-left: 4px solid #d97706;">
+        <span class="cy-pill cy-pill-danger">Devuelto a Recepción</span>
+        <span><strong>Observación activa para Recepción (O/S):</strong> <?= htmlspecialchars($motivoDevRecepcionDoc, ENT_QUOTES, 'UTF-8') ?></span>
+    </div>
+    <?php endif; ?>
+    <?php if (($revisionInfo['estado'] ?? '') === 'devuelta' && !empty($revisionInfo['motivo_devolucion'])): ?>
+    <div class="cy-note mb-3 d-flex align-items-start gap-2" role="alert" style="border-left: 4px solid #1e40af;">
+        <span class="cy-pill cy-pill-danger">Devuelto al Técnico</span>
+        <span><strong>Observación activa para Captura Técnica (Lab):</strong> <?= htmlspecialchars((string)$revisionInfo['motivo_devolucion'], ENT_QUOTES, 'UTF-8') ?></span>
+    </div>
+    <?php endif; ?>
+
     <!-- Hoja Oficial Completa RT-FM-22 (Visualización con TODOS los datos: Recepción + Técnico) -->
     <div class="doc-sheet" id="documento-oficial-terminado">
         <div class="doc-header">
             <div class="d-flex align-items-center gap-3">
                 <img src="/Cycsa/publico/img/logo.png" alt="CYCSA" style="height: 52px; max-width: 190px; object-fit: contain;">
-                <?php if (!empty($metadatos['logo_acreditacion'])): ?>
-                    <div style="border-left: 2px solid #cbd5e1; padding-left: 12px;">
-                        <img src="<?= htmlspecialchars((string)$metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') ?>" alt="Acreditación" style="height: 52px; max-width: 140px; object-fit: contain;">
-                    </div>
-                <?php endif; ?>
             </div>
             <div style="text-align: center; flex: 1; min-width: 240px;">
                 <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1F3864;">
@@ -176,18 +260,18 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
                 <div style="font-size: 14px; font-weight: 700; color: #103487; margin-top: 2px;">
                     <?= htmlspecialchars((string)($codigoInformeConsecutivo ?? ''), ENT_QUOTES, 'UTF-8') ?>
                 </div>
-                <div style="font-size: 12.5px; color: #475569; margin-top: 2px;">
-                    <?= htmlspecialchars((string)($schemaInfo['subtitulo_laboratorio'] ?? 'Laboratorio de Ensayos y Control de Calidad'), ENT_QUOTES, 'UTF-8') ?> · O/S: <strong><?= htmlspecialchars($codOS, ENT_QUOTES, 'UTF-8') ?></strong>
-                </div>
-                <div style="font-size: 12.5px; color: #64748b;">
-                    Norma técnica: <?= htmlspecialchars((string)($schemaInfo['norma'] ?? ($detalle['norma_astm'] ?? '')), ENT_QUOTES, 'UTF-8') ?>
+                <div style="font-size: 12px; font-weight: 700; color: #334155; margin-top: 2px;">
+                    <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?> · O/S: <strong><?= htmlspecialchars($codOS, ENT_QUOTES, 'UTF-8') ?></strong>
                 </div>
             </div>
-            <div style="text-align: right;">
-                <div style="display: inline-block; background: #1F3864; color: #ffffff; padding: 5px 12px; border-radius: 6px; font-weight: 700; font-size: 12.5px;">
-                    <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?>
-                </div>
-                <div style="font-size: 11.5px; color: #64748b; margin-top: 4px;">ISO/IEC 17025:2017</div>
+            <div style="text-align: right; min-width: 120px;">
+                <?php if (!empty($metadatos['logo_acreditacion'])): ?>
+                    <img src="<?= htmlspecialchars((string)$metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') ?>" alt="PJLA Testing Accreditation # 134013" style="height: 62px; max-width: 140px; object-fit: contain;">
+                <?php else: ?>
+                    <div style="display: inline-block; background: #1F3864; color: #ffffff; padding: 5px 12px; border-radius: 6px; font-weight: 700; font-size: 12px;">
+                        <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -254,7 +338,30 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
             </form>
         </div>
 
-        <!-- Tabla Oficial Completa con TODOS los datos unidos (Recepción + Técnico) -->
+        <!-- Tabla Oficial Completa con TODOS los datos unidos (Recepción + Técnico) y Paginación por Hoja Oficial -->
+        <?php if ($totalPaginasDoc > 1): ?>
+        <div id="barra-paginacion-doc-oficial" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; padding: 9px 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;">
+            <div style="font-size: 13px; color: #1F3864; font-weight: 700;">
+                <i class="fa-solid fa-copy me-1"></i>
+                Distribución automática en <?= $totalPaginasDoc ?> hojas oficiales (<?= count($filas) ?> muestras)
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-wrap" id="doc-hojas-btns">
+                <button type="button" class="btn btn-primary btn-sm" data-doc-hoja="todas" onclick="filtrarHojaDocOficial('todas', this)">
+                    Todas (<?= count($filas) ?>)
+                </button>
+                <?php foreach ($paginasDocOficial as $pgBtn):
+                    $pNumBtn = (int)$pgBtn['pagina'];
+                    $rIniBtn = (int)$pgBtn['offset_inicio'] + 1;
+                    $rFinBtn = (int)$pgBtn['offset_inicio'] + count($pgBtn['filas']);
+                ?>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-doc-hoja="<?= $pNumBtn ?>" onclick="filtrarHojaDocOficial('<?= $pNumBtn ?>', this)">
+                        Hoja <?= $pNumBtn ?> (#<?= $rIniBtn ?>–#<?= $rFinBtn ?>)
+                    </button>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
         <div class="doc-table-wrap">
             <table class="doc-table" id="tabla-documento-terminado">
                 <thead>
@@ -291,34 +398,66 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
                         </td>
                     </tr>
                     <?php else: ?>
-                        <?php foreach ($filas as $idxF => $fila): ?>
-                        <tr>
-                            <td style="font-weight: 700; color: #64748b;"><?= $idxF + 1 ?></td>
-                            <?php foreach ($columnas as $col):
-                                $calcCol = $aliases[$col] ?? $col;
-                                $val = buscarValorEnFilaPHP($fila, (string)$col);
-                                if ($val === '' && $calcCol !== $col) {
-                                    $val = buscarValorEnFilaPHP($fila, (string)$calcCol);
-                                }
-                            ?>
-                                <td style="<?= $col === 'Código laboratorio' ? 'font-weight: 700; color: #1F3864;' : '' ?>">
-                                    <?= htmlspecialchars($val !== '' ? $val : '—', ENT_QUOTES, 'UTF-8') ?>
+                        <?php foreach ($paginasDocOficial as $pgDoc):
+                            $numPgDoc = (int)$pgDoc['pagina'];
+                            $offPgDoc = (int)$pgDoc['offset_inicio'];
+                            $filasPgDoc = $pgDoc['filas'];
+                            $rIniPgDoc = $offPgDoc + 1;
+                            $rFinPgDoc = $offPgDoc + count($filasPgDoc);
+                        ?>
+                            <?php if ($totalPaginasDoc > 1): ?>
+                            <tr class="doc-page-divider-row" data-doc-page="<?= $numPgDoc ?>" style="background: #eef2f9 !important;">
+                                <td colspan="<?= count($columnas) + 1 ?>" style="text-align: left; font-size: 12px; font-weight: 700; color: #1F3864; padding: 6px 12px; border-top: 1.5px solid #94a3b8; border-bottom: 1px solid #cbd5e1;">
+                                    Hoja <?= $numPgDoc ?> de <?= $totalPaginasDoc ?> &middot; Muestras #<?= $rIniPgDoc ?> a #<?= $rFinPgDoc ?>
                                 </td>
+                            </tr>
+                            <?php endif; ?>
+                            <?php foreach ($filasPgDoc as $idxInPg => $fila):
+                                $numGlobalFila = $offPgDoc + $idxInPg + 1;
+                            ?>
+                            <tr class="doc-sample-row" data-doc-page="<?= $numPgDoc ?>">
+                                <td style="font-weight: 700; color: #64748b;"><?= $numGlobalFila ?></td>
+                                <?php foreach ($columnas as $col):
+                                    $calcCol = $aliases[$col] ?? $col;
+                                    $val = buscarValorEnFilaPHP($fila, (string)$col);
+                                    if ($val === '' && $calcCol !== $col) {
+                                        $val = buscarValorEnFilaPHP($fila, (string)$calcCol);
+                                    }
+                                ?>
+                                    <td style="<?= $col === 'Código laboratorio' ? 'font-weight: 700; color: #1F3864;' : '' ?>">
+                                        <?= htmlspecialchars($val !== '' ? $val : '—', ENT_QUOTES, 'UTF-8') ?>
+                                    </td>
+                                <?php endforeach; ?>
+                            </tr>
                             <?php endforeach; ?>
-                        </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </tbody>
             </table>
         </div>
+        <?php if ($totalPaginasDoc > 1): ?>
+        <script>
+        function filtrarHojaDocOficial(hojaSel, btnEl) {
+            const sel = String(hojaSel || 'todas');
+            document.querySelectorAll('#doc-hojas-btns button[data-doc-hoja]').forEach(b => {
+                const activo = b.getAttribute('data-doc-hoja') === sel;
+                b.classList.toggle('btn-primary', activo);
+                b.classList.toggle('btn-outline-secondary', !activo);
+            });
+            document.querySelectorAll('#tabla-documento-terminado tbody tr[data-doc-page]').forEach(tr => {
+                const pg = tr.getAttribute('data-doc-page');
+                tr.style.display = (sel === 'todas' || pg === sel) ? '' : 'none';
+            });
+        }
+        </script>
+        <?php endif; ?>
 
-        <!-- Firmante y Revisión -->
+        <!-- Firmas Dinámicas (Revisó y Aprobó capturados del usuario) -->
+        <?php $firmantesDoc = resolverFirmantesInforme($detalle); ?>
         <div class="doc-footer-notes">
-            <div class="d-flex justify-content-between flex-wrap gap-2">
-                <span>Firmante oficial: <strong><?= htmlspecialchars((string)($schemaInfo['firmante_nombre'] ?? 'Ing. Noel Quintana Lira'), ENT_QUOTES, 'UTF-8') ?></strong> — <?= htmlspecialchars((string)($schemaInfo['firmante_cargo'] ?? 'Gerente General'), ENT_QUOTES, 'UTF-8') ?></span>
-                <?php if (!empty($revisionInfo['usuario_revisor'])): ?>
-                    <span>Revisado por: <strong><?= htmlspecialchars((string)$revisionInfo['usuario_revisor'], ENT_QUOTES, 'UTF-8') ?></strong> (<?= htmlspecialchars((string)($revisionInfo['fecha_revision'] ?? ''), ENT_QUOTES, 'UTF-8') ?>)</span>
-                <?php endif; ?>
+            <div class="d-flex justify-content-between flex-wrap gap-3">
+                <span><strong><?= htmlspecialchars($firmantesDoc['revisado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesDoc['revisado_nombre'], ENT_QUOTES, 'UTF-8') ?></span>
+                <span><strong><?= htmlspecialchars($firmantesDoc['aprobado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesDoc['aprobado_nombre'], ENT_QUOTES, 'UTF-8') ?><?= !empty($revisionInfo['fecha_revision']) ? ' (' . htmlspecialchars((string)$revisionInfo['fecha_revision'], ENT_QUOTES, 'UTF-8') . ')' : '' ?></span>
             </div>
         </div>
     </div>
@@ -329,15 +468,21 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
 <div id="modalDocAprobar" class="modal-premium" onclick="if(event.target===this)this.style.display='none'">
     <div class="modal-premium-content">
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-            <h3 class="m-0" style="font-size: 17px; font-weight: 600;">Aprobar documento oficial</h3>
+            <h3 class="m-0" style="font-size: 17px; font-weight: 600;">Aprobar documento oficial final</h3>
             <button type="button" onclick="document.getElementById('modalDocAprobar').style.display='none'" class="btn-cerrar">&times;</button>
         </div>
         <form method="POST" action="/Cycsa/publico/operaciones/aprobar-matriz-producto">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_detalle" value="<?= $idDetalleActivo ?>">
             <input type="hidden" name="id_hoja" value="<?= $idHojaActivo ?>">
+            <input type="hidden" name="aprobar_recepcion_tambien" value="1">
             <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetalleActivo ?><?= $qsHojaDoc ?>">
-            <p class="mb-3" style="font-size: 14px;">¿Confirma la aprobación técnica de los resultados y cálculos para <strong><?= htmlspecialchars($descEns, ENT_QUOTES, 'UTF-8') ?></strong>?</p>
+            <p class="mb-2" style="font-size: 14px;">¿Confirma la aprobación final del documento oficial para <strong><?= htmlspecialchars($descEns, ENT_QUOTES, 'UTF-8') ?></strong> (<?= count($filas) ?> muestra(s))?</p>
+            <?php if (!$recepcionAprobadaDoc && $idHojaActivo > 0): ?>
+                <div class="cy-note mb-3" style="font-size: 12.5px;">
+                    Al aprobar este documento final, quedarán aprobados automáticamente tanto los datos de <strong>Recepción (RT-FM-13)</strong> como los <strong>Resultados Técnicos</strong>.
+                </div>
+            <?php endif; ?>
             <div class="mb-3">
                 <label class="form-label" style="font-size: 13px; font-weight: 500;">Nota de aprobación (opcional)</label>
                 <input type="text" name="nota_aprobacion" class="form-control" placeholder="Conforme con tolerancias y especificaciones ASTM.">
@@ -353,21 +498,52 @@ $notasTextoEditable = implode("\n", array_map(static fn($n) => trim((string)$n),
 <div id="modalDocDevolver" class="modal-premium" onclick="if(event.target===this)this.style.display='none'">
     <div class="modal-premium-content">
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-            <h3 class="m-0" style="font-size: 17px; font-weight: 600;">Devolver ensayo al técnico</h3>
+            <h3 class="m-0" style="font-size: 17px; font-weight: 600;">Devolver documento para corrección</h3>
             <button type="button" onclick="document.getElementById('modalDocDevolver').style.display='none'" class="btn-cerrar">&times;</button>
         </div>
-        <form method="POST" action="/Cycsa/publico/operaciones/devolver-matriz-producto">
+        <form method="POST" action="/Cycsa/publico/operaciones/devolver-matriz-producto" id="formDocDevolverResponsable">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_detalle" value="<?= $idDetalleActivo ?>">
             <input type="hidden" name="id_hoja" value="<?= $idHojaActivo ?>">
             <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetalleActivo ?><?= $qsHojaDoc ?>">
+
             <div class="mb-3">
-                <label class="form-label" style="font-size: 13px; font-weight: 500;">Observaciones para el técnico *</label>
-                <textarea name="motivo_devolucion" rows="4" required class="form-control" placeholder="Detalle las correcciones necesarias para Captura Técnica..."></textarea>
+                <label class="form-label" style="font-size: 13px; font-weight: 700; color: #1F3864;">¿Quién debe reparar su parte?</label>
+
+                <label class="doc-dev-option opt-rec">
+                    <input type="radio" name="destino_devolucion" value="recepcion" <?= ($esCompactacionDoc || empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
+                    <div>
+                        <div style="font-size: 13.5px; font-weight: 700; color: #9a3412;">Recepción (Datos de O/S · RT-FM-13)</div>
+                        <div style="font-size: 12px; color: #64748b;">Columnas en naranja: Fecha de fabricación, edad, diseño f'c, ubicación, revenimiento, temperatura, nombre de muestra.</div>
+                    </div>
+                </label>
+
+                <?php if (!$esCompactacionDoc): ?>
+                <label class="doc-dev-option opt-tec">
+                    <input type="radio" name="destino_devolucion" value="captura" <?= (!empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
+                    <div>
+                        <div style="font-size: 13.5px; font-weight: 700; color: #1e40af;">Técnico (Captura Técnica / Laboratorio)</div>
+                        <div style="font-size: 12px; color: #64748b;">Columnas en azul: Diámetros, largos, masa, carga, tipo de falla, lecturas y resultados del ensayo.</div>
+                    </div>
+                </label>
+
+                <label class="doc-dev-option opt-amb">
+                    <input type="radio" name="destino_devolucion" value="ambas">
+                    <div>
+                        <div style="font-size: 13.5px; font-weight: 700; color: #b91c1c;">Ambas áreas (Recepción y Técnico)</div>
+                        <div style="font-size: 12px; color: #64748b;">Devuelve tanto los datos de Recepción como la Captura Técnica para que cada área corrija su parte.</div>
+                    </div>
+                </label>
+                <?php endif; ?>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Observaciones de corrección (qué debe reparar) *</label>
+                <textarea name="motivo_devolucion" rows="4" required minlength="5" class="form-control" placeholder="Indique exactamente qué muestra(s) y dato(s) deben corregirse..."></textarea>
             </div>
             <div class="d-flex justify-content-end gap-2 pt-2 border-top">
                 <button type="button" onclick="document.getElementById('modalDocDevolver').style.display='none'" class="btn btn-outline-secondary btn-sm">Cancelar</button>
-                <button type="submit" class="btn btn-primary btn-sm">Devolver al técnico</button>
+                <button type="submit" class="btn btn-primary btn-sm">Devolver para corrección</button>
             </div>
         </form>
     </div>

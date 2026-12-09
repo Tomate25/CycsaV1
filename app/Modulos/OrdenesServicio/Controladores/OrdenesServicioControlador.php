@@ -115,6 +115,56 @@ class OrdenesServicioControlador extends ControladorBase {
             'filtros' => $filtros,
             'id_os_auto' => $idOSAuto,
             'notificaciones_os' => $notificacionesOs,
+            'modoVistaUnicaOS' => false,
+            'csrfToken' => (string)($_SESSION['csrf_token'] ?? '')
+        ]);
+    }
+
+    /**
+     * Pantalla completa dedicada para gestionar una Orden de Servicio específica (sin modal AJAX).
+     * Ruta: GET /ordenes-servicio/ver?id=X
+     */
+    public function ver(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        if (!tienePermiso('ordenes_servicio', 'ver')) {
+            $respuesta->redirigir('/Cycsa/publico/panel');
+            return;
+        }
+
+        $idOS = (int)($_GET['id'] ?? ($_GET['id_os'] ?? 0));
+        if ($idOS <= 0) {
+            $_SESSION['error'] = 'Debe especificar una Orden de Servicio válida.';
+            $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            return;
+        }
+
+        require_once dirname(__DIR__, 3) . '/Helpers/funciones.php';
+
+        $modelo = new OrdenServicioModelo();
+        $ordenes = $modelo->obtenerTodas('', 'todas', ['id_os' => $idOS]);
+        if (empty($ordenes)) {
+            $_SESSION['error'] = 'Orden de Servicio no encontrada.';
+            $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
+            return;
+        }
+
+        $opModelo = new \Cycsa\Modulos\Operaciones\Modelos\OperacionModelo();
+        $tecnicos = $opModelo->obtenerTecnicosActivos();
+        $vehiculos = $modelo->obtenerVehiculos();
+        $codigoOS = (string)($ordenes[0]['codigo_os'] ?? ('O/S #' . $idOS));
+
+        $this->renderizar('OrdenesServicio/Vistas/index', [
+            'titulo' => 'Orden de Servicio ' . $codigoOS . ' - CYCSA',
+            'ordenes' => $ordenes,
+            'tecnicos' => $tecnicos,
+            'vehiculos' => $vehiculos,
+            'busqueda' => '',
+            'tabActiva' => 'todas',
+            'conteosTabs' => [],
+            'filtros' => [],
+            'id_os_auto' => $idOS,
+            'notificaciones_os' => [],
+            'modoVistaUnicaOS' => true,
             'csrfToken' => (string)($_SESSION['csrf_token'] ?? '')
         ]);
     }
@@ -369,9 +419,18 @@ class OrdenesServicioControlador extends ControladorBase {
             $detalles = filtrarEnsayosOperativosSinLineaMensual($detalles);
         }
 
-        $clientes = \Cycsa\Nucleo\Conexion::obtenerInstancia()
+        $dbEdit = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $clientes = $dbEdit
             ->query("SELECT id, nombre_razon_social, numero_ruc FROM clientes ORDER BY nombre_razon_social ASC")
             ->fetchAll(\PDO::FETCH_ASSOC);
+
+        $productosCatalogo = [];
+        try {
+            $stCat = $dbEdit->query("SELECT id, nombre_comercial, ensayo_servicio, codigo_servicio, norma_astm, procedimiento_muestreo, COALESCE(unidad_medida, 'Unidad') AS unidad_medida, COALESCE(precio, 0) AS precio FROM productos WHERE activo = 1 ORDER BY COALESCE(NULLIF(nombre_comercial, ''), ensayo_servicio) ASC");
+            $productosCatalogo = $stCat ? ($stCat->fetchAll(\PDO::FETCH_ASSOC) ?: []) : [];
+        } catch (\Throwable $e) {
+            $productosCatalogo = [];
+        }
 
         $ensayosPermitidosActuales = [];
         try {
@@ -386,6 +445,8 @@ class OrdenesServicioControlador extends ControladorBase {
             'cotizacion' => $cotizacion ?: ['codigo' => 'N/A', 'version' => 1, 'cliente_nombre' => $os['cliente_nombre'] ?? ''],
             'detalles' => $detalles,
             'clientes' => $clientes,
+            'productos_catalogo' => $productosCatalogo,
+            'es_servicio_mensual' => !empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1,
             'ensayosPermitidosActuales' => $ensayosPermitidosActuales,
         ]);
     }
@@ -502,6 +563,39 @@ class OrdenesServicioControlador extends ControladorBase {
 
         $actualizado = $osModelo->actualizar($idOS, $datosActualizar);
 
+        // Procesar productos nuevos agregados desde Editar / Editar y Aprobar O/S
+        $productosAgregarEdit = $datos['productos_agregar_json'] ?? ($datos['productos_agregar'] ?? []);
+        if (is_string($productosAgregarEdit)) {
+            $productosAgregarEdit = json_decode($productosAgregarEdit, true) ?: [];
+        }
+        $idsNuevosAgregados = [];
+        if ($actualizado && is_array($productosAgregarEdit) && $productosAgregarEdit !== []) {
+            $hsCtrlEdit = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
+            $resAddEdit = $hsCtrlEdit->ejecutarAmpliacionPeriodoYProductos(
+                $idOS,
+                [
+                    'omitir_actualizacion_periodo' => true,
+                    'motivo' => 'Productos agregados desde Editar / Aprobar Orden de Servicio',
+                    'productos_agregar' => $productosAgregarEdit,
+                ],
+                (int)($_SESSION['usuario_id'] ?? 0),
+                (string)($_SESSION['usuario_nombre'] ?? 'Usuario')
+            );
+            if (empty($resAddEdit['ok'])) {
+                $_SESSION['error'] = $resAddEdit['message'] ?? 'Los datos de la O/S se guardaron, pero no se pudieron agregar los nuevos productos.';
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio/editar?id_os=' . $idOS);
+                return;
+            }
+            foreach (($resAddEdit['resumen_cambios']['agregados'] ?? []) as $agItem) {
+                $nidAg = (int)($agItem['id_detalle'] ?? 0);
+                if ($nidAg > 0) {
+                    $idsNuevosAgregados[] = $nidAg;
+                }
+            }
+        }
+
+        $ensayosEditPresente = !empty($datos['ensayos_edit_presente']);
+
         // Si el supervisor eligió "Guardar y Aprobar O/S" desde la pantalla de edición completa:
         $solicitaAprobarAlGuardar = !empty($datos['aprobar_al_guardar']);
         if ($actualizado && $solicitaAprobarAlGuardar) {
@@ -512,7 +606,10 @@ class OrdenesServicioControlador extends ControladorBase {
                 return;
             }
 
-            $idsPermitidos = $this->normalizarIdsEnsayosPermitidos($datos['ensayos_permitidos'] ?? []);
+            $idsPermitidos = array_values(array_unique(array_merge(
+                $this->normalizarIdsEnsayosPermitidos($datos['ensayos_permitidos'] ?? []),
+                $idsNuevosAgregados
+            )));
             if ($idsPermitidos === []) {
                 $_SESSION['error'] = 'Los cambios fueron guardados, pero debe habilitar al menos un ensayo de la cotización para aprobar la Orden de Servicio.';
                 $respuesta->redirigir('/Cycsa/publico/ordenes-servicio/editar?id_os=' . $idOS);
@@ -527,9 +624,8 @@ class OrdenesServicioControlador extends ControladorBase {
             $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
             $osModelo->asegurarTablaEnsayosPermitidos();
 
-            // Si la O/S corresponde a un servicio mensual con ensayos operativos incluidos desde el Anexo Mensual,
-            // incluirlos automáticamente en la whitelist al aprobar la O/S para que no marquen "fuera de alcance"
-            // y excluir la línea comercial genérica de cobro mensual para que no se cuente como producto operativo.
+            // Si la O/S corresponde a un servicio mensual y NO vino checklist explícito de edición (flujo legado),
+            // incluir los ensayos operativos del Anexo Mensual y excluir la línea comercial genérica de cobro mensual.
             try {
                 $stAnxMens = $db->prepare("
                     SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, COALESCE(cd.es_incluido_anexo_mensual, 0) AS es_incluido_anexo_mensual
@@ -550,7 +646,7 @@ class OrdenesServicioControlador extends ControladorBase {
                     $esIncAnx = ((int)($fM['es_incluido_anexo_mensual'] ?? 0) === 1) || trim((string)($fM['observaciones'] ?? '')) === 'Incluido en Servicio Mensual';
                     if ($esIncAnx) {
                         $idsAnxOperativos[] = $idDetM;
-                        if (!in_array($idDetM, $idsPermitidos, true)) {
+                        if (!$ensayosEditPresente && !in_array($idDetM, $idsPermitidos, true)) {
                             $idsPermitidos[] = $idDetM;
                         }
                     } elseif (function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual($fM)) {
@@ -591,11 +687,28 @@ class OrdenesServicioControlador extends ControladorBase {
                 'aprobar',
                 'Orden de Servicio ' . $os['codigo_os'] . ' revisada, actualizada y aprobada formalmente por ' . ($_SESSION['usuario_nombre'] ?? 'Supervisor') . '. Ensayos habilitados (IDs): ' . $listaIds,
                 $idOS,
-                ['datos' => ['ensayos_permitidos' => $idsPermitidos, 'origen' => 'editar_y_aprobar']]
+                ['datos' => ['ensayos_permitidos' => $idsPermitidos, 'productos_agregados' => $idsNuevosAgregados, 'origen' => 'editar_y_aprobar']]
             );
             $_SESSION['exito'] = 'Orden de Servicio ' . ($os['codigo_os'] ?? '') . ' guardada y aprobada con éxito. Ya puede registrar Hojas de Solicitud CYCSA-RT-FM-13.';
             $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
             return;
+        }
+
+        // Si se guardaron cambios (sin aprobar ahora) y se envió el checklist de productos/ensayos, persistir activos/desactivados
+        if ($actualizado && $ensayosEditPresente) {
+            $idsPermitidosSoloGuardar = array_values(array_unique(array_merge(
+                $this->normalizarIdsEnsayosPermitidos($datos['ensayos_permitidos'] ?? []),
+                $idsNuevosAgregados
+            )));
+            if ($idsPermitidosSoloGuardar === []) {
+                $_SESSION['error'] = 'Debe mantener al menos un producto/ensayo activo en la Orden de Servicio.';
+                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio/editar?id_os=' . $idOS);
+                return;
+            }
+            if ($osModelo->ensayosPertenecenACotizacion((int)$os['id_cotizacion'], $idsPermitidosSoloGuardar)) {
+                $osModelo->asegurarTablaEnsayosPermitidos();
+                $osModelo->guardarEnsayosPermitidos($idOS, $idsPermitidosSoloGuardar, (int)($_SESSION['usuario_id'] ?? 0));
+            }
         }
 
         if ($actualizado) {
@@ -1113,9 +1226,11 @@ class OrdenesServicioControlador extends ControladorBase {
                 $esServicioMensual = ((int)$stCotMens->fetchColumn() === 1);
             }
 
-            foreach (($os['ensayos'] ?? []) as $ensRow) {
+            $ensayosListaModal = is_array($os['ensayos_todos'] ?? null) ? $os['ensayos_todos'] : ($os['ensayos'] ?? []);
+            foreach ($ensayosListaModal as $ensRow) {
                 $idDetE = (int)($ensRow['id'] ?? 0);
                 if ($idDetE <= 0) continue;
+                $esActivoE = ((int)($ensRow['permitido'] ?? 1) === 1);
                 $detallesOS[] = [
                     'id' => $idDetE,
                     'id_producto' => (int)($ensRow['id_producto'] ?? 0),
@@ -1126,6 +1241,8 @@ class OrdenesServicioControlador extends ControladorBase {
                     'cantidad' => (float)($ensRow['cantidad'] ?? 1),
                     'precio_unitario' => (float)($ensRow['precio_unitario'] ?? 0),
                     'subtotal' => (float)($ensRow['subtotal'] ?? 0),
+                    'activo' => $esActivoE,
+                    'permitido' => $esActivoE ? 1 : 0,
                     'tiene_historial' => isset($idsConHistorial[$idDetE]) || (!empty($ensRow['resultados_json']) && !in_array(trim((string)$ensRow['resultados_json']), ['', '[]', '{}'], true)),
                 ];
             }
@@ -1222,7 +1339,15 @@ class OrdenesServicioControlador extends ControladorBase {
         if (is_string($productosQuitar)) {
             $productosQuitar = json_decode($productosQuitar, true) ?: [];
         }
-        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($productosQuitar));
+        $productosDesactivar = $datos['productos_desactivar'] ?? [];
+        if (is_string($productosDesactivar)) {
+            $productosDesactivar = json_decode($productosDesactivar, true) ?: [];
+        }
+        $productosActivar = $datos['productos_activar'] ?? [];
+        if (is_string($productosActivar)) {
+            $productosActivar = json_decode($productosActivar, true) ?: [];
+        }
+        $hayCambiosProductos = (!empty($productosModificar) || !empty($productosAgregar) || !empty($productosQuitar) || !empty($productosDesactivar) || !empty($productosActivar));
 
         $ok = $osModelo->actualizarPeriodoContrato($idOS, [
             'es_multimes' => $esMultimes ? 1 : 0,
@@ -1255,7 +1380,7 @@ class OrdenesServicioControlador extends ControladorBase {
             }
         }
 
-        $resumenCambiosProds = ['modificados' => [], 'agregados' => [], 'quitados' => []];
+        $resumenCambiosProds = ['modificados' => [], 'agregados' => [], 'quitados' => [], 'desactivados' => [], 'reactivados' => []];
         if ($hayCambiosProductos) {
             $hsCtrl = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
             $resProds = $hsCtrl->ejecutarAmpliacionPeriodoYProductos(
@@ -1266,6 +1391,8 @@ class OrdenesServicioControlador extends ControladorBase {
                     'productos_modificar' => $productosModificar,
                     'productos_agregar' => $productosAgregar,
                     'productos_quitar' => $productosQuitar,
+                    'productos_desactivar' => $productosDesactivar,
+                    'productos_activar' => $productosActivar,
                 ],
                 (int)($_SESSION['usuario_id'] ?? 0),
                 (string)($_SESSION['usuario_nombre'] ?? 'Usuario')
@@ -1288,6 +1415,8 @@ class OrdenesServicioControlador extends ControladorBase {
             $partesP = [];
             if (!empty($resumenCambiosProds['agregados'])) $partesP[] = count($resumenCambiosProds['agregados']) . ' agregado(s)';
             if (!empty($resumenCambiosProds['modificados'])) $partesP[] = count($resumenCambiosProds['modificados']) . ' modificado(s)';
+            if (!empty($resumenCambiosProds['desactivados'])) $partesP[] = count($resumenCambiosProds['desactivados']) . ' desactivado(s)';
+            if (!empty($resumenCambiosProds['reactivados'])) $partesP[] = count($resumenCambiosProds['reactivados']) . ' reactivado(s)';
             if (!empty($resumenCambiosProds['quitados'])) $partesP[] = count($resumenCambiosProds['quitados']) . ' quitado(s)';
             if (!empty($partesP)) {
                 $detalleProdsTxt = ' · Productos: ' . implode(', ', $partesP);

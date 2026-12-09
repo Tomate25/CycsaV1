@@ -493,46 +493,98 @@
      ========================================== -->
 
 <!-- MODAL REGISTRAR/EDITAR HOJA DE SOLICITUD DE SERVICIO (CYCSA-RT-FM-13) CON REFERENCIA O/S -->
-<div id="modalHojaSolicitud" class="modal-premium" style="display:none; position:fixed; z-index:9999; left:0; top:0; width:100%; height:100%; overflow:auto; background-color:rgba(0,0,0,0.5); backdrop-filter:blur(4px);">
-    <div class="modal-premium-content" style="width: 96%; max-width: 1540px; max-height: 92vh; overflow-y: auto; padding: 25px 30px; background: white; margin: 2% auto; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.2);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px;">
-            <div>
-                <h3 style="margin: 0; color: #0f172a; font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 700; display:flex; align-items:center; gap:10px;">
-                    <i class="fa-solid fa-file-signature" style="color:var(--cycsa-azul);"></i> Hoja de Solicitud de Servicio (Ingreso CYCSA-RT-FM-13)
-                </h3>
-                <p style="margin: 3px 0 0 0; font-size: 13px; color: #64748b;">
-                    Orden de Servicio Vinculada: <strong id="hs_codigo_os_label" style="color:var(--cycsa-azul); font-family:monospace; font-size:14px;"></strong>
-                </p>
+<div id="modalHojaSolicitud" class="modal-premium">
+    <div class="modal-premium-content modal-rtfm13-content">
+        <div class="rtfm13-header-sticky">
+            <div class="rtfm13-header-left">
+                <div class="rtfm13-icon-badge">
+                    <i class="fa-solid fa-file-signature"></i>
+                </div>
+                <div class="rtfm13-title-group">
+                    <h3>Hoja de Solicitud de Servicio · CYCSA-RT-FM-13</h3>
+                    <div class="rtfm13-badges-row">
+                        <span class="badge-rtfm13-doc"><i class="fa-solid fa-certificate"></i> RT-FM-13 V1 · ISO/IEC 17025</span>
+                        <span class="badge-rtfm13-os"><i class="fa-solid fa-file-contract"></i> O/S: <strong id="hs_codigo_os_label">--</strong></span>
+                    </div>
+                </div>
             </div>
-            <button onclick="cerrarModalHojaSolicitud()" class="btn-cerrar" style="font-size:26px; border:none; background:none; cursor:pointer; color:#64748b;">&times;</button>
+            <div class="rtfm13-header-right">
+                <button type="button" id="hs_btn_toggle_ref_os" onclick="toggleReferenciaOSRTFM13()" class="rtfm13-btn-ref-toggle" title="Mostrar u ocultar el panel lateral de Referencia O/S">
+                    <i class="fa-solid fa-sidebar"></i> <span id="hs_btn_toggle_ref_os_lbl">Ver Referencia O/S</span>
+                </button>
+                <button type="button" onclick="cerrarModalHojaSolicitud()" class="rtfm13-btn-close" title="Cerrar modal">&times;</button>
+            </div>
         </div>
-        
+
+        <!-- BARRA CONTEXTUAL O/S -->
+        <div id="hs_context_strip" class="rtfm13-context-strip" style="display:none;">
+            <div class="rtfm13-context-meta">
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-building text-muted"></i> <strong id="hs_ctx_cliente">--</strong></span>
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-helmet-safety text-muted"></i> <span id="hs_ctx_proyecto">--</span></span>
+                <span class="rtfm13-context-meta-item"><i class="fa-solid fa-calendar-check text-muted"></i> <span id="hs_ctx_vigencia" style="font-weight:600; color:#1F3864;">--</span></span>
+            </div>
+            <div class="rtfm13-context-actions">
+                <button type="button" id="hs_ctx_btn_anexo" onclick="abrirModalVerAnexoCotizacionHS()" class="rtfm13-mini-btn primary" style="display:none;">
+                    <i class="fa-solid fa-file-contract"></i> Ver Anexo Técnico
+                </button>
+                <a id="hs_ctx_link_pdf" href="#" target="_blank" class="rtfm13-mini-btn" style="display:none;">
+                    <i class="fa-solid fa-file-pdf" style="color:#dc2626;"></i> PDF Cotización
+                </a>
+                <button type="button" onclick="abrirModalAmpliarPeriodoProductosHS()" class="rtfm13-mini-btn">
+                    <i class="fa-solid fa-calendar-plus"></i> Período / Productos
+                </button>
+            </div>
+        </div>
+
+        <!-- BARRA DE NAVEGACIÓN POR 3 PESTAÑAS -->
+        <div id="hs_stepper_bar" class="rtfm13-stepper-bar" style="display:none;">
+            <div class="rtfm13-stepper-nav" role="tablist">
+                <button type="button" class="rtfm13-step-btn active" data-step="1" onclick="cambiarTabRTFM13(1)">
+                    <span class="rtfm13-step-num">1</span>
+                    <span>Datos Generales y Muestra</span>
+                </button>
+                <button type="button" class="rtfm13-step-btn" data-step="2" onclick="cambiarTabRTFM13(2)">
+                    <span class="rtfm13-step-num">2</span>
+                    <span>Muestras y Productos</span>
+                    <span id="hs_step_muestras_pill" class="rtfm13-step-pill">0</span>
+                </button>
+                <button type="button" class="rtfm13-step-btn" data-step="3" onclick="cambiarTabRTFM13(3)">
+                    <span class="rtfm13-step-num">3</span>
+                    <span>Parámetros, Observaciones y Firmas</span>
+                </button>
+            </div>
+            <button type="button" id="hs_btn_vista_completa" onclick="toggleVistaCompletaRTFM13()" class="rtfm13-mini-btn" title="Alternar entre vista por 3 pestañas o todo en una sola página">
+                <i class="fa-solid fa-table-rows"></i> <span>Ver todo</span>
+            </button>
+        </div>
+
+        <div class="rtfm13-body-scroll" id="rtfm13_body_scroll">
         <div id="loading-hoja-solicitud" style="text-align:center; padding: 50px; display:none;">
-            <i class="fa-solid fa-spinner fa-spin" style="font-size:36px; color:var(--cycsa-azul);"></i>
+            <i class="fa-solid fa-spinner fa-spin" style="font-size:36px; color:var(--rtfm13-azul);"></i>
             <p style="color:#64748b; margin-top:12px; font-size:14px; font-weight:600;">Cargando datos de la O/S y plantilla RT-FM-13...</p>
         </div>
 
         <!-- SELECTOR DE HOJAS RT-FM-13 (Para Contratos Activos / Múltiples Entregas) -->
-        <div id="hs_selector_hojas_container" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:15px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span style="font-size:12px; font-weight:700; color:#334155; text-transform:uppercase; letter-spacing:0.5px;">
-                    <i class="fa-solid fa-layer-group" style="color:var(--cycsa-azul);"></i> Hojas / Entregas:
+        <div id="hs_selector_hojas_container" class="rtfm13-tabs-container" style="display:none;">
+            <div class="rtfm13-tabs-left">
+                <span class="rtfm13-tabs-title">
+                    <i class="fa-solid fa-layer-group" style="color:var(--rtfm13-azul);"></i> Hojas / Entregas:
                 </span>
                 <div id="hs_lista_tabs_hojas" style="display:flex; gap:6px; flex-wrap:wrap;">
                     <!-- Tabs dinámicos inyectados por JS -->
                 </div>
             </div>
             <div>
-                <button type="button" id="hs_btn_nueva_entrega" onclick="cargarNuevaHojaEnModal()" class="btn-cycsa" style="background:#0284c7; color:white; font-size:12px; padding:6px 14px; border-radius:6px; font-weight:600; display:inline-flex; align-items:center; gap:6px; border:none; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+                <button type="button" id="hs_btn_nueva_entrega" onclick="cargarNuevaHojaEnModal()" class="btn-cycsa btn-cycsa-primary" style="font-size:12px; padding:6px 14px; border-radius:6px; font-weight:600;">
                     <i class="fa-solid fa-plus-circle"></i> + Nueva Hoja RT-FM-13
                 </button>
             </div>
         </div>
 
-        <div id="wrapper-split-rt-fm-13" style="display:none; grid-template-columns: 340px 1fr; gap: 20px; align-items: flex-start;">
+        <div id="wrapper-split-rt-fm-13" class="rtfm13-split-layout ref-collapsed" style="display:none;">
             
             <!-- PANEL LATERAL IZQUIERDO: REFERENCIA VISUAL DE LA ORDEN DE SERVICIO (SOLO LECTURA) -->
-            <div style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 16px; position: sticky; top: 0; max-height: 78vh; overflow-y: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.03);">
+            <div class="rtfm13-sidebar-ref">
                 <div style="display:flex; align-items:center; justify-content:space-between; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 12px;">
                     <span style="font-family:'Outfit'; font-weight:700; color:var(--cycsa-azul); font-size:12.5px; text-transform:uppercase; display:flex; align-items:center; gap:6px;">
                         <i class="fa-solid fa-file-contract"></i> Referencia O/S
@@ -560,6 +612,32 @@
                     <button type="button" onclick="abrirModalAmpliarPeriodoProductosHS()" style="margin-top:8px; width:100%; padding:6px 10px; background:#eff6ff; border:1px solid #93c5fd; color:#1F3864; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
                         <i class="fa-solid fa-calendar-plus"></i> Ampliar Período / Productos
                     </button>
+                </div>
+
+                <!-- Cotización PDF y Anexo Técnico (Consulta rápida al llenar RT-FM-13) -->
+                <div id="ref_os_anexo_cot_box" style="display:none; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-top:10px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
+                        <span style="font-size:11px; font-weight:700; color:#1F3864; text-transform:uppercase; display:flex; align-items:center; gap:6px;">
+                            <i class="fa-solid fa-file-shield"></i> Cotización y Anexo
+                        </span>
+                        <span id="ref_os_anexo_badge" style="font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; background:#e0f2fe; color:#0369a1;">PDF</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        <button type="button" id="ref_os_btn_ver_anexo" onclick="abrirModalVerAnexoCotizacionHS()" style="width:100%; padding:6px 10px; background:#1F3864; border:1px solid #1F3864; color:#ffffff; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; display:none; align-items:center; justify-content:center; gap:6px;">
+                            <i class="fa-solid fa-file-contract"></i> Ver Anexo Técnico
+                        </button>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <a id="ref_os_link_cot_pdf" href="#" target="_blank" style="flex:1; padding:5px 8px; background:#f8fafc; border:1px solid #cbd5e1; color:#1F3864; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-align:center;">
+                                <i class="fa-solid fa-file-pdf" style="color:#dc2626;"></i> PDF Cotización
+                            </a>
+                            <a id="ref_os_link_anexo_tab" href="#" target="_blank" style="flex:1; padding:5px 8px; background:#f8fafc; border:1px solid #cbd5e1; color:#334155; border-radius:6px; font-size:11px; font-weight:600; text-decoration:none; display:none; align-items:center; justify-content:center; gap:5px; text-align:center;">
+                                <i class="fa-solid fa-up-right-from-square"></i> Anexo aparte
+                            </a>
+                        </div>
+                        <a id="ref_os_link_cot_adjunto" href="#" target="_blank" style="width:100%; padding:5px 8px; background:#f8fafc; border:1px dashed #94a3b8; color:#334155; border-radius:6px; font-size:11px; font-weight:600; text-decoration:none; display:none; align-items:center; justify-content:center; gap:5px;">
+                            <i class="fa-solid fa-paperclip"></i> Ver archivo adjunto de cotización
+                        </a>
+                    </div>
                 </div>
 
                 <!-- Logística de Campo si aplica -->
@@ -602,8 +680,10 @@
                 <input type="hidden" name="id_os" id="hs_id_os">
                 <input type="hidden" name="id_hoja" id="hs_id_hoja" value="0">
 
+            <div class="rtfm13-tab-panel active" data-rtfm13-tab="1">
+            <div class="rtfm13-section-card">
             <!-- 1. METADATOS Y CONTROL INTERNO -->
-            <div style="font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--cycsa-azul); border-bottom:1.5px solid #e2e8f0; padding-bottom:4px; margin-bottom:12px;"><i class="fa-solid fa-clipboard-check"></i> A rellenar por el laboratorio (Control Interno)</div>
+            <div style="font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--rtfm13-azul); border-bottom:1px solid #e2e8f0; padding-bottom:6px; margin-bottom:12px;"><i class="fa-solid fa-clipboard-check"></i> Control Interno del Laboratorio</div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; margin-bottom: 15px; align-items:flex-end;">
                 <div class="form-group" style="display:flex; flex-direction:column; width:100%;">
                     <label style="font-size:12px; font-weight:700; color:#475569; margin-bottom:4px; white-space:nowrap;">No. Registro Laboratorio</label>
@@ -662,6 +742,25 @@
                     <?php endforeach; ?>
                 </div>
             </div>
+            <div id="hs_bloque_acreditacion_productos" class="form-group" style="margin-bottom: 14px; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid var(--cycsa-azul); border-radius:8px; padding:10px 14px;">
+                <input type="hidden" name="acreditacion_productos_json" id="hs_acreditacion_productos_json" value="">
+                <input type="hidden" name="es_acreditado" id="hs_es_acreditado_hidden" value="0">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <div>
+                        <label style="font-size:12.5px; font-weight:700; color:#1F3864; display:block; margin:0;">
+                            <i class="fa-solid fa-certificate"></i> Acreditación PJLA #134013 por Producto / Ensayo (CYCSA-RT-FM-22)
+                        </label>
+                        <div style="font-size:11px; color:#475569; margin-top:2px;">
+                            Marque cuáles ensayos salen con el <strong>formato oficial acreditado (sello PJLA)</strong> y cuáles con el <strong>formato clásico sin logo</strong>.
+                        </div>
+                    </div>
+                    <div id="hs_acred_acciones_rapidas" style="display:none; gap:6px; flex-wrap:wrap;">
+                        <button type="button" onclick="seleccionarTodosAcreditacionHS(true)" style="padding:3px 9px; font-size:11px; font-weight:700; border-radius:5px; border:1px solid #86efac; background:#f0fdf4; color:#166534; cursor:pointer;">Marcar todos</button>
+                        <button type="button" onclick="seleccionarTodosAcreditacionHS(false)" style="padding:3px 9px; font-size:11px; font-weight:700; border-radius:5px; border:1px solid #cbd5e1; background:#ffffff; color:#475569; cursor:pointer;">Ninguno</button>
+                    </div>
+                </div>
+                <div id="hs_lista_acreditacion_productos" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:8px;"></div>
+            </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; margin-bottom: 15px; align-items:flex-end;">
                 <div class="form-group" style="display:flex; flex-direction:column; width:100%;">
                     <label style="font-size:12px; font-weight:700; color:#475569; margin-bottom:4px; white-space:nowrap;" title="Describir la ubicación del punto donde se tomó la muestra así como la comarca.">Procedencia/ Punto de muestreo:</label>
@@ -686,9 +785,14 @@
                 </div>
             </div>
 
+            </div>
+            </div><!-- /PESTAÑA 1 -->
+
+            <div class="rtfm13-tab-panel" data-rtfm13-tab="2">
+            <div class="rtfm13-section-card">
             <!-- 4. IDENTIFICACIONES PROPIAS (TABLA DINÁMICA) -->
-            <div style="display:flex; justify-content:space-between; align-items:center; font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--cycsa-azul); border-bottom:1.5px solid #e2e8f0; padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
-                <span><i class="fa-solid fa-list-ol"></i> 2. Identificaciones Propias de la Muestra</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--rtfm13-azul); border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+                <span><i class="fa-solid fa-list-ol"></i> 3. Identificaciones Propias de la Muestra</span>
                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <div style="background:#f8fafc; border:1.5px solid #cbd5e1; padding:3px 8px; border-radius:8px; display:inline-flex; align-items:center; gap:6px; font-size:12px;">
                         <span style="font-size:11px; font-weight:700; color:#64748b;"><i class="fa-solid fa-tag me-1"></i>Prefijo Asignado:</span>
@@ -761,7 +865,21 @@
 
             <?php include __DIR__ . '/partials/distribuidor_muestras_productos_rtfm13.php'; ?>
 
-            <table class="hs-table" style="width:100%; border-collapse:collapse; margin-bottom:20px; border:1px solid #e2e8f0;" id="hs-tabla-muestras">
+            <div class="rtfm13-samples-filterbar">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+                    <div style="position:relative; min-width:200px; flex:1; max-width:300px;">
+                        <i class="fa-solid fa-magnifying-glass" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:12px;"></i>
+                        <input type="text" id="hs_filtro_texto_muestras" oninput="filtrarTablaMuestrasRTFM13()" placeholder="Filtrar por código o ubicación..." style="width:100%; padding:5px 10px 5px 30px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:#fff;">
+                    </div>
+                    <select id="hs_filtro_prod_muestras" onchange="filtrarTablaMuestrasRTFM13()" style="min-width:220px; max-width:360px; padding:5px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:#fff; color:#0f172a;">
+                        <option value="">Todos los productos asignados</option>
+                    </select>
+                </div>
+                <div id="hs_filtro_muestras_info" style="font-size:12px; color:#64748b; font-weight:600;"></div>
+            </div>
+
+            <div class="rtfm13-table-wrap">
+            <table class="rtfm13-table-muestras hs-table" style="width:100%; border-collapse:collapse;" id="hs-tabla-muestras">
                 <thead>
                     <tr style="background:#f8fafc; font-size:11.5px; color:#475569; text-transform:uppercase;">
                         <th style="width:36px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">
@@ -779,9 +897,14 @@
                     <!-- Filas inyectadas por JS -->
                 </tbody>
             </table>
+            </div>
+            </div>
+            </div><!-- /PESTAÑA 2 -->
 
+            <div class="rtfm13-tab-panel" data-rtfm13-tab="3">
+            <div class="rtfm13-section-card">
             <!-- 5. ANÁLISIS REQUERIDOS (CHECKBOXES) -->
-            <div style="font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--cycsa-azul); border-bottom:1.5px solid #e2e8f0; padding-bottom:4px; margin-bottom:12px;"><i class="fa-solid fa-vial"></i> 3. Análisis Solicitados (Marcar todos los que apliquen)</div>
+            <div style="font-family:'Outfit'; font-size:14px; font-weight:700; color:var(--rtfm13-azul); border-bottom:1px solid #e2e8f0; padding-bottom:6px; margin-bottom:12px;"><i class="fa-solid fa-vial"></i> 4. Análisis Solicitados (Marcar todos los que apliquen)</div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:15px;">
                 <!-- Sección Concreto -->
                 <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:8px;">
@@ -925,11 +1048,33 @@
                 <span class="badge bg-warning text-dark border border-warning" style="font-size:10.5px;">Trazabilidad ISO 17025</span>
             </div>
 
-            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 25px; border-top:1px solid #cbd5e1; padding-top:15px;">
-                <button type="button" onclick="cerrarModalHojaSolicitud()" class="btn-accion-hs btn-editar" style="padding:8px 20px; font-size:13px;">Cancelar</button>
-                <button type="submit" class="btn-accion-hs btn-registrar" style="padding:8px 20px; font-size:13px;"><i class="fa-solid fa-save"></i> Guardar y Generar PDF</button>
             </div>
+            </div><!-- /PESTAÑA 3 -->
         </form>
+        </div>
+        </div>
+
+        <div class="rtfm13-footer-sticky">
+            <div class="rtfm13-footer-left">
+                <i class="fa-solid fa-file-invoice" style="font-size:17px; color:#1F3864;"></i>
+                <div>
+                    <span id="hs_footer_step_label" style="font-weight:600; color:#475569;">Paso 1 de 3</span>
+                </div>
+            </div>
+            <div class="rtfm13-footer-right">
+                <button type="button" id="hs_btn_step_prev" class="rtfm13-btn-action rtfm13-btn-step" onclick="navegarTabRTFM13(-1)" style="display:none;">
+                    <i class="fa-solid fa-arrow-left"></i> Anterior
+                </button>
+                <button type="button" id="hs_btn_step_next" class="rtfm13-btn-action rtfm13-btn-step" onclick="navegarTabRTFM13(1)">
+                    Siguiente <i class="fa-solid fa-arrow-right"></i>
+                </button>
+                <button type="button" onclick="cerrarModalHojaSolicitud()" class="rtfm13-btn-action rtfm13-btn-cancel">
+                    <i class="fa-solid fa-xmark"></i> Cancelar
+                </button>
+                <button type="button" onclick="enviarFormHojaServicioModulo()" class="rtfm13-btn-action rtfm13-btn-submit">
+                    <i class="fa-solid fa-save"></i> Guardar y Generar PDF
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -1314,6 +1459,15 @@
     let codigoOSModalActual = '';
 
     function abrirModalHojaSolicitud(idOS, code, idHoja = 0, esNueva = false, prefijo = '') {
+        // Navegación directa a pantalla completa dedicada RT-FM-13 (sin modal ni carga AJAX)
+        if (!window.__FORZAR_MODAL_RTFM13_LEGACY__) {
+            let urlPantalla = '/Cycsa/publico/hojas-servicio/formulario?id_os=' + encodeURIComponent(idOS);
+            if (idHoja > 0) urlPantalla += '&id_hoja=' + encodeURIComponent(idHoja);
+            if (esNueva) urlPantalla += '&nueva=1';
+            if (prefijo) urlPantalla += '&prefijo=' + encodeURIComponent(prefijo);
+            window.location.href = urlPantalla;
+            return;
+        }
         idOSModalActual = idOS;
         codigoOSModalActual = code;
         document.getElementById('hs_codigo_os_label').innerText = code;
@@ -1323,6 +1477,12 @@
         if (splitWrapper) splitWrapper.style.display = 'none';
         const selCont = document.getElementById('hs_selector_hojas_container');
         if (selCont) selCont.style.display = 'none';
+        const ctxStripEl = document.getElementById('hs_context_strip');
+        if (ctxStripEl) ctxStripEl.style.display = 'none';
+        const stepperBarEl = document.getElementById('hs_stepper_bar');
+        if (stepperBarEl) stepperBarEl.style.display = 'none';
+        if (typeof toggleReferenciaOSRTFM13 === 'function') toggleReferenciaOSRTFM13(false);
+        if (typeof cambiarTabRTFM13 === 'function') cambiarTabRTFM13(1);
 
         // Limpiar especímenes y resetear contador
         document.getElementById('hs-tbody-muestras').innerHTML = '';
@@ -1434,6 +1594,10 @@
                     // Ensayos Solicitados por el Cliente en la O/S
                     const tbodyEns = document.getElementById('ref_os_tbody_ensayos');
                     tbodyEns.innerHTML = '';
+                    const esMensRefHs = !!(parseInt(osRef.es_multimes || 0, 10) === 1
+                        || parseInt(osRef.cotizacion_es_mensual || 0, 10) === 1
+                        || (data.periodo_actual && parseInt(data.periodo_actual.es_multimes || 0, 10) === 1)
+                        || (data.cotizacion_anexo && parseInt(data.cotizacion_anexo.es_mensual || 0, 10) === 1));
                     if (osRef.ensayos && osRef.ensayos.length > 0) {
                         let itemNum = 1;
                         osRef.ensayos.forEach(ens => {
@@ -1445,32 +1609,32 @@
                             const cond = ens.condiciones_muestra || 'Estándar / Muestra sin alteración';
                             const proc = ens.procedimiento || 'CYCSA-PE-01';
                             const um = ens.unidad_medida || 'Unidad';
-                            const cant = parseFloat(ens.cantidad || 1).toFixed(2);
+                            const cantHtml = (esMensRefHs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                                ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:16px; font-weight:700; color:#1F3864;">&infin;</span>'
+                                : parseFloat(ens.cantidad || 1).toFixed(2);
 
                             tr.innerHTML = `
-                                <td style="padding:6px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
-                                <td style="padding:6px; border-bottom:1px solid #e2e8f0;">
-                                    <div style="font-weight:700; color:#0f172a; font-size:11px; line-height:1.2;">${ens.nombre_ensayo || ens.descripcion_ensayo || ''}</div>
-                                    ${codCampo ? `<div style="font-size:9.5px; color:var(--cycsa-azul); font-weight:700; font-family:monospace; margin-top:2px;">${codCampo}</div>` : ''}
+                                <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
+                                <td style="padding:7px 6px; border-bottom:1px solid #e2e8f0;">
+                                    <div style="font-weight:700; color:#0f172a; font-size:11.5px; line-height:1.25;">${ens.nombre_ensayo || ens.descripcion_ensayo || ''}</div>
+                                    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:3px; font-size:10px; color:#64748b;">
+                                        ${codCampo ? `<span style="color:#1F3864; font-weight:700; font-family:monospace;">${codCampo}</span>` : ''}
+                                        ${proc ? `<span style="font-family:monospace;">${proc}</span>` : ''}
+                                        ${um ? `<span>· ${um}</span>` : ''}
+                                    </div>
                                 </td>
-                                <td style="padding:6px; border-bottom:1px solid #e2e8f0; font-size:10px; color:#475569; line-height:1.3;">
-                                    ${cond}
-                                </td>
-                                <td style="padding:6px; border-bottom:1px solid #e2e8f0; font-size:10px; color:#0369a1; font-weight:600; font-family:monospace;">
-                                    ${proc}
-                                </td>
-                                <td style="padding:6px; border-bottom:1px solid #e2e8f0; text-align:center; font-size:10px; color:#64748b;">
-                                    ${um}
-                                </td>
-                                <td style="padding:6px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; font-size:11px; color:#0f172a;">
-                                    ${cant}
+                                <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; font-size:11.5px; color:#0f172a; white-space:nowrap;">
+                                    ${cantHtml}
                                 </td>
                             `;
                             tbodyEns.appendChild(tr);
                             itemNum++;
                         });
                     } else {
-                        tbodyEns.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; font-size:11px; padding:10px;">Sin ensayos registrados</td></tr>';
+                        tbodyEns.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b; font-size:11px; padding:10px;">Sin ensayos registrados</td></tr>';
+                    }
+                    if (typeof actualizarFiltroProductosTablaRTFM13 === 'function') {
+                        actualizarFiltroProductosTablaRTFM13();
                     }
                 }
 
@@ -1565,7 +1729,6 @@
                 if (typeof toggleFirmaAdicionalHS === 'function') {
                     toggleFirmaAdicionalHS(parseInt(hoja.incluir_firma_adicional || 0, 10) === 1);
                 }
-
                 // Establecer variables globales de cliente y ensayos
                 window.clienteIdActualHoja = data.cliente_id || null;
                 window.ensayosDisponiblesOS = (data.ensayos_disponibles_os || []).filter(function (ens) {
@@ -1573,6 +1736,10 @@
                 });
                 window.detallesRelacionales = data.detalles_muestras_relacionales || [];
                 window.productosPermitidosActuales = data.productos_permitidos_os || data.productos_permitidos || [];
+
+                if (typeof renderizarAcreditacionProductosHS === 'function') {
+                    renderizarAcreditacionProductosHS(window.ensayosDisponiblesOS, hoja || {});
+                }
 
                 poblarSelectorPlantillaGlobal(window.ensayosDisponiblesOS, window.clienteIdActualHoja);
 
@@ -1644,6 +1811,22 @@
 
     function cerrarModalHojaSolicitud() {
         modHS.style.display = 'none';
+    }
+
+    function enviarFormHojaServicioModulo() {
+        const form = document.getElementById('form-hoja-solicitud');
+        if (!form) return;
+        if (form.checkValidity && !form.checkValidity()) {
+            const inv = (typeof enfocarPrimerCampoInvalidoRTFM13 === 'function')
+                ? enfocarPrimerCampoInvalidoRTFM13(form)
+                : form.querySelector(':invalid');
+            if (inv) {
+                inv.focus();
+            }
+            if (form.reportValidity) form.reportValidity();
+            return;
+        }
+        form.submit();
     }
 
     function mostrarEstadoVacioMuestras() {
@@ -2360,6 +2543,144 @@
             btnEl.classList.add('btn-outline-primary');
             btnEl.innerHTML = '<i class="fa-solid fa-plus me-1"></i> Agregar espacio de firma';
         }
+    }
+
+    function escHtmlAcredHS(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function renderizarAcreditacionProductosHS(ensayosLista, hojaObj) {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        const accRap = document.getElementById('hs_acred_acciones_rapidas');
+        if (!cont) return;
+
+        let mapaGuardado = {};
+        if (hojaObj && hojaObj.acreditacion_productos_json) {
+            try {
+                const parsed = typeof hojaObj.acreditacion_productos_json === 'string'
+                    ? JSON.parse(hojaObj.acreditacion_productos_json)
+                    : hojaObj.acreditacion_productos_json;
+                if (parsed && typeof parsed === 'object') mapaGuardado = parsed;
+            } catch (e) { mapaGuardado = {}; }
+        }
+        const tieneGlobalGuardado = (hojaObj && hojaObj.es_acreditado !== null && hojaObj.es_acreditado !== undefined && String(hojaObj.es_acreditado) !== '');
+        const globalVal = tieneGlobalGuardado ? (parseInt(hojaObj.es_acreditado, 10) === 1) : false;
+
+        const fuente = (Array.isArray(ensayosLista) && ensayosLista.length > 0)
+            ? ensayosLista
+            : (Array.isArray(window.productosPermitidosActuales) ? window.productosPermitidosActuales : []);
+        const vistos = new Set();
+        const items = [];
+        fuente.forEach(function (it) {
+            const idDet = parseInt(it.id_detalle || it.id_detalle_cotizacion || it.id || 0, 10);
+            if (idDet <= 0 || vistos.has(idDet)) return;
+            vistos.add(idDet);
+            items.push({
+                id_detalle: idDet,
+                nombre: it.nombre || it.nombre_ensayo || it.descripcion_ensayo || ('Ensayo #' + idDet),
+                es_acreditable_pjla: parseInt(it.es_acreditable_pjla || 0, 10) === 1
+            });
+        });
+
+        cont.innerHTML = '';
+        if (accRap) accRap.style.display = items.length > 1 ? 'flex' : 'none';
+
+        if (items.length === 0) {
+            cont.innerHTML = `
+                <label style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; background:#ffffff; border:1.5px solid ${globalVal ? '#16a34a' : '#cbd5e1'}; border-radius:7px; cursor:pointer; margin:0;">
+                    <span style="display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" id="hs_chk_acred_fallback" ${globalVal ? 'checked' : ''} onchange="sincronizarAcreditacionProductosHS()" style="width:16px; height:16px; accent-color:#15803d;">
+                        <strong style="font-size:12.5px; color:#0f172a;">Informe Acreditado (PJLA #134013)</strong>
+                    </span>
+                    <span class="hs-acred-pill" style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; ${globalVal ? 'background:#dcfce7; color:#166534;' : 'background:#f1f5f9; color:#475569;'}">
+                        ${globalVal ? 'Con sello PJLA' : 'Formato clásico sin logo'}
+                    </span>
+                </label>`;
+            sincronizarAcreditacionProductosHS();
+            return;
+        }
+
+        items.forEach(function (item) {
+            const keyStr = String(item.id_detalle);
+            const checked = Object.prototype.hasOwnProperty.call(mapaGuardado, keyStr)
+                ? (parseInt(mapaGuardado[keyStr], 10) === 1)
+                : globalVal;
+            const label = document.createElement('label');
+            label.className = 'hs-acred-prod-card';
+            label.style.cssText = 'display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:8px 10px; background:#ffffff; border:1.5px solid ' + (checked ? '#16a34a' : '#cbd5e1') + '; border-radius:7px; cursor:pointer; margin:0; transition:border-color 0.15s;';
+            label.innerHTML = `
+                <span style="display:flex; align-items:flex-start; gap:8px; min-width:0;">
+                    <input type="checkbox" class="hs-chk-acred-prod" data-id-detalle="${item.id_detalle}" ${checked ? 'checked' : ''} onchange="sincronizarAcreditacionProductosHS()" style="margin-top:3px; width:16px; height:16px; accent-color:#15803d; flex-shrink:0;">
+                    <span style="min-width:0;">
+                        <strong style="font-size:12px; color:#0f172a; display:block; line-height:1.25;">${escHtmlAcredHS(item.nombre)}</strong>
+                        <span class="hs-acred-pill" style="display:inline-block; margin-top:4px; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px; ${checked ? 'background:#dcfce7; color:#166534;' : 'background:#f1f5f9; color:#475569;'}">
+                            ${checked ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico'}
+                        </span>
+                        ${item.es_acreditable_pjla ? '<span style="display:inline-block; margin-top:4px; margin-left:4px; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8;">Alcance PJLA</span>' : ''}
+                    </span>
+                </span>`;
+            cont.appendChild(label);
+        });
+        sincronizarAcreditacionProductosHS();
+    }
+
+    function sincronizarAcreditacionProductosHS() {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        const hiddenJson = document.getElementById('hs_acreditacion_productos_json');
+        const hiddenGlobal = document.getElementById('hs_es_acreditado_hidden');
+        if (!cont || !hiddenJson || !hiddenGlobal) return;
+
+        const chks = cont.querySelectorAll('.hs-chk-acred-prod');
+        if (chks.length === 0) {
+            const fb = document.getElementById('hs_chk_acred_fallback');
+            const on = !!(fb && fb.checked);
+            hiddenJson.value = '';
+            hiddenGlobal.value = on ? '1' : '0';
+            const pill = cont.querySelector('.hs-acred-pill');
+            if (pill) {
+                pill.textContent = on ? 'Con sello PJLA' : 'Formato clásico sin logo';
+                pill.style.background = on ? '#dcfce7' : '#f1f5f9';
+                pill.style.color = on ? '#166534' : '#475569';
+            }
+            return;
+        }
+
+        const mapa = {};
+        let alguno = false;
+        chks.forEach(function (chk) {
+            const idDet = chk.getAttribute('data-id-detalle');
+            const on = !!chk.checked;
+            if (idDet) {
+                mapa[String(idDet)] = on ? 1 : 0;
+            }
+            if (on) alguno = true;
+            const card = chk.closest('.hs-acred-prod-card');
+            if (card) {
+                card.style.borderColor = on ? '#16a34a' : '#cbd5e1';
+                const pill = card.querySelector('.hs-acred-pill');
+                if (pill) {
+                    pill.textContent = on ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico';
+                    pill.style.background = on ? '#dcfce7' : '#f1f5f9';
+                    pill.style.color = on ? '#166534' : '#475569';
+                }
+            }
+        });
+        hiddenJson.value = JSON.stringify(mapa);
+        hiddenGlobal.value = alguno ? '1' : '0';
+    }
+
+    function seleccionarTodosAcreditacionHS(marcar) {
+        const cont = document.getElementById('hs_lista_acreditacion_productos');
+        if (!cont) return;
+        cont.querySelectorAll('.hs-chk-acred-prod').forEach(function (chk) {
+            chk.checked = !!marcar;
+        });
+        sincronizarAcreditacionProductosHS();
     }
 
     <?php if (!empty($id_os_auto)): ?>
