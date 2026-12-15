@@ -2733,6 +2733,19 @@ class HojasServicioControlador extends ControladorBase {
             $tieneColDetCotHsd = false;
         }
 
+        $mapaRecepcionAntesGuardar = function_exists('construirMapaDatosRecepcionPorHoja')
+            ? construirMapaDatosRecepcionPorHoja($db, $idHoja)
+            : [];
+        $estRecAntesGuardar = function_exists('obtenerEstadoRevisionRecepcionHoja')
+            ? obtenerEstadoRevisionRecepcionHoja($hoja)
+            : 'borrador';
+        $esCorreccionPostDevolucionRec = (
+            $estRecAntesGuardar === 'devuelta'
+            || !empty($hoja['motivo_devolucion_recepcion'])
+            || !empty($hoja['motivo_reapertura_recepcion'])
+            || !empty($hoja['fecha_aprobacion_recepcion'])
+        );
+
         $transaccionPropia = !$db->inTransaction();
         if ($transaccionPropia) {
             $db->beginTransaction();
@@ -2829,6 +2842,23 @@ class HojasServicioControlador extends ControladorBase {
                     $detallesParaSync[(int)$mArrSync['id_detalle_cotizacion']] = true;
                 }
             }
+            try {
+                $stHsdSync = $db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0");
+                $stHsdSync->execute(['hid' => $idHoja]);
+                foreach ($stHsdSync->fetchAll(PDO::FETCH_COLUMN) ?: [] as $dIdHsdSync) {
+                    $detallesParaSync[(int)$dIdHsdSync] = true;
+                }
+            } catch (\Throwable $e) {
+            }
+            if (empty($detallesParaSync) && $idOS > 0) {
+                try {
+                    $stDetOsSync = $db->prepare("SELECT cd.id FROM cotizacion_detalles cd JOIN ordenes_servicio os ON os.id_cotizacion = cd.id_cotizacion WHERE os.id = :id_os ORDER BY cd.id ASC LIMIT 1");
+                    $stDetOsSync->execute(['id_os' => $idOS]);
+                    $dIdOs1 = (int)$stDetOsSync->fetchColumn();
+                    if ($dIdOs1 > 0) $detallesParaSync[$dIdOs1] = true;
+                } catch (\Throwable $e) {
+                }
+            }
             $asteriscosPorDetGuardar = [];
             if (!empty($datos['columnas_asteriscos_por_detalle_json']) && is_string($datos['columnas_asteriscos_por_detalle_json'])) {
                 $decAstIn = json_decode($datos['columnas_asteriscos_por_detalle_json'], true);
@@ -2878,6 +2908,52 @@ class HojasServicioControlador extends ControladorBase {
                     $decSync['metadatos']['columnas_asteriscos_mapa'] = $asteriscosPorDetGuardar[(int)$idDetalleSync];
                     $decSync['metadatos']['columnas_asterisco'] = [];
                     $cambiosMat = true;
+                }
+                // Versionado selectivo por muestra modificada cuando se corrige Recepción tras una devolución o reapertura
+                $hayDevRecPend = !empty($decSync['devolucion_recepcion_pendiente']) || $esCorreccionPostDevolucionRec;
+                if ($hayDevRecPend && !empty($datosPorCodigo)) {
+                    $snapDevRec = (isset($decSync['snapshot_devolucion_recepcion']) && is_array($decSync['snapshot_devolucion_recepcion']))
+                        ? $decSync['snapshot_devolucion_recepcion']
+                        : $mapaRecepcionAntesGuardar;
+                    $baseVerRec = (isset($decSync['muestras_versiones_base_devolucion']) && is_array($decSync['muestras_versiones_base_devolucion']))
+                        ? $decSync['muestras_versiones_base_devolucion']
+                        : ((isset($decSync['muestras_versiones']) && is_array($decSync['muestras_versiones'])) ? $decSync['muestras_versiones'] : []);
+                    $verActualMapa = (isset($decSync['muestras_versiones']) && is_array($decSync['muestras_versiones']))
+                        ? $decSync['muestras_versiones']
+                        : [];
+                    $normRecParaDiff = static function ($arr): array {
+                        if (!is_array($arr)) return [];
+                        $out = [];
+                        foreach ($arr as $kk => $vv) {
+                            $kTrim = trim((string)$kk);
+                            if ($kTrim === '' || str_starts_with($kTrim, '_')) continue;
+                            $vTrim = trim((string)$vv);
+                            if ($vTrim !== '') {
+                                $out[mb_strtolower($kTrim, 'UTF-8')] = $vTrim;
+                            }
+                        }
+                        ksort($out);
+                        return $out;
+                    };
+                    foreach ($datosPorCodigo as $codKeyDiff => $datosNuevosDiff) {
+                        $codBaseDiff = strtoupper(normalizarCodigoMuestraBasePHP((string)$codKeyDiff));
+                        if ($codBaseDiff === '') continue;
+                        $prevArrDiff = $snapDevRec[$codKeyDiff] ?? ($snapDevRec[$codBaseDiff] ?? ($mapaRecepcionAntesGuardar[$codKeyDiff] ?? []));
+                        if ($normRecParaDiff($prevArrDiff) !== $normRecParaDiff($datosNuevosDiff)) {
+                            $verBaseM = max(1, (int)($baseVerRec[$codBaseDiff] ?? 1));
+                            $verActualMapa[$codBaseDiff] = max((int)($verActualMapa[$codBaseDiff] ?? 1), $verBaseM + 1);
+                            $cambiosMat = true;
+                        }
+                    }
+                    if (!empty($verActualMapa)) {
+                        $decSync['muestras_versiones'] = $verActualMapa;
+                        $decSync['version_actual'] = max((int)($decSync['version_actual'] ?? 1), max($verActualMapa));
+                    }
+                    if (!empty($datos['enviar_recepcion_revision'])) {
+                        $decSync['devolucion_recepcion_pendiente'] = false;
+                        unset($decSync['snapshot_devolucion_recepcion'], $decSync['muestras_versiones_base_devolucion']);
+                        $cambiosMat = true;
+                    }
                 }
                 if ($cambiosMat) {
                     guardarResultadosJsonMatriz($db, $idOS, (int)$idDetalleSync, $idHoja, json_encode($decSync, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -3780,6 +3856,19 @@ class HojasServicioControlador extends ControladorBase {
 
         $codigosAgregados = [];
         $ultimoCorrUsado = $nextCorr - 1;
+
+        $mapaRecepcionAntesGuardar = function_exists('construirMapaDatosRecepcionPorHoja')
+            ? construirMapaDatosRecepcionPorHoja($db, $idHoja)
+            : [];
+        $estRecAntesGuardar = function_exists('obtenerEstadoRevisionRecepcionHoja')
+            ? obtenerEstadoRevisionRecepcionHoja($hoja)
+            : 'borrador';
+        $esCorreccionPostDevolucionRec = (
+            $estRecAntesGuardar === 'devuelta'
+            || !empty($hoja['motivo_devolucion_recepcion'])
+            || !empty($hoja['motivo_reapertura_recepcion'])
+            || !empty($hoja['fecha_aprobacion_recepcion'])
+        );
 
         $transaccionPropia = !$db->inTransaction();
         if ($transaccionPropia) {

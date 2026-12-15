@@ -5366,12 +5366,21 @@ class OperacionesControlador extends ControladorBase {
         }
 
         $metadatos = resolverMetadatosEnsayo($detalle, $schemaInfo, $metadatosGuardados);
+        $mapaVersionesMuestrasDoc = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $idHojaRes, $dec)
+            : [];
         $codigoInformeConsecutivo = generarCodigoInformeEnsayo(
             $filasDoc,
             $metadatos['fecha_muestreo'] ?? ($metadatos['fecha_ingreso'] ?? null),
             $metadatos['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
             $detalle['codigo_os'] ?? null
         );
+        $maxVerDocHeader = function_exists('calcularVersionMaximaEnFilas')
+            ? calcularVersionMaximaEnFilas($filasDoc, $mapaVersionesMuestrasDoc, $versionActual)
+            : $versionActual;
+        if ($maxVerDocHeader > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+            $codigoInformeConsecutivo = aplicarSufijoVersionACodigoInforme($codigoInformeConsecutivo, $maxVerDocHeader);
+        }
 
         $authPagoDoc = verificarAutorizacionPagoEnvio($detalle, $db);
         $pagoAutorizadoEnvio = !empty($authPagoDoc['autorizado']);
@@ -5429,9 +5438,6 @@ class OperacionesControlador extends ControladorBase {
             }
         }
         $informeIdDoc = (int)($_GET['informe_id'] ?? 0);
-        $mapaVersionesMuestrasDoc = function_exists('obtenerMapaVersionesMuestrasPorHoja')
-            ? obtenerMapaVersionesMuestrasPorHoja($db, $idHojaRes, $dec)
-            : [];
 
         $this->renderizar('operaciones/vistas/documento_terminado', [
             'titulo' => 'Documento Oficial - ' . $detalle['codigo_os'] . ' · ' . $detalle['descripcion_ensayo'],
@@ -7108,6 +7114,51 @@ class OperacionesControlador extends ControladorBase {
         }
 
         $idOS = (int)$hoja['id_os'];
+        // Guardar snapshot previo de datos_recepcion en cada matriz asociada a esta hoja para detectar exactamente qué muestra(s) modifica Atención al Cliente
+        try {
+            $mapaSnapRec = function_exists('construirMapaDatosRecepcionPorHoja')
+                ? construirMapaDatosRecepcionPorHoja($db, $idHoja)
+                : [];
+            $detIdsHojaDev = [];
+            if (!empty($hoja['id_detalle_cotizacion'])) {
+                $detIdsHojaDev[(int)$hoja['id_detalle_cotizacion']] = true;
+            }
+            $stDetsH = $db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM hojas_solicitud_detalles WHERE id_hoja_solicitud = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0");
+            $stDetsH->execute(['hid' => $idHoja]);
+            foreach ($stDetsH->fetchAll(PDO::FETCH_COLUMN) ?: [] as $dIdRow) {
+                $detIdsHojaDev[(int)$dIdRow] = true;
+            }
+            if (empty($detIdsHojaDev)) {
+                $stDetsRm = $db->prepare("SELECT DISTINCT id_detalle_cotizacion FROM recepcion_muestras WHERE id_hoja = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0");
+                $stDetsRm->execute(['hid' => $idHoja]);
+                foreach ($stDetsRm->fetchAll(PDO::FETCH_COLUMN) ?: [] as $dIdRow) {
+                    $detIdsHojaDev[(int)$dIdRow] = true;
+                }
+            }
+            if (empty($detIdsHojaDev) && $idOS > 0) {
+                $stDetsOs = $db->prepare("SELECT cd.id FROM cotizacion_detalles cd JOIN ordenes_servicio os ON os.id_cotizacion = cd.id_cotizacion WHERE os.id = :id_os ORDER BY cd.id ASC LIMIT 1");
+                $stDetsOs->execute(['id_os' => $idOS]);
+                $dOs1 = (int)$stDetsOs->fetchColumn();
+                if ($dOs1 > 0) $detIdsHojaDev[$dOs1] = true;
+            }
+            foreach (array_keys($detIdsHojaDev) as $dIdSnap) {
+                $rawJsonSnap = function_exists('obtenerResultadosJsonMatriz')
+                    ? obtenerResultadosJsonMatriz($db, (int)$dIdSnap, $idHoja)
+                    : '';
+                $decSnap = is_string($rawJsonSnap) ? (json_decode($rawJsonSnap, true) ?: []) : [];
+                if (!is_array($decSnap)) $decSnap = ['filas' => [], 'metadatos' => []];
+                $decSnap['devolucion_recepcion_pendiente'] = true;
+                $decSnap['snapshot_devolucion_recepcion'] = $mapaSnapRec;
+                $decSnap['muestras_versiones_base_devolucion'] = (isset($decSnap['muestras_versiones']) && is_array($decSnap['muestras_versiones']))
+                    ? $decSnap['muestras_versiones']
+                    : [];
+                if (function_exists('guardarResultadosJsonMatriz')) {
+                    guardarResultadosJsonMatriz($db, $idOS, (int)$dIdSnap, $idHoja, json_encode($decSnap, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
         $db->prepare("
             UPDATE hojas_solicitud
             SET estado_revision_recepcion = 'devuelta',

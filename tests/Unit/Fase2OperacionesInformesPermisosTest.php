@@ -919,6 +919,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
 
         $this->assertStringContainsString('INFORME DE ENSAYO', $html);
         $this->assertStringNotContainsString('INFORME PARCIAL DE ENSAYO', $html);
+        $this->assertStringContainsString('CYCSA-INF-MC-0001-0003-26-1', $html, 'El código del informe debe llevar sufijo -1 cuando al menos una muestra fue modificada.');
         $this->assertStringContainsString('>MC-0001-26<', str_replace(["\r", "\n", " "], '', $html));
         $this->assertStringContainsString('>MC-0002-26-1<', str_replace(["\r", "\n", " "], '', $html));
         $this->assertStringContainsString('>MC-0003-26<', str_replace(["\r", "\n", " "], '', $html));

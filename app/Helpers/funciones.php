@@ -3371,18 +3371,33 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $sustituyeA = !empty($opcionesPdf['sustituye_a']) ? (string)$opcionesPdf['sustituye_a'] : ($reemision['sustituye_a'] ?? null);
     $motivoReemision = !empty($opcionesPdf['motivo_reemision']) ? (string)$opcionesPdf['motivo_reemision'] : ($reemision['motivo'] ?? null);
 
+    $mapaVersionesMuestrasPdf = [];
+    if (isset($opcionesPdf['mapa_versiones_muestras']) && is_array($opcionesPdf['mapa_versiones_muestras'])) {
+        $mapaVersionesMuestrasPdf = $opcionesPdf['mapa_versiones_muestras'];
+    } elseif (isset($decMatriz['muestras_versiones']) && is_array($decMatriz['muestras_versiones'])) {
+        $mapaVersionesMuestrasPdf = $decMatriz['muestras_versiones'];
+    }
+    $maxVerFilasPdf = function_exists('calcularVersionMaximaEnFilas')
+        ? calcularVersionMaximaEnFilas($resultados, $mapaVersionesMuestrasPdf, $versionEfectivaPdf)
+        : $versionEfectivaPdf;
     if (!empty($opcionesPdf['codigo_informe'])) {
-        $codigoInformeConsecutivo = htmlspecialchars((string)$opcionesPdf['codigo_informe'], ENT_QUOTES, 'UTF-8');
+        $codigoInformeConsecutivoRaw = (string)$opcionesPdf['codigo_informe'];
+        if ($maxVerFilasPdf > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+            $codigoInformeConsecutivoRaw = aplicarSufijoVersionACodigoInforme($codigoInformeConsecutivoRaw, $maxVerFilasPdf);
+        }
+        $codigoInformeConsecutivo = htmlspecialchars($codigoInformeConsecutivoRaw, ENT_QUOTES, 'UTF-8');
     } else {
-        $codigoInformeConsecutivo = htmlspecialchars(generarCodigoInformeEnsayo(
+        $codigoInformeConsecutivoRaw = generarCodigoInformeEnsayo(
             $datosParaCodigo,
             $metaOficial['fecha_muestreo'] ?? ($metaOficial['fecha_ingreso'] ?? null),
             $metaOficial['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
             $detalle['codigo_os'] ?? null
-        ), ENT_QUOTES, 'UTF-8');
-        if ($versionEfectivaPdf > 1 && !empty($sustituyeA)) {
-            $codigoInformeConsecutivo .= '-' . ($versionEfectivaPdf - 1);
+        );
+        $verHeaderPdf = max($maxVerFilasPdf, (!empty($sustituyeA) ? $versionEfectivaPdf : 1));
+        if ($verHeaderPdf > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+            $codigoInformeConsecutivoRaw = aplicarSufijoVersionACodigoInforme($codigoInformeConsecutivoRaw, $verHeaderPdf);
         }
+        $codigoInformeConsecutivo = htmlspecialchars($codigoInformeConsecutivoRaw, ENT_QUOTES, 'UTF-8');
     }
 
     $bannerSustituyeHtml = '';
@@ -3504,13 +3519,6 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
                 }
             }
         }
-    }
-
-    $mapaVersionesMuestrasPdf = [];
-    if (isset($opcionesPdf['mapa_versiones_muestras']) && is_array($opcionesPdf['mapa_versiones_muestras'])) {
-        $mapaVersionesMuestrasPdf = $opcionesPdf['mapa_versiones_muestras'];
-    } elseif (isset($decRes['muestras_versiones']) && is_array($decRes['muestras_versiones'])) {
-        $mapaVersionesMuestrasPdf = $decRes['muestras_versiones'];
     }
 
     $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf, $mapaAsteriscosPdf, $mapaVersionesMuestrasPdf): string {
@@ -5943,6 +5951,55 @@ function resolverVersionMuestraParaCodigo(string $codigoMuestra, array $mapaVers
         return 1;
     }
     return max(1, $versionDocumentoFallback);
+}
+
+/**
+ * Calcula la versión máxima efectiva entre las filas de muestras mostradas en un informe.
+ */
+function calcularVersionMaximaEnFilas(array $filas, array $mapaVersionesMuestras, int $versionDocumentoFallback = 1): int {
+    $maxVer = 1;
+    $clavesCodigo = ['Código laboratorio', 'Codigo laboratorio', 'Codigo Lab', 'codigo_lab', 'codigo_muestra'];
+    foreach ($filas as $f) {
+        if (!is_array($f)) continue;
+        foreach ($clavesCodigo as $k) {
+            if (!empty($f[$k]) && is_string($f[$k])) {
+                $v = resolverVersionMuestraParaCodigo($f[$k], $mapaVersionesMuestras, $versionDocumentoFallback);
+                if ($v > $maxVer) {
+                    $maxVer = $v;
+                }
+                break;
+            }
+        }
+    }
+    if ($maxVer <= 1 && !empty($mapaVersionesMuestras)) {
+        foreach ($mapaVersionesMuestras as $vMap) {
+            if ((int)$vMap > $maxVer) {
+                $maxVer = (int)$vMap;
+            }
+        }
+    }
+    return $maxVer;
+}
+
+/**
+ * Anexa el sufijo de versión (-1, -2...) al código consecutivo del informe si aún no lo tiene.
+ */
+function aplicarSufijoVersionACodigoInforme(string $codigoInforme, int $versionMaxima): string {
+    $cod = trim($codigoInforme);
+    if ($cod === '' || $versionMaxima <= 1) {
+        return $cod;
+    }
+    $sufijo = $versionMaxima - 1;
+    if (preg_match('/-(\d+)$/', $cod, $mEnd)) {
+        // Evitar confundir el año de 2 dígitos (-26) con un sufijo de versión (-1, -2)
+        if (preg_match('/^(?:INF-\d{4}-\d{4}|CYCSA-INF-[A-Z]{2,3}-[0-9,\s-]*\d{4}-\d{2})-(\d+)$/i', $cod, $mVer)) {
+            if ((int)$mVer[1] >= $sufijo) {
+                return $cod;
+            }
+            return preg_replace('/-\d+$/', '-' . $sufijo, $cod);
+        }
+    }
+    return $cod . '-' . $sufijo;
 }
 
 /**

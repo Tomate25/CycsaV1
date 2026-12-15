@@ -175,8 +175,15 @@ $motivoReemision = ($versionActualNum > 1)
     ? (!empty($motivoReemision) ? $motivoReemision : ($reemision['motivo'] ?? null))
     : null;
 
+$maxVerMuestrasPrint = function_exists('calcularVersionMaximaEnFilas')
+    ? calcularVersionMaximaEnFilas($resultados, $mapaVersionesMuestrasPrint, $versionActualNum)
+    : $versionActualNum;
+
 if (!empty($codigoInformePersonalizado)) {
     $codigoInformeConsecutivo = $codigoInformePersonalizado;
+    if ($maxVerMuestrasPrint > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+        $codigoInformeConsecutivo = aplicarSufijoVersionACodigoInforme($codigoInformeConsecutivo, $maxVerMuestrasPrint);
+    }
 } else {
     $codigoInformeConsecutivo = generarCodigoInformeEnsayo(
         $datosParaCodigo,
@@ -184,8 +191,9 @@ if (!empty($codigoInformePersonalizado)) {
         $metadatos['tipo_muestra'] ?? ($detalle['descripcion_ensayo'] ?? ''),
         $detalle['codigo_os'] ?? null
     );
-    if ($versionActualNum > 1 && !empty($sustituyeA)) {
-        $codigoInformeConsecutivo .= '-' . ($versionActualNum - 1);
+    $verHeaderPrint = max($maxVerMuestrasPrint, (!empty($sustituyeA) ? $versionActualNum : 1));
+    if ($verHeaderPrint > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+        $codigoInformeConsecutivo = aplicarSufijoVersionACodigoInforme($codigoInformeConsecutivo, $verHeaderPrint);
     }
 }
 ?>

@@ -1275,16 +1275,27 @@ class RoturasModelo {
             }
 
             $anio = (int)date('Y');
+            $stmtPrevVer = $this->db->prepare("
+                SELECT COALESCE(MAX(version), 0)
+                FROM informes_rotura
+                WHERE muestra_id = :mid AND (plan_edad_id = :peid OR plan_edad_id IS NULL) AND tipo = 'parcial'
+            ");
+            $stmtPrevVer->execute(['mid' => $muestraId, 'peid' => $planEdadId]);
+            $versionParcial = max(1, ((int)$stmtPrevVer->fetchColumn()) + 1);
             $numeroInforme = $this->obtenerSiguienteNumeroInforme($anio);
+            if ($versionParcial > 1 && function_exists('aplicarSufijoVersionACodigoInforme')) {
+                $numeroInforme = aplicarSufijoVersionACodigoInforme($numeroInforme, $versionParcial);
+            }
 
             $stmtInsert = $this->db->prepare("
                 INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, numero, version, estado)
-                VALUES ('parcial', :muestra_id, :plan_edad_id, :numero, 1, 'en_revision')
+                VALUES ('parcial', :muestra_id, :plan_edad_id, :numero, :version, 'en_revision')
             ");
             $stmtInsert->execute([
                 'muestra_id' => $muestraId,
                 'plan_edad_id' => $planEdadId,
-                'numero' => $numeroInforme
+                'numero' => $numeroInforme,
+                'version' => $versionParcial,
             ]);
             $informeId = (int)$this->db->lastInsertId();
 
@@ -1554,14 +1565,16 @@ class RoturasModelo {
             $muestrasIdsJson = json_encode($muestraIdsOrdenados, JSON_UNESCAPED_UNICODE);
             $obsSeleccion = 'Muestras seleccionadas (' . count($codigosSeleccionados) . '): ' . implode(', ', $codigosSeleccionados);
 
+            $versionSeleccion = 1 + (int)$sufijoDup;
             $stmtInsert = $this->db->prepare("
                 INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, muestras_ids_json, numero, version, estado, observaciones)
-                VALUES ('parcial', :muestra_id, NULL, :muestras_ids_json, :numero, 1, 'en_revision', :observaciones)
+                VALUES ('parcial', :muestra_id, NULL, :muestras_ids_json, :numero, :version, 'en_revision', :observaciones)
             ");
             $stmtInsert->execute([
                 'muestra_id' => $muestraIdsOrdenados[0],
                 'muestras_ids_json' => $muestrasIdsJson,
                 'numero' => $numeroInforme,
+                'version' => $versionSeleccion,
                 'observaciones' => $obsSeleccion,
             ]);
             $informeId = (int)$this->db->lastInsertId();
