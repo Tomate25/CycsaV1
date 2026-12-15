@@ -135,33 +135,6 @@ foreach ($columnas as $colAstInit) {
     .doc-col-rec-badge { background: #fff7ed !important; color: #9a3412 !important; }
     .doc-col-tec-badge { background: #eff6ff !important; color: #1e40af !important; }
     .doc-col-id-badge { background: #f1f5f9 !important; color: #334155 !important; }
-    .doc-col-ast-bar {
-        display: flex; flex-direction: column; gap: 8px;
-        margin-bottom: 10px; padding: 10px 14px;
-        background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;
-    }
-    .doc-col-ast-top {
-        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-    }
-    .doc-col-ast-chip {
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
-        background: #eff6ff; color: #1e3a8a; border: 1px solid #bfdbfe;
-    }
-    .doc-col-ast-chip button {
-        border: 0; background: transparent; color: #1e3a8a; font-weight: 700;
-        cursor: pointer; padding: 0 2px; line-height: 1;
-    }
-    .doc-col-ast-chip button:hover { color: #b91c1c; }
-    .doc-col-selectable { cursor: pointer; user-select: none; transition: background-color 0.12s ease; }
-    .doc-table thead th.doc-col-selectable:hover { background-color: #f1f5f9 !important; }
-    .doc-table thead th.doc-col-selected {
-        background-color: #dbeafe !important;
-        box-shadow: inset 0 2px 0 #1d4ed8, inset 0 -2px 0 #1d4ed8;
-    }
-    .doc-table tbody td.doc-col-selected {
-        background-color: #eff6ff !important;
-    }
     .doc-footer-notes { margin-top: 16px; font-size: 12px; color: #000000; line-height: 1.45; }
     .doc-barra-azul-pie { height: 5px; background: #263f81; margin-top: 18px; }
     .modal-premium { display: none; position: fixed; z-index: 1060; inset: 0; overflow: auto; background: rgba(17, 24, 39, 0.35); }
@@ -440,74 +413,28 @@ foreach ($columnas as $colAstInit) {
         </div>
         <?php endif; ?>
 
-        <!-- Selector interactivo de asteriscos por columna (* o **) -->
-        <div class="doc-col-ast-bar" id="barra-asteriscos-columnas">
-            <div class="doc-col-ast-top">
-                <div class="d-flex align-items-center gap-2 flex-wrap" style="font-size: 12.5px; color: #1e293b;">
-                    <span style="font-weight: 700; color: #1F3864;">
-                        <i class="fa-solid fa-asterisk me-1"></i> Asteriscos por columna:
-                    </span>
-                    <span id="doc-ast-sel-info" style="color: #475569;">
-                        Haz clic en cualquier columna de la tabla para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.
-                    </span>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <div class="btn-group btn-group-sm" role="group" aria-label="Asignar asteriscos a columnas seleccionadas">
-                        <button type="button" class="btn btn-outline-secondary" id="btnDocAstNinguno" disabled onclick="aplicarAsteriscoColumnasDoc('')" title="Quitar asteriscos de las columnas seleccionadas">
-                            Sin *
-                        </button>
-                        <button type="button" class="btn btn-outline-primary fw-semibold" id="btnDocAstUno" disabled onclick="aplicarAsteriscoColumnasDoc('*')" title="1 asterisco (*): Fuera del alcance de acreditación">
-                            * (1 asterisco)
-                        </button>
-                        <button type="button" class="btn btn-primary fw-semibold" id="btnDocAstDos" disabled onclick="aplicarAsteriscoColumnasDoc('**')" title="2 asteriscos (**): Información proporcionada por el cliente">
-                            ** (2 asteriscos)
-                        </button>
-                    </div>
-                    <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="btnDocAstLimpiarSel" onclick="limpiarSeleccionColumnasDoc()">
-                        Deseleccionar
-                    </button>
-                    <span id="doc-ast-status" style="font-size: 12px; font-weight: 600; color: #047857;"></span>
-                </div>
-            </div>
-            <div id="doc-ast-activas-wrap" class="d-flex align-items-center gap-2 flex-wrap <?= empty($mapaAsteriscosInicialDoc) ? 'd-none' : '' ?>" style="font-size: 12px;">
-                <span style="color: #64748b; font-weight: 600;">Columnas marcadas:</span>
-                <div id="doc-ast-activas-chips" class="d-flex align-items-center gap-1 flex-wrap"></div>
-            </div>
-        </div>
-
         <div class="doc-table-wrap">
             <table class="doc-table" id="tabla-documento-terminado">
                 <thead>
                     <tr class="row-origen">
-                        <?php foreach ($columnas as $colIdx => $col):
-                            $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
-                                ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
-                                : (string)$col;
+                        <?php foreach ($columnas as $col):
                             $rolCol = clasificarColumnaRecepcionOTecnico((string)$col, $archivoMd);
                             $clsBadge = $rolCol === 'recepcion' ? 'doc-col-rec-badge' : ($rolCol === 'identidad' ? 'doc-col-id-badge' : 'doc-col-tec-badge');
                             $lblRol = $rolCol === 'recepcion' ? 'Recepción (O/S)' : ($rolCol === 'identidad' ? 'Muestra' : 'Técnico (Lab)');
                         ?>
-                            <th class="<?= $clsBadge ?> doc-col-selectable"
-                                data-col-idx="<?= (int)$colIdx ?>"
-                                data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
-                                title="Clic para seleccionar toda esta columna"
-                                onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"><?= $lblRol ?></th>
+                            <th class="<?= $clsBadge ?>"><?= $lblRol ?></th>
                         <?php endforeach; ?>
                     </tr>
                     <?php if ($tieneMetodos): ?>
                     <tr class="row-metodos">
                         <th colspan="<?= $spanMetodoDoc ?>" class="th-metodo-lbl">Método de ensayo</th>
-                        <?php foreach (array_slice($columnas, $startColIdxDoc) as $offsetM => $colM):
-                            $idxM = $startColIdxDoc + $offsetM;
-                        ?>
-                            <th class="doc-col-selectable"
-                                data-col-idx="<?= (int)$idxM ?>"
-                                onclick="toggleSeleccionColumnaDoc(<?= (int)$idxM ?>)"><?= htmlspecialchars((string)($columnMethods[$colM] ?? ''), ENT_QUOTES, 'UTF-8') ?></th>
+                        <?php foreach (array_slice($columnas, $startColIdxDoc) as $colM): ?>
+                            <th><?= htmlspecialchars((string)($columnMethods[$colM] ?? ''), ENT_QUOTES, 'UTF-8') ?></th>
                         <?php endforeach; ?>
                     </tr>
                     <?php endif; ?>
                     <tr class="row-col-nombres">
-                        <?php foreach ($columnas as $colIdx => $col):
+                        <?php foreach ($columnas as $col):
                             $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
                                 ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
                                 : (string)$col;
@@ -515,12 +442,7 @@ foreach ($columnas as $colAstInit) {
                                 ? formatearEncabezadoConAsterisco($colBase, $mapaAsteriscosDoc)
                                 : $colBase;
                         ?>
-                            <th class="doc-col-selectable doc-col-header-name"
-                                data-col-idx="<?= (int)$colIdx ?>"
-                                data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
-                                data-raw-label="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
-                                title="Clic para seleccionar toda esta columna y asignar * o **"
-                                onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"><?= htmlspecialchars($colMostrar, ENT_QUOTES, 'UTF-8') ?></th>
+                            <th><?= htmlspecialchars($colMostrar, ENT_QUOTES, 'UTF-8') ?></th>
                         <?php endforeach; ?>
                     </tr>
                 </thead>
@@ -548,7 +470,7 @@ foreach ($columnas as $colAstInit) {
                             <?php endif; ?>
                             <?php foreach ($filasPgDoc as $fila): ?>
                             <tr class="doc-sample-row" data-doc-page="<?= $numPgDoc ?>">
-                                <?php foreach ($columnas as $colIdx => $col):
+                                <?php foreach ($columnas as $col):
                                     $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
                                         ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
                                         : (string)$col;
@@ -571,12 +493,7 @@ foreach ($columnas as $colAstInit) {
                                         ? formatearValorCeldaConAsterisco((string)$valRaw, $colBase, $mapaAsteriscosDoc)
                                         : (string)$valRaw;
                                 ?>
-                                    <td class="doc-col-selectable"
-                                        data-col-idx="<?= (int)$colIdx ?>"
-                                        data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
-                                        data-raw-val="<?= htmlspecialchars((string)$valRaw, ENT_QUOTES, 'UTF-8') ?>"
-                                        onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"
-                                        style="<?= $col === 'Código laboratorio' ? 'font-weight: 700;' : '' ?>">
+                                    <td style="<?= $col === 'Código laboratorio' ? 'font-weight: 700;' : '' ?>">
                                         <?= htmlspecialchars($valMostrar !== '' ? $valMostrar : '—', ENT_QUOTES, 'UTF-8') ?>
                                     </td>
                                 <?php endforeach; ?>
@@ -587,176 +504,6 @@ foreach ($columnas as $colAstInit) {
                 </tbody>
             </table>
         </div>
-        <script>
-        (function() {
-            const columnasDocLista = <?= json_encode(array_values(array_map(static fn($c) => (stripos((string)$c, 'P.V.S') !== false || stripos((string)$c, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$c) : (string)$c, $columnas)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-            const mapaAsteriscosDoc = <?= json_encode((object)$mapaAsteriscosInicialDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-            const columnasSeleccionadas = new Set();
-            const csrfTokenDoc = <?= json_encode($csrfToken, JSON_UNESCAPED_UNICODE) ?>;
-            const idDetalleDoc = <?= (int)$idDetalleActivo ?>;
-            const idHojaDoc = <?= (int)$idHojaActivo ?>;
-
-            function limpiarPrefijoAst(texto) {
-                return String(texto || '').replace(/^\*+\s*/, '').trim();
-            }
-
-            function renderizarColumnasAsteriscosDoc() {
-                const tabla = document.getElementById('tabla-documento-terminado');
-                if (!tabla) return;
-
-                tabla.querySelectorAll('[data-col-idx]').forEach(el => {
-                    const idx = Number(el.getAttribute('data-col-idx'));
-                    el.classList.toggle('doc-col-selected', columnasSeleccionadas.has(idx));
-                });
-
-                tabla.querySelectorAll('th.doc-col-header-name').forEach(th => {
-                    const colName = th.getAttribute('data-col-name') || '';
-                    const rawLabel = th.getAttribute('data-raw-label') || colName;
-                    const marca = mapaAsteriscosDoc[colName] || '';
-                    const baseLimpia = limpiarPrefijoAst(rawLabel);
-                    th.textContent = marca ? (marca + ' ' + baseLimpia) : baseLimpia;
-                });
-
-                tabla.querySelectorAll('tbody td[data-col-name]').forEach(td => {
-                    const colName = td.getAttribute('data-col-name') || '';
-                    const rawVal = td.getAttribute('data-raw-val') || '';
-                    const trimmed = rawVal.trim();
-                    const marca = mapaAsteriscosDoc[colName] || '';
-                    if (!trimmed || trimmed === '—' || trimmed === '-') {
-                        td.textContent = '—';
-                        return;
-                    }
-                    const valLimpio = limpiarPrefijoAst(trimmed);
-                    td.textContent = (marca && valLimpio) ? (marca + ' ' + valLimpio) : trimmed;
-                });
-
-                const infoEl = document.getElementById('doc-ast-sel-info');
-                const btnNing = document.getElementById('btnDocAstNinguno');
-                const btnUno = document.getElementById('btnDocAstUno');
-                const btnDos = document.getElementById('btnDocAstDos');
-                const btnLimpiar = document.getElementById('btnDocAstLimpiarSel');
-                const selNombres = Array.from(columnasSeleccionadas)
-                    .sort((a, b) => a - b)
-                    .map(i => columnasDocLista[i])
-                    .filter(Boolean);
-
-                const haySel = selNombres.length > 0;
-                if (btnNing) btnNing.disabled = !haySel;
-                if (btnUno) btnUno.disabled = !haySel;
-                if (btnDos) btnDos.disabled = !haySel;
-                if (btnLimpiar) btnLimpiar.classList.toggle('d-none', !haySel);
-
-                if (infoEl) {
-                    if (!haySel) {
-                        infoEl.innerHTML = 'Haz clic en cualquier columna de la tabla para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.';
-                    } else {
-                        const etiquetaCols = selNombres.map(n => '<strong>' + n.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</strong>').join(', ');
-                        infoEl.innerHTML = (selNombres.length === 1 ? 'Columna seleccionada: ' : ('Columnas seleccionadas (' + selNombres.length + '): ')) + etiquetaCols;
-                    }
-                }
-
-                const wrapChips = document.getElementById('doc-ast-activas-wrap');
-                const chipsEl = document.getElementById('doc-ast-activas-chips');
-                const entradas = Object.entries(mapaAsteriscosDoc).filter(([, m]) => m === '*' || m === '**');
-                if (wrapChips && chipsEl) {
-                    wrapChips.classList.toggle('d-none', entradas.length === 0);
-                    chipsEl.innerHTML = '';
-                    entradas.forEach(([colNombre, marca]) => {
-                        const chip = document.createElement('span');
-                        chip.className = 'doc-col-ast-chip';
-                        const txt = document.createElement('span');
-                        txt.textContent = marca + ' ' + colNombre;
-                        const btnX = document.createElement('button');
-                        btnX.type = 'button';
-                        btnX.title = 'Quitar asterisco de ' + colNombre;
-                        btnX.textContent = '×';
-                        btnX.addEventListener('click', function() {
-                            delete mapaAsteriscosDoc[colNombre];
-                            renderizarColumnasAsteriscosDoc();
-                            guardarAsteriscosColumnasDoc();
-                        });
-                        chip.appendChild(txt);
-                        chip.appendChild(btnX);
-                        chipsEl.appendChild(chip);
-                    });
-                }
-            }
-
-            async function guardarAsteriscosColumnasDoc() {
-                const statusEl = document.getElementById('doc-ast-status');
-                if (statusEl) {
-                    statusEl.style.color = '#475569';
-                    statusEl.textContent = 'Guardando...';
-                }
-                const formData = new FormData();
-                formData.append('csrf_token', csrfTokenDoc);
-                formData.append('id_detalle', String(idDetalleDoc));
-                formData.append('id_hoja', String(idHojaDoc));
-                formData.append('columnas_asteriscos_json', JSON.stringify(mapaAsteriscosDoc));
-
-                try {
-                    const resp = await fetch('/Cycsa/publico/operaciones/guardar-asteriscos-documento', {
-                        method: 'POST',
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'Accept': 'application/json'
-                        },
-                        body: formData
-                    });
-                    const data = await resp.json();
-                    if (resp.ok && data && data.ok) {
-                        if (statusEl) {
-                            statusEl.style.color = '#047857';
-                            statusEl.textContent = '✓ Guardado';
-                        }
-                    } else {
-                        if (statusEl) {
-                            statusEl.style.color = '#b91c1c';
-                            statusEl.textContent = (data && data.mensaje) ? data.mensaje : 'No se pudo guardar.';
-                        }
-                    }
-                } catch (err) {
-                    if (statusEl) {
-                        statusEl.style.color = '#b91c1c';
-                        statusEl.textContent = 'Error de conexión al guardar.';
-                    }
-                }
-            }
-
-            window.toggleSeleccionColumnaDoc = function(colIdx) {
-                const idx = Number(colIdx);
-                if (Number.isNaN(idx)) return;
-                if (columnasSeleccionadas.has(idx)) {
-                    columnasSeleccionadas.delete(idx);
-                } else {
-                    columnasSeleccionadas.add(idx);
-                }
-                renderizarColumnasAsteriscosDoc();
-            };
-
-            window.limpiarSeleccionColumnasDoc = function() {
-                columnasSeleccionadas.clear();
-                renderizarColumnasAsteriscosDoc();
-            };
-
-            window.aplicarAsteriscoColumnasDoc = function(marca) {
-                if (columnasSeleccionadas.size === 0) return;
-                columnasSeleccionadas.forEach(idx => {
-                    const colName = columnasDocLista[idx];
-                    if (!colName) return;
-                    if (marca === '*' || marca === '**') {
-                        mapaAsteriscosDoc[colName] = marca;
-                    } else {
-                        delete mapaAsteriscosDoc[colName];
-                    }
-                });
-                renderizarColumnasAsteriscosDoc();
-                guardarAsteriscosColumnasDoc();
-            };
-
-            document.addEventListener('DOMContentLoaded', renderizarColumnasAsteriscosDoc);
-        })();
-        </script>
         <?php if ($totalPaginasDoc > 1): ?>
         <script>
         function filtrarHojaDocOficial(hojaSel, btnEl) {

@@ -553,7 +553,7 @@ $mapaGruposVentanaOp = [];
                                         </a>
                                     <?php endif; ?>
                                     <?php if ($urlDocRecSr !== ''): ?>
-                                        <a href="<?= htmlspecialchars($urlDocRecSr, ENT_QUOTES, 'UTF-8') ?>" class="cy-rev-btn" title="Abrir documento oficial completo para configurar notas, asteriscos (* / **) y aprobar">
+                                        <a href="<?= htmlspecialchars($urlDocRecSr, ENT_QUOTES, 'UTF-8') ?>" class="cy-rev-btn" title="Abrir documento oficial completo para revisar y aprobar">
                                             <i class="fa-solid fa-file-lines"></i> Documento
                                         </a>
                                     <?php endif; ?>
@@ -1336,7 +1336,7 @@ $mapaGruposVentanaOp = [];
                         + estadoCapBadge(grp.estadoCaptura, grp.esCompactacion)
                         + '</div>'
                         + '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">'
-                        + (urlDocGrp ? '<a href="' + urlDocGrp + '" class="cy-rev-btn cy-rev-btn-primary" style="padding:4px 10px; font-size:11.5px;"><i class="fa-solid fa-file-lines"></i> Documento (Asteriscos / PDF)</a>' : '')
+                        + (urlDocGrp ? '<a href="' + urlDocGrp + '" class="cy-rev-btn cy-rev-btn-primary" style="padding:4px 10px; font-size:11.5px;"><i class="fa-solid fa-file-lines"></i> Documento oficial</a>' : '')
                         + (urlMatrizGrp ? '<a href="' + urlMatrizGrp + '" class="cy-rev-btn" style="padding:4px 10px; font-size:11.5px;"><i class="fa-solid fa-arrow-up-right-from-square"></i> Abrir matriz completa</a>' : '')
                         + '</div>'
                         + '</div>'

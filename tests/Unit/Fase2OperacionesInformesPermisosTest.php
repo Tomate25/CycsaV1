@@ -854,7 +854,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/documento_terminado.php';
         $htmlDoc = ob_get_clean();
 
-        $this->assertStringContainsString('id="barra-asteriscos-columnas"', $htmlDoc);
+        $this->assertStringNotContainsString('id="barra-asteriscos-columnas"', $htmlDoc, 'Operaciones solo visualiza los asteriscos definidos por Atención al Cliente (sin barra de edición).');
         $this->assertStringContainsString('** P.V.S Max (kg/m³)', $htmlDoc);
         $this->assertStringContainsString('* Humedad Óptima ((% )(P/P))', $htmlDoc);
         $this->assertStringContainsString('** 2056', $htmlDoc);
