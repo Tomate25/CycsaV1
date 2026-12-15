@@ -650,7 +650,20 @@ if (!empty($devPendientesBanner)): ?>
                 </td>
                 <td style="font-family: monospace; font-size: 13.5px; font-weight: 800; color: #0369a1; white-space: nowrap;">
                     <?php
-                        $verLoteDisplay = (int)($versionLoteActiva ?? 1);
+                        if (!isset($mapaVerMuestrasLoteCache)) {
+                            $mapaVerMuestrasLoteCache = [];
+                            try {
+                                $idHojaLoteCache = (int)($hoja['id'] ?? ($idHoja ?? 0));
+                                if ($idHojaLoteCache > 0 && function_exists('obtenerMapaVersionesMuestrasPorHoja')) {
+                                    $mapaVerMuestrasLoteCache = obtenerMapaVersionesMuestrasPorHoja(\Cycsa\Nucleo\Conexion::obtenerInstancia(), $idHojaLoteCache, null);
+                                }
+                            } catch (\Throwable $e) {
+                                $mapaVerMuestrasLoteCache = [];
+                            }
+                        }
+                        $verLoteDisplay = function_exists('resolverVersionMuestraParaCodigo')
+                            ? resolverVersionMuestraParaCodigo((string)$codLab, $mapaVerMuestrasLoteCache, (int)($versionLoteActiva ?? 1))
+                            : (int)($versionLoteActiva ?? 1);
                         $codLabMostrar = ($verLoteDisplay > 1 && !$esAnulada && function_exists('formatearCodigoMuestraVersionado'))
                             ? formatearCodigoMuestraVersionado((string)$codLab, $verLoteDisplay)
                             : (string)$codLab;

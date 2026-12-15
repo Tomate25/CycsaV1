@@ -3570,9 +3570,7 @@ class LaboratorioControlador extends ControladorBase {
             $infoVersionImpresion['version'] = $versionActual;
             $infoVersionImpresion['estado'] = $estadoInforme;
             $infoVersionImpresion['motivo_devolucion'] = $informeData['motivo_devolucion'] ?? null;
-            $tituloInformePersonalizado = ($informeData['tipo'] === 'parcial')
-                ? 'INFORME PARCIAL DE ENSAYO'
-                : 'INFORME CONSOLIDADO DE ENSAYO';
+            $tituloInformePersonalizado = 'INFORME DE ENSAYO';
             $revisadoPorNombre = trim((string)($informeData['revisado_por_nombre'] ?? ($informeData['revisado_nombre'] ?? '')));
             $aprobadoPorNombre = trim((string)($informeData['aprobado_por_nombre'] ?? ($informeData['aprobado_nombre'] ?? '')));
             $observacionesPendientes = trim((string)($informeData['observaciones_pendientes'] ?? ''));
@@ -3598,13 +3596,13 @@ class LaboratorioControlador extends ControladorBase {
                     $sha256Informe = $consolFound['sha256'];
                     $estadoInforme = $consolFound['estado'];
                     $sustituyeA = $consolFound['sustituye_a'] ?? null;
-                    $tituloInformePersonalizado = 'INFORME CONSOLIDADO DE ENSAYO';
+                    $tituloInformePersonalizado = 'INFORME DE ENSAYO';
                     $revisadoPorNombre = trim((string)($consolFound['revisado_por_nombre'] ?? ''));
                     $aprobadoPorNombre = trim((string)($consolFound['aprobado_por_nombre'] ?? ''));
                     $observacionesPendientes = trim((string)($consolFound['observaciones_pendientes'] ?? ''));
                 }
             } elseif (!empty($muestraIdsSeleccion)) {
-                $tituloInformePersonalizado = 'INFORME PARCIAL DE ENSAYO';
+                $tituloInformePersonalizado = 'INFORME DE ENSAYO';
             }
         }
 
@@ -3926,6 +3924,9 @@ class LaboratorioControlador extends ControladorBase {
             }
         }
 
+        $mapaVersionesMuestras = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $idHojaResolv, $decResultados)
+            : [];
         $esLaboratorio = true;
         $informeIdFiltroPrint = $informeId;
         $muestraIdsFiltroPrint = $muestraIdsSeleccion;

@@ -2307,6 +2307,42 @@ class HojasServicioControlador extends ControladorBase {
         $productosOS = [];
         $camposPorDetalle = [];
         $mapaDesdeMatriz = [];
+        $mapaRoturasTec = [];
+        if ($idHoja > 0) {
+            try {
+                $stRotRec = $db->prepare("
+                    SELECT rm.codigo_muestra, esp.codigo_lab,
+                           r.carga, r.area, r.peso_volumetrico, r.esfuerzo_psi, r.esfuerzo_kgcm2, r.fecha_real, r.edad_calculada
+                    FROM roturas r
+                    JOIN especimenes esp ON esp.id = r.especimen_id
+                    JOIN recepcion_muestras rm ON rm.id = esp.muestra_id
+                    WHERE rm.id_hoja = :hid AND COALESCE(rm.estado, '') != 'Anulada'
+                    ORDER BY r.id ASC
+                ");
+                $stRotRec->execute(['hid' => $idHoja]);
+                foreach ($stRotRec->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rrRec) {
+                    $c1 = strtoupper(trim((string)($rrRec['codigo_lab'] ?? '')));
+                    $c2 = strtoupper(trim((string)($rrRec['codigo_muestra'] ?? '')));
+                    $valsTec = [];
+                    if (isset($rrRec['area']) && (float)$rrRec['area'] > 0) $valsTec['Área (in²)'] = round((float)$rrRec['area'], 2);
+                    if (isset($rrRec['carga']) && (float)$rrRec['carga'] > 0) $valsTec['Carga (lb)'] = round((float)$rrRec['carga'], 0);
+                    if (isset($rrRec['peso_volumetrico']) && (float)$rrRec['peso_volumetrico'] > 0) $valsTec['Peso Volumétrico (kg/m³)'] = round((float)$rrRec['peso_volumetrico'], 0);
+                    if (isset($rrRec['esfuerzo_psi']) && (float)$rrRec['esfuerzo_psi'] > 0) $valsTec['R. Compresión (lb/in²)'] = round((float)$rrRec['esfuerzo_psi'], 0);
+                    if (isset($rrRec['esfuerzo_kgcm2']) && (float)$rrRec['esfuerzo_kgcm2'] > 0) $valsTec['R. Compresión (kg/cm²)'] = round((float)$rrRec['esfuerzo_kgcm2'], 0);
+                    if (!empty($rrRec['fecha_real'])) $valsTec['Fecha de Ensayo'] = date('Y-m-d', strtotime((string)$rrRec['fecha_real']));
+                    if (isset($rrRec['edad_calculada']) && $rrRec['edad_calculada'] !== null && $rrRec['edad_calculada'] !== '') $valsTec['Edad (Días)'] = (int)$rrRec['edad_calculada'];
+                    if ($c1 !== '') {
+                        $mapaRoturasTec[$c1] = $valsTec;
+                        $mapaRoturasTec[preg_replace('/-C\d+$/i', '', $c1)] = $valsTec;
+                    }
+                    if ($c2 !== '') {
+                        $mapaRoturasTec[$c2] = $valsTec;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         foreach ($prodsOsRaw as $prOs) {
             $pidDet = (int)$prOs['id'];
             if ($idsPermitidosRec !== null && !in_array($pidDet, $idsPermitidosRec, true)) {
@@ -2315,6 +2351,38 @@ class HojasServicioControlador extends ControladorBase {
             $infoPr = obtenerCamposRecepcionParaDetalle($db, $pidDet, !empty($prOs['id_producto']) ? (int)$prOs['id_producto'] : null);
             $camposPrEnriq = $this->enriquecerCamposRecepcionHoja($infoPr, $hoja);
             $camposPorDetalle[$pidDet] = $camposPrEnriq;
+
+            $jsonMatPr = function_exists('obtenerResultadosJsonMatriz')
+                ? obtenerResultadosJsonMatriz($db, $pidDet, $idHoja, isset($prOs['resultados_json']) ? (string)$prOs['resultados_json'] : null)
+                : (string)($prOs['resultados_json'] ?? '');
+            $decMat = is_string($jsonMatPr) ? (json_decode($jsonMatPr, true) ?: []) : [];
+            $metaMatPr = (isset($decMat['metadatos']) && is_array($decMat['metadatos'])) ? $decMat['metadatos'] : [];
+            $mapaAstProd = [];
+            if (function_exists('resolverMapaAsteriscosColumnas')) {
+                $resAstPr = resolverMapaAsteriscosColumnas($metaMatPr);
+                $mapaAstProd = is_array($resAstPr['mapa_raw'] ?? null) ? $resAstPr['mapa_raw'] : [];
+                if (empty($mapaAstProd) && !empty($metaMatPr['columnas_asterisco']) && is_array($metaMatPr['columnas_asterisco'])) {
+                    foreach ($metaMatPr['columnas_asterisco'] as $cLegAst) {
+                        $cLegAst = trim((string)$cLegAst);
+                        if ($cLegAst !== '') $mapaAstProd[$cLegAst] = '*';
+                    }
+                }
+            }
+
+            $colsOrdenProd = [];
+            $archMdPr = (string)($infoPr['archivo_markdown'] ?? '');
+            if ($archMdPr !== '' && function_exists('obtenerEsquemaPlantillaEnsayo')) {
+                $schPr = obtenerEsquemaPlantillaEnsayo($archMdPr);
+                if (!empty($schPr['columns']) && is_array($schPr['columns'])) {
+                    foreach ($schPr['columns'] as $cOrd) {
+                        $cOrdStr = trim((string)$cOrd);
+                        if ($cOrdStr !== '' && !in_array(normalizarTextoClavePHP($cOrdStr), ['codigolaboratorio', 'codigolab'], true)) {
+                            $colsOrdenProd[] = $cOrdStr;
+                        }
+                    }
+                }
+            }
+
             $productosOS[] = [
                 'id_detalle_cotizacion' => $pidDet,
                 'id_producto' => (int)($prOs['id_producto'] ?? 0),
@@ -2325,8 +2393,9 @@ class HojasServicioControlador extends ControladorBase {
                 'cantidad' => (float)($prOs['cantidad'] ?? 1),
                 'campos_recepcion' => $camposPrEnriq,
                 'campos_tecnico' => $infoPr['campos_tecnico'] ?? [],
+                'columnas_orden' => $colsOrdenProd,
+                'columnas_asteriscos_mapa' => (object)$mapaAstProd,
             ];
-            $decMat = is_string($prOs['resultados_json'] ?? null) ? (json_decode((string)$prOs['resultados_json'], true) ?: []) : [];
             $filasMat = isset($decMat['filas']) && is_array($decMat['filas']) ? $decMat['filas'] : (isset($decMat[0]) && is_array($decMat[0]) ? $decMat : []);
             foreach ($filasMat as $fm) {
                 if (!is_array($fm)) continue;
@@ -2421,6 +2490,13 @@ class HojasServicioControlador extends ControladorBase {
                 if ($idDetMuestraOut <= 0 && !empty($hoja['id_detalle_cotizacion'])) {
                     $idDetMuestraOut = (int)$hoja['id_detalle_cotizacion'];
                 }
+                $datosTecSalida = [];
+                if (isset($mapaDesdeMatriz[$codKey]) && is_array($mapaDesdeMatriz[$codKey])) {
+                    $datosTecSalida = $mapaDesdeMatriz[$codKey];
+                }
+                if (isset($mapaRoturasTec[$codKey]) && is_array($mapaRoturasTec[$codKey])) {
+                    $datosTecSalida = array_merge($datosTecSalida, $mapaRoturasTec[$codKey]);
+                }
                 $muestrasSalida[] = [
                     'codigo_muestra' => $cod,
                     'descripcion_ubicacion' => (string)($d['descripcion_ubicacion'] ?? ''),
@@ -2428,6 +2504,7 @@ class HojasServicioControlador extends ControladorBase {
                     'id_detalle_cotizacion' => $idDetMuestraOut,
                     'es_replica' => $esRepDet ? 1 : 0,
                     'datos_recepcion' => $datosGuardados,
+                    'datos_tecnico' => $datosTecSalida,
                 ];
             }
         } else {
@@ -2460,12 +2537,20 @@ class HojasServicioControlador extends ControladorBase {
                 if ($idDetMuestraOut <= 0 && !empty($hoja['id_detalle_cotizacion'])) {
                     $idDetMuestraOut = (int)$hoja['id_detalle_cotizacion'];
                 }
+                $datosTecSalida = [];
+                if (isset($mapaDesdeMatriz[$codKey]) && is_array($mapaDesdeMatriz[$codKey])) {
+                    $datosTecSalida = $mapaDesdeMatriz[$codKey];
+                }
+                if (isset($mapaRoturasTec[$codKey]) && is_array($mapaRoturasTec[$codKey])) {
+                    $datosTecSalida = array_merge($datosTecSalida, $mapaRoturasTec[$codKey]);
+                }
                 $muestrasSalida[] = [
                     'codigo_muestra' => $cod,
                     'descripcion_ubicacion' => (string)($m['descripcion'] ?? ''),
                     'observacion_edad' => (string)($m['info_importante'] ?? ''),
                     'id_detalle_cotizacion' => $idDetMuestraOut,
                     'datos_recepcion' => $datosGuardados,
+                    'datos_tecnico' => $datosTecSalida,
                 ];
             }
         }
@@ -2744,12 +2829,28 @@ class HojasServicioControlador extends ControladorBase {
                     $detallesParaSync[(int)$mArrSync['id_detalle_cotizacion']] = true;
                 }
             }
+            $asteriscosPorDetGuardar = [];
+            if (!empty($datos['columnas_asteriscos_por_detalle_json']) && is_string($datos['columnas_asteriscos_por_detalle_json'])) {
+                $decAstIn = json_decode($datos['columnas_asteriscos_por_detalle_json'], true);
+                if (is_array($decAstIn)) {
+                    foreach ($decAstIn as $detKeyAst => $mapaDetAst) {
+                        $detIdAst = (int)$detKeyAst;
+                        if ($detIdAst > 0 && function_exists('sanitizarMapaAsteriscosColumnas')) {
+                            $asteriscosPorDetGuardar[$detIdAst] = sanitizarMapaAsteriscosColumnas($mapaDetAst);
+                            $detallesParaSync[$detIdAst] = true;
+                        }
+                    }
+                }
+            }
             foreach (array_keys($detallesParaSync) as $idDetalleSync) {
                 $resJsonSync = obtenerResultadosJsonMatriz($db, (int)$idDetalleSync, $idHoja);
                 $decSync = is_string($resJsonSync) ? (json_decode($resJsonSync, true) ?: []) : [];
+                if (!is_array($decSync)) {
+                    $decSync = ['filas' => [], 'metadatos' => []];
+                }
                 $filasSync = isset($decSync['filas']) && is_array($decSync['filas']) ? $decSync['filas'] : [];
+                $cambiosMat = false;
                 if (!empty($filasSync)) {
-                    $cambiosMat = false;
                     foreach ($filasSync as $idxF => $filaSync) {
                         if (!is_array($filaSync)) continue;
                         $codF = strtoupper(trim((string)($filaSync['Código laboratorio'] ?? ($filaSync['Codigo laboratorio'] ?? ($filaSync['codigo_lab'] ?? '')))));
@@ -2768,8 +2869,18 @@ class HojasServicioControlador extends ControladorBase {
                     }
                     if ($cambiosMat) {
                         $decSync['filas'] = $filasSync;
-                        guardarResultadosJsonMatriz($db, $idOS, (int)$idDetalleSync, $idHoja, json_encode($decSync, JSON_UNESCAPED_UNICODE));
                     }
+                }
+                if (array_key_exists((int)$idDetalleSync, $asteriscosPorDetGuardar)) {
+                    if (!isset($decSync['metadatos']) || !is_array($decSync['metadatos'])) {
+                        $decSync['metadatos'] = [];
+                    }
+                    $decSync['metadatos']['columnas_asteriscos_mapa'] = $asteriscosPorDetGuardar[(int)$idDetalleSync];
+                    $decSync['metadatos']['columnas_asterisco'] = [];
+                    $cambiosMat = true;
+                }
+                if ($cambiosMat) {
+                    guardarResultadosJsonMatriz($db, $idOS, (int)$idDetalleSync, $idHoja, json_encode($decSync, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 }
             }
 

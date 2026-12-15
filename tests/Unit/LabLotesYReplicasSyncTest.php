@@ -926,7 +926,8 @@ class LabLotesYReplicasSyncTest extends TestCase
         $htmlParcial = (string)ob_get_clean();
 
         $this->assertNull($respStub->redirectUrl, 'No debe redirigir con error al ver informe parcial: ' . ($_SESSION['error'] ?? ''));
-        $this->assertStringContainsString('INFORME PARCIAL DE ENSAYO', $htmlParcial);
+        $this->assertStringContainsString('INFORME DE ENSAYO', $htmlParcial);
+        $this->assertStringNotContainsString('INFORME PARCIAL DE ENSAYO', $htmlParcial);
         $this->assertStringContainsString($cod1, $htmlParcial);
         $this->assertStringNotContainsString($cod2, $htmlParcial, 'El informe parcial debe mostrar únicamente la muestra de ese informe parcial.');
 
@@ -939,7 +940,8 @@ class LabLotesYReplicasSyncTest extends TestCase
         $htmlConsol = (string)ob_get_clean();
 
         $this->assertNull($respStub->redirectUrl, 'No debe redirigir con error al ver informe consolidado: ' . ($_SESSION['error'] ?? ''));
-        $this->assertStringContainsString('INFORME CONSOLIDADO DE ENSAYO', $htmlConsol);
+        $this->assertStringContainsString('INFORME DE ENSAYO', $htmlConsol);
+        $this->assertStringNotContainsString('INFORME CONSOLIDADO DE ENSAYO', $htmlConsol);
         $this->assertStringContainsString($cod1, $htmlConsol);
         $this->assertStringContainsString($cod2, $htmlConsol, 'El informe consolidado debe incluir todas las muestras del lote.');
     }

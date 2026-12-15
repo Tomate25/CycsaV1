@@ -557,6 +557,16 @@ foreach ($columnas as $colAstInit) {
                                     if ($valRaw === '' && $calcCol !== $col) {
                                         $valRaw = buscarValorEnFilaPHP($fila, (string)$calcCol);
                                     }
+                                    $esColCodDoc = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
+                                    if ($esColCodDoc && $valRaw !== '' && function_exists('formatearCodigoMuestraVersionado')) {
+                                        $mapaVerDoc = is_array($mapaVersionesMuestrasDoc ?? null) ? $mapaVersionesMuestrasDoc : [];
+                                        $verCeldaDoc = function_exists('resolverVersionMuestraParaCodigo')
+                                            ? resolverVersionMuestraParaCodigo((string)$valRaw, $mapaVerDoc, $versionActualNum)
+                                            : $versionActualNum;
+                                        if ($verCeldaDoc > 1) {
+                                            $valRaw = formatearCodigoMuestraVersionado((string)$valRaw, $verCeldaDoc);
+                                        }
+                                    }
                                     $valMostrar = ($valRaw !== '' && function_exists('formatearValorCeldaConAsterisco'))
                                         ? formatearValorCeldaConAsterisco((string)$valRaw, $colBase, $mapaAsteriscosDoc)
                                         : (string)$valRaw;

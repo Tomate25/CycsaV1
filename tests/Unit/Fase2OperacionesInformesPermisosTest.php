@@ -884,4 +884,45 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $pdfBytes = generarMatrizTecnicaPDF($detalle, [], $columnas, '', ['sin_logo' => true, 'sin_logo_acreditacion' => true]);
         $this->assertStringStartsWith('%PDF-', $pdfBytes);
     }
+
+    public function testVersionadoSelectivoPorMuestraModificadaYTituloInformeDeEnsayo(): void {
+        $detalle = [
+            'id' => 9920,
+            'codigo_os' => 'OS-2026-VER',
+            'descripcion_ensayo' => 'Resistencia de Concreto',
+            'archivo_markdown' => 'resistencia_de_concreto.md',
+            'codigo_documento' => 'CYCSA-RT-FM-22 A V1R2',
+            'cliente_nombre' => 'CONSTRUCTORA VERSION',
+            'nombre_proyecto' => 'Puente Sur',
+            'resultados_json' => json_encode([
+                'version_actual' => 2,
+                'muestras_versiones' => [
+                    'MC-0002-26' => 2,
+                ],
+                'filas' => [
+                    ['Código laboratorio' => 'MC-0001-26', 'Nombre muestra' => 'Viga 1', 'Carga (lb)' => '30000'],
+                    ['Código laboratorio' => 'MC-0002-26', 'Nombre muestra' => 'Viga 2', 'Carga (lb)' => '32000'],
+                    ['Código laboratorio' => 'MC-0003-26', 'Nombre muestra' => 'Viga 3', 'Carga (lb)' => '31000'],
+                ],
+                'metadatos' => [],
+            ], JSON_UNESCAPED_UNICODE),
+        ];
+
+        $columnas = ['Código laboratorio', 'Nombre muestra', 'Carga (lb)'];
+        $sinLogo = true;
+        $sinLogoAcreditacion = true;
+        $muestrasSeteadas = [];
+        $tituloInformePersonalizado = 'INFORME DE ENSAYO';
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php';
+        $html = ob_get_clean();
+
+        $this->assertStringContainsString('INFORME DE ENSAYO', $html);
+        $this->assertStringNotContainsString('INFORME PARCIAL DE ENSAYO', $html);
+        $this->assertStringContainsString('>MC-0001-26<', str_replace(["\r", "\n", " "], '', $html));
+        $this->assertStringContainsString('>MC-0002-26-1<', str_replace(["\r", "\n", " "], '', $html));
+        $this->assertStringContainsString('>MC-0003-26<', str_replace(["\r", "\n", " "], '', $html));
+        $this->assertStringNotContainsString('MC-0001-26-1', $html);
+        $this->assertStringNotContainsString('MC-0003-26-1', $html);
+    }
 }

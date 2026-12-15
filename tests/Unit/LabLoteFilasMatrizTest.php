@@ -1289,7 +1289,7 @@ class LabLoteFilasMatrizTest extends TestCase
 
         $this->assertNull($capturador->urlRedir);
         $this->assertStringContainsString('INF-2026-9999', $htmlInf);
-        $this->assertStringContainsString('INFORME CONSOLIDADO DE ENSAYO', $htmlInf);
+        $this->assertStringContainsString('INFORME DE ENSAYO', $htmlInf);
         $this->assertStringContainsString('SHA-256: abcdef1234567890', $htmlInf);
     }
 

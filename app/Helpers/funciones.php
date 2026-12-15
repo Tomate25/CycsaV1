@@ -3506,7 +3506,14 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         }
     }
 
-    $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf, $mapaAsteriscosPdf): string {
+    $mapaVersionesMuestrasPdf = [];
+    if (isset($opcionesPdf['mapa_versiones_muestras']) && is_array($opcionesPdf['mapa_versiones_muestras'])) {
+        $mapaVersionesMuestrasPdf = $opcionesPdf['mapa_versiones_muestras'];
+    } elseif (isset($decRes['muestras_versiones']) && is_array($decRes['muestras_versiones'])) {
+        $mapaVersionesMuestrasPdf = $decRes['muestras_versiones'];
+    }
+
+    $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf, $mapaAsteriscosPdf, $mapaVersionesMuestrasPdf): string {
         $htmlTrs = '';
         if (!empty($filasPagina)) {
             foreach ($filasPagina as $fila) {
@@ -3514,8 +3521,13 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
                 foreach ($columnas as $col) {
                     $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
                     $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
-                    if ($isCode && $versionEfectivaPdf > 1 && trim((string)$val) !== '') {
-                        $val = formatearCodigoMuestraVersionado((string)$val, $versionEfectivaPdf);
+                    if ($isCode && trim((string)$val) !== '') {
+                        $verMuestraPdf = function_exists('resolverVersionMuestraParaCodigo')
+                            ? resolverVersionMuestraParaCodigo((string)$val, $mapaVersionesMuestrasPdf, $versionEfectivaPdf)
+                            : $versionEfectivaPdf;
+                        if ($verMuestraPdf > 1) {
+                            $val = formatearCodigoMuestraVersionado((string)$val, $verMuestraPdf);
+                        }
                     }
                     $colLabelCell = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
                     $val = formatearValorCeldaConAsterisco((string)$val, $colLabelCell, $mapaAsteriscosPdf);
@@ -5798,6 +5810,139 @@ function aplicarVersionadoACodigosMuestrasFilas(array $filas, int $versionDocume
     }
     unset($fila);
     return $filas;
+}
+
+/**
+ * Construye el mapa de versión por muestra específica ['MC-0002-26' => 2, ...] para una hoja,
+ * identificando ÚNICAMENTE las muestras que fueron devueltas, re-ensayadas o modificadas
+ * (v2 => sufijo -1, v3 => sufijo -2; las muestras no modificadas permanecen sin sufijo).
+ *
+ * @return array<string, int>
+ */
+function obtenerMapaVersionesMuestrasPorHoja(?PDO $db, int $idHoja, ?array $decResultados = null): array {
+    $mapa = [];
+
+    // 1. Versiones explícitas por muestra almacenadas en el JSON de la matriz (devoluciones selectivas)
+    if (is_array($decResultados) && !empty($decResultados['muestras_versiones']) && is_array($decResultados['muestras_versiones'])) {
+        foreach ($decResultados['muestras_versiones'] as $codRaw => $verRaw) {
+            $base = strtoupper(normalizarCodigoMuestraBasePHP((string)$codRaw));
+            $verInt = (int)$verRaw;
+            if ($base !== '' && $verInt > 1) {
+                $mapa[$base] = max($mapa[$base] ?? 1, $verInt);
+            }
+        }
+    }
+
+    if (!$db || $idHoja <= 0) {
+        return $mapa;
+    }
+
+    // 2. Contabilizar devoluciones y reemisiones por muestra específica desde informes_rotura
+    try {
+        $stMHoja = $db->prepare("SELECT id, codigo_muestra FROM recepcion_muestras WHERE id_hoja = :hid");
+        $stMHoja->execute(['hid' => $idHoja]);
+        $idACodigo = [];
+        foreach ($stMHoja->fetchAll(PDO::FETCH_ASSOC) ?: [] as $mr) {
+            $codM = strtoupper(normalizarCodigoMuestraBasePHP((string)($mr['codigo_muestra'] ?? '')));
+            if ($codM !== '') {
+                $idACodigo[(int)$mr['id']] = $codM;
+            }
+        }
+
+        if (!empty($idACodigo)) {
+            $stInfDev = $db->prepare("
+                SELECT ir.id, ir.tipo, ir.estado, ir.muestra_id, ir.muestras_ids_json, ir.observaciones_pendientes
+                FROM informes_rotura ir
+                JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                WHERE rm.id_hoja = :hid
+                  AND (ir.estado IN ('devuelto', 'anulado') OR ir.observaciones_pendientes LIKE '%reensayo_codigos%')
+                ORDER BY ir.id ASC
+            ");
+            $stInfDev->execute(['hid' => $idHoja]);
+            $conteoDevoluciones = [];
+            foreach ($stInfDev->fetchAll(PDO::FETCH_ASSOC) ?: [] as $irRow) {
+                $codsAfectados = [];
+                $obsPend = trim((string)($irRow['observaciones_pendientes'] ?? ''));
+                if ($obsPend !== '' && str_starts_with($obsPend, '{')) {
+                    $decObs = json_decode($obsPend, true);
+                    if (is_array($decObs)) {
+                        if (!empty($decObs['reensayo_codigos']) && is_array($decObs['reensayo_codigos'])) {
+                            foreach ($decObs['reensayo_codigos'] as $rc) {
+                                $b = strtoupper(normalizarCodigoMuestraBasePHP((string)$rc));
+                                if ($b !== '') $codsAfectados[$b] = true;
+                            }
+                        } elseif (!empty($decObs['reensayo_muestra_ids']) && is_array($decObs['reensayo_muestra_ids'])) {
+                            foreach ($decObs['reensayo_muestra_ids'] as $rid) {
+                                $ridInt = (int)$rid;
+                                if (isset($idACodigo[$ridInt])) {
+                                    $codsAfectados[$idACodigo[$ridInt]] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Si el informe fue anulado por reemisión (parcial o selección) sin reensayo_codigos explícito
+                if (empty($codsAfectados) && (($irRow['estado'] ?? '') === 'anulado' || ($irRow['estado'] ?? '') === 'devuelto')) {
+                    $mIdsJson = json_decode((string)($irRow['muestras_ids_json'] ?? '[]'), true);
+                    if (is_array($mIdsJson) && !empty($mIdsJson)) {
+                        foreach ($mIdsJson as $midJ) {
+                            $midJInt = (int)$midJ;
+                            if (isset($idACodigo[$midJInt])) {
+                                $codsAfectados[$idACodigo[$midJInt]] = true;
+                            }
+                        }
+                    } elseif (!empty($irRow['muestra_id']) && isset($idACodigo[(int)$irRow['muestra_id']])) {
+                        $codsAfectados[$idACodigo[(int)$irRow['muestra_id']]] = true;
+                    }
+                }
+                foreach (array_keys($codsAfectados) as $codAf) {
+                    $conteoDevoluciones[$codAf] = ($conteoDevoluciones[$codAf] ?? 0) + 1;
+                }
+            }
+            foreach ($conteoDevoluciones as $codAf => $veces) {
+                $verCalc = 1 + (int)$veces;
+                $mapa[$codAf] = max($mapa[$codAf] ?? 1, $verCalc);
+            }
+        }
+
+        // 3. Re-ensayos reales registrados en la tabla `roturas` (>1 rotura para el mismo espécimen)
+        $stRotMulti = $db->prepare("
+            SELECT rm.codigo_muestra, COUNT(r.id) AS total_rot
+            FROM roturas r
+            JOIN especimenes esp ON esp.id = r.especimen_id
+            JOIN recepcion_muestras rm ON rm.id = esp.muestra_id
+            WHERE rm.id_hoja = :hid
+            GROUP BY rm.id, esp.id
+            HAVING COUNT(r.id) > 1
+        ");
+        $stRotMulti->execute(['hid' => $idHoja]);
+        foreach ($stRotMulti->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rmRow) {
+            $b = strtoupper(normalizarCodigoMuestraBasePHP((string)($rmRow['codigo_muestra'] ?? '')));
+            $totR = (int)($rmRow['total_rot'] ?? 1);
+            if ($b !== '' && $totR > 1) {
+                $mapa[$b] = max($mapa[$b] ?? 1, $totR);
+            }
+        }
+    } catch (\Throwable $e) {
+    }
+
+    return $mapa;
+}
+
+/**
+ * Resuelve la versión efectiva de una muestra concreta:
+ * - Si existe mapa selectivo de muestras modificadas, aplica sufijo (-1, -2...) ÚNICAMENTE a esas muestras.
+ * - Si no existe mapa selectivo (ej. pruebas unitarias o reemisión completa heredada), usa $versionDocumentoFallback.
+ */
+function resolverVersionMuestraParaCodigo(string $codigoMuestra, array $mapaVersionesMuestras, int $versionDocumentoFallback = 1): int {
+    if (!empty($mapaVersionesMuestras)) {
+        $base = strtoupper(normalizarCodigoMuestraBasePHP($codigoMuestra));
+        if ($base !== '' && isset($mapaVersionesMuestras[$base])) {
+            return max(1, (int)$mapaVersionesMuestras[$base]);
+        }
+        return 1;
+    }
+    return max(1, $versionDocumentoFallback);
 }
 
 /**

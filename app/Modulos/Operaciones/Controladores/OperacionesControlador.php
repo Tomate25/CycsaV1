@@ -4530,14 +4530,45 @@ class OperacionesControlador extends ControladorBase {
             $revision['historial'] = $historial;
 
             // 2. La versión de trabajo avanza a la siguiente para admitir correcciones independientes
-            // y versiona el código de todas las muestras al formato MX-XXXX-26-X (ej. MC-0001-26-1).
+            // y versiona el código ÚNICAMENTE de las muestras devueltas/modificadas (ej. MC-0002-26-1),
+            // o de todas las muestras si no se seleccionaron muestras puntuales.
             $nuevaVersionActual = $versionActual + 1;
-            $filasVersionadas = function_exists('aplicarVersionadoACodigosMuestrasFilas')
-                ? aplicarVersionadoACodigosMuestrasFilas($filas, $nuevaVersionActual)
-                : $filas;
+            $muestrasVersionesPrev = (isset($decoded['muestras_versiones']) && is_array($decoded['muestras_versiones']))
+                ? $decoded['muestras_versiones']
+                : [];
+            $codigosAfectadosDev = [];
+            if (!empty($muestraIdsDevLimpias)) {
+                try {
+                    $phDevC = implode(',', array_fill(0, count($muestraIdsDevLimpias), '?'));
+                    $stDevC = $db->prepare("SELECT codigo_muestra FROM recepcion_muestras WHERE id IN ({$phDevC})");
+                    $stDevC->execute($muestraIdsDevLimpias);
+                    foreach ($stDevC->fetchAll(PDO::FETCH_COLUMN) ?: [] as $codDevRaw) {
+                        $codBaseDev = strtoupper(normalizarCodigoMuestraBasePHP((string)$codDevRaw));
+                        if ($codBaseDev !== '') {
+                            $codigosAfectadosDev[] = $codBaseDev;
+                            $muestrasVersionesPrev[$codBaseDev] = max(1, (int)($muestrasVersionesPrev[$codBaseDev] ?? 1)) + 1;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+            if (!empty($codigosAfectadosDev)) {
+                $filasVersionadas = $filas;
+                foreach ($codigosAfectadosDev as $codAfItem) {
+                    $verAfItem = (int)($muestrasVersionesPrev[$codAfItem] ?? $nuevaVersionActual);
+                    if (function_exists('aplicarVersionadoACodigosMuestrasFilas')) {
+                        $filasVersionadas = aplicarVersionadoACodigosMuestrasFilas($filasVersionadas, $verAfItem, [$codAfItem]);
+                    }
+                }
+            } else {
+                $filasVersionadas = function_exists('aplicarVersionadoACodigosMuestrasFilas')
+                    ? aplicarVersionadoACodigosMuestrasFilas($filas, $nuevaVersionActual)
+                    : $filas;
+            }
 
             $payload = [
                 'version_actual' => $nuevaVersionActual,
+                'muestras_versiones' => $muestrasVersionesPrev,
                 'filas' => $filasVersionadas,
                 'metadatos' => $metadatos,
                 'revision' => $revision,
@@ -5398,6 +5429,9 @@ class OperacionesControlador extends ControladorBase {
             }
         }
         $informeIdDoc = (int)($_GET['informe_id'] ?? 0);
+        $mapaVersionesMuestrasDoc = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $idHojaRes, $dec)
+            : [];
 
         $this->renderizar('operaciones/vistas/documento_terminado', [
             'titulo' => 'Documento Oficial - ' . $detalle['codigo_os'] . ' · ' . $detalle['descripcion_ensayo'],
@@ -5406,6 +5440,7 @@ class OperacionesControlador extends ControladorBase {
             'idHoja' => $idHojaRes,
             'informeIdDoc' => $informeIdDoc,
             'muestrasRecepcionDoc' => $muestrasRecepcionDoc,
+            'mapaVersionesMuestrasDoc' => $mapaVersionesMuestrasDoc,
             'schemaInfo' => $schemaInfo,
             'metadatos' => $metadatos,
             'columnasDocumento' => $columnas,
@@ -5544,7 +5579,11 @@ class OperacionesControlador extends ControladorBase {
         $puedeEditar = tienePermiso('operaciones', 'ver')
             || tienePermiso('operaciones', 'crear_editar')
             || tienePermiso('ordenes_servicio', 'ver')
+            || tienePermiso('ordenes_servicio', 'crear_editar')
+            || tienePermiso('hojas_servicio', 'ver')
+            || tienePermiso('hojas_servicio', 'crear_editar')
             || tienePermiso('recepcion', 'ver')
+            || tienePermiso('recepcion', 'crear_editar')
             || tienePermiso('control_calidad', 'ver');
         if (!$puedeEditar) {
             if ($esAjax) {
@@ -5950,6 +5989,9 @@ class OperacionesControlador extends ControladorBase {
         $revisadoPorNombre = trim((string)($revisionPrint['usuario_revisor'] ?? ($infoVersionImpresion['usuario_revisor'] ?? '')));
         $aprobadoPorNombre = trim((string)($revisionPrint['usuario_aprobador'] ?? $revisadoPorNombre));
         $observacionesPendientes = trim((string)($metadatos['observaciones_pendientes'] ?? ($revisionPrint['observaciones_pendientes'] ?? '')));
+        $mapaVersionesMuestras = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $idHojaResolv, $decResultados)
+            : [];
 
         // Renderizado directo sin layout maestro para impresión limpia
         require dirname(__DIR__) . '/Vistas/matriz_print.php';
@@ -6167,6 +6209,9 @@ class OperacionesControlador extends ControladorBase {
 
         $sinLogo = !empty($_GET['sin_logo']) && (string)$_GET['sin_logo'] !== '0';
         $sinLogoAcreditacion = !empty($_GET['sin_logo_acreditacion']) && (string)$_GET['sin_logo_acreditacion'] !== '0';
+        $mapaVersionesMuestrasPdfOpt = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $hojaPdf ? (int)$hojaPdf['id'] : 0, $decResultados)
+            : [];
         $pdfBytes = generarMatrizTecnicaPDF($detalle, $muestrasSeteadas, $columnas, '', [
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
@@ -6174,6 +6219,7 @@ class OperacionesControlador extends ControladorBase {
             'version' => $versionPdfOpcional,
             'sustituye_a' => $sustituyeAPdfOpcional,
             'motivo_reemision' => $motivoReemPdfOpcional,
+            'mapa_versiones_muestras' => $mapaVersionesMuestrasPdfOpt,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);
@@ -6432,6 +6478,9 @@ class OperacionesControlador extends ControladorBase {
 
         $sinLogo = !empty($_GET['sin_logo']) && (string)$_GET['sin_logo'] !== '0';
         $sinLogoAcreditacion = !empty($_GET['sin_logo_acreditacion']) && (string)$_GET['sin_logo_acreditacion'] !== '0';
+        $mapaVersionesMuestrasPdfOpt = function_exists('obtenerMapaVersionesMuestrasPorHoja')
+            ? obtenerMapaVersionesMuestrasPorHoja($db, $hojaPdf ? (int)$hojaPdf['id'] : 0, $decResultados)
+            : [];
         $pdfBytes = generarMatrizTecnicaPDF($detalle, $muestrasSeteadas, $columnas, '', [
             'sin_logo' => $sinLogo,
             'sin_logo_acreditacion' => $sinLogoAcreditacion,
@@ -6439,6 +6488,7 @@ class OperacionesControlador extends ControladorBase {
             'version' => $versionPdfOpcional,
             'sustituye_a' => $sustituyeAPdfOpcional,
             'motivo_reemision' => $motivoReemPdfOpcional,
+            'mapa_versiones_muestras' => $mapaVersionesMuestrasPdfOpt,
         ]);
 
         $codigoLimpio = preg_replace('/[^a-zA-Z0-9_-]/', '_', $detalle['codigo_os']);

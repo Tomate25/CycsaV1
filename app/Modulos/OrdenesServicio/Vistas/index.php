@@ -2212,6 +2212,72 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                         </div>
                     </div>
 
+                    <!-- Barra interactiva de Asteriscos por columna (* o **) para Atención al Cliente -->
+                    <div id="rec_barra_asteriscos_columnas" style="display:none; flex-direction:column; gap:7px; margin-bottom:10px; padding:9px 12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#1e293b;">
+                                <span style="font-weight:700; color:#1F3864; white-space:nowrap;">
+                                    <i class="fa-solid fa-asterisk me-1"></i> Asteriscos por columna:
+                                </span>
+                                <span id="rec_ast_sel_info" style="color:#475569;">
+                                    Haz clic en cualquier encabezado de columna (Recepción o Técnico) para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.
+                                </span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <button type="button" id="rec_btn_ast_ninguno" disabled onclick="aplicarAsteriscoColumnasRec('')" class="rtfm13-mini-btn" style="height:31px; padding:3px 10px; font-size:12px;" title="Quitar asteriscos de las columnas seleccionadas">
+                                    Sin *
+                                </button>
+                                <button type="button" id="rec_btn_ast_uno" disabled onclick="aplicarAsteriscoColumnasRec('*')" class="rtfm13-mini-btn" style="height:31px; padding:3px 10px; font-size:12px; border-color:#2563eb; color:#1d4ed8; font-weight:700;" title="1 asterisco (*): Fuera del alcance de acreditación">
+                                    * (1 asterisco)
+                                </button>
+                                <button type="button" id="rec_btn_ast_dos" disabled onclick="aplicarAsteriscoColumnasRec('**')" class="rtfm13-mini-btn primary" style="height:31px; padding:3px 10px; font-size:12px; font-weight:700;" title="2 asteriscos (**): Información proporcionada por el cliente">
+                                    ** (2 asteriscos)
+                                </button>
+                                <button type="button" id="rec_btn_ast_limpiar" onclick="limpiarSeleccionColumnasRec()" class="rtfm13-mini-btn" style="height:31px; padding:3px 9px; font-size:11.5px; display:none;">
+                                    Deseleccionar
+                                </button>
+                                <span id="rec_ast_status" style="font-size:11.5px; font-weight:700; color:#047857;"></span>
+                            </div>
+                        </div>
+                        <div id="rec_ast_chips_wrap" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px;">
+                            <span style="color:#64748b; font-weight:600;">Columnas marcadas:</span>
+                            <div id="rec_ast_chips_list" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;"></div>
+                        </div>
+                    </div>
+
+                    <style>
+                        #rec_tabla_muestras th.rec-col-ast-th {
+                            cursor: pointer;
+                            user-select: none;
+                            transition: background-color 0.12s ease, box-shadow 0.12s ease;
+                        }
+                        #rec_tabla_muestras th.rec-col-ast-th:hover {
+                            background: #e2e8f0 !important;
+                        }
+                        #rec_tabla_muestras th.rec-col-tec-th {
+                            background: #eff6ff;
+                            color: #1e3a8a;
+                        }
+                        #rec_tabla_muestras th.rec-col-ast-selected {
+                            background: #dbeafe !important;
+                            box-shadow: inset 0 2px 0 #1d4ed8, inset 0 -2px 0 #1d4ed8;
+                        }
+                        #rec_tabla_muestras td.rec-col-ast-selected {
+                            background: #eff6ff !important;
+                        }
+                        #rec_tabla_muestras td.rec-col-tec-td {
+                            background: #f8fafc;
+                        }
+                        #rec_tabla_muestras .rec-campo-tecnico-ro {
+                            background: #eff6ff !important;
+                            border: 1px dashed #93c5fd !important;
+                            color: #1e3a8a !important;
+                            cursor: not-allowed !important;
+                            font-weight: 600;
+                            text-align: center;
+                        }
+                    </style>
+
                     <div class="rec-table-container">
                         <table id="rec_tabla_muestras">
                             <thead id="rec_thead_muestras"></thead>
@@ -4929,6 +4995,15 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         window.recProductosOsActuales = productosOSRec;
         window.recFallbackCamposRecepcion = recCamposActuales;
         window.recFallbackCamposTecnico = Array.isArray(data.campos_tecnico) ? data.campos_tecnico : [];
+        window.recAsteriscosPorDetalle = {};
+        window.recColsAstSeleccionadas = new Set();
+        productosOSRec.forEach(p => {
+            const pIdAst = parseInt(p.id_detalle_cotizacion, 10) || 0;
+            if (pIdAst > 0) {
+                const rawM = (p.columnas_asteriscos_mapa && typeof p.columnas_asteriscos_mapa === 'object') ? p.columnas_asteriscos_mapa : {};
+                window.recAsteriscosPorDetalle[pIdAst] = Object.assign({}, rawM);
+            }
+        });
         window.recEstadoMuestras = {};
         window.recOrdenMuestras = [];
         window.recMuestraGuardadaCompleta = {};
@@ -4952,6 +5027,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                 observacion_edad: m.observacion_edad || '',
                 id_detalle_cotizacion: idDetInit,
                 datos_recepcion: datosInit,
+                datos_tecnico: Object.assign({}, m.datos_tecnico || {}),
             };
             const camposDeM = idDetInit > 0 ? (mapaCamposPorDet[idDetInit] || recCamposActuales) : recCamposActuales;
             window.recMuestraGuardadaCompleta[cod] = (idDetInit > 0) && esMuestraCompletaConDatosRec(datosInit, camposDeM);
@@ -5484,20 +5560,121 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         // Solo mostrar selector "Producto / Ensayo Destino" para muestras que quedaron SIN asignar en RT-FM-13 (tab 0).
         // Si ya fue definido en RT-FM-13, no se permite mover ni cambiar el producto desde Datos de Recepción.
         const mostrarColDestino = (window.recProductoTabActivo === 0);
+
+        // Unificar TODAS las columnas del formato (Recepción editable + Técnico solo lectura) en el orden oficial
+        // para que Atención al Cliente visualice todo el formato y pueda asignar asteriscos (* / **) a cualquier columna.
+        const mapaRecPorClave = {};
+        camposTab.forEach(c => {
+            const k = normalizarClaveJsRec(c.nombre);
+            if (k && !mapaRecPorClave[k]) mapaRecPorClave[k] = c;
+        });
+        const listaTecNorm = [];
+        const seenAllCols = new Set();
+        const columnasVisiblesRec = [];
+        const agregarColVisible = (colObj) => {
+            const k = normalizarClaveJsRec(colObj.nombre);
+            if (!k || seenAllCols.has(k)) return;
+            seenAllCols.add(k);
+            columnasVisiblesRec.push(colObj);
+        };
+
+        const colsOrdenOficial = (prodActivo && Array.isArray(prodActivo.columnas_orden)) ? prodActivo.columnas_orden : [];
+        const tecSetPorClave = {};
+        camposTecTab.forEach(tNom => {
+            const nomStr = (typeof tNom === 'string') ? tNom.trim() : String((tNom && tNom.nombre) || '').trim();
+            const k = normalizarClaveJsRec(nomStr);
+            if (k && !mapaRecPorClave[k]) {
+                tecSetPorClave[k] = nomStr;
+                listaTecNorm.push(nomStr);
+            }
+        });
+
+        // Si tenemos el orden oficial de columnas del formato, respetar ese orden intercalando Recepción y Técnico
+        if (colsOrdenOficial.length > 0) {
+            colsOrdenOficial.forEach(colNomOf => {
+                const kOf = normalizarClaveJsRec(colNomOf);
+                if (mapaRecPorClave[kOf]) {
+                    agregarColVisible({ nombre: mapaRecPorClave[kOf].nombre, campo: mapaRecPorClave[kOf], rol: 'recepcion' });
+                } else if (tecSetPorClave[kOf]) {
+                    agregarColVisible({ nombre: tecSetPorClave[kOf], campo: null, rol: 'tecnico' });
+                }
+            });
+        }
+        // Asegurar cualquier columna de recepción o técnica restante (incluyendo el orden Fecha Fab -> Edad -> Fecha Ensayo)
+        camposTab.forEach(c => agregarColVisible({ nombre: c.nombre, campo: c, rol: 'recepcion' }));
+        listaTecNorm.forEach(tNom => agregarColVisible({ nombre: tNom, campo: null, rol: 'tecnico' }));
+
+        // Preservar orden Fecha de Fabricación -> Edad (Días) -> Fecha de Ensayo dentro de columnasVisiblesRec
+        const idxFabVis = columnasVisiblesRec.findIndex(cc => clavesFab.includes(normalizarClaveJsRec(cc.nombre)));
+        const idxEnsVis = columnasVisiblesRec.findIndex(cc => clavesEns.includes(normalizarClaveJsRec(cc.nombre)));
+        const idxEdadVis = columnasVisiblesRec.findIndex(cc => clavesEdad.includes(normalizarClaveJsRec(cc.nombre)));
+        if (idxFabVis >= 0 && idxEnsVis >= 0 && idxEdadVis >= 0 && idxEnsVis < idxEdadVis) {
+            const tmpEns = columnasVisiblesRec[idxEnsVis];
+            columnasVisiblesRec[idxEnsVis] = columnasVisiblesRec[idxEdadVis];
+            columnasVisiblesRec[idxEdadVis] = tmpEns;
+        }
+
+        const idDetAstActivo = (prodActivo && parseInt(prodActivo.id_detalle_cotizacion, 10) > 0)
+            ? parseInt(prodActivo.id_detalle_cotizacion, 10)
+            : (productosOSRec.length === 1 ? (parseInt(productosOSRec[0].id_detalle_cotizacion, 10) || 0) : 0);
+        window.recIdDetalleAstActivo = idDetAstActivo;
+        window.recColumnasVisiblesLista = columnasVisiblesRec.map(c => c.nombre);
+        if (!window.recColsAstSeleccionadas) window.recColsAstSeleccionadas = new Set();
+        window.recColsAstSeleccionadas.clear();
+        const mapaAstTab = (idDetAstActivo > 0 && window.recAsteriscosPorDetalle && window.recAsteriscosPorDetalle[idDetAstActivo])
+            ? window.recAsteriscosPorDetalle[idDetAstActivo]
+            : {};
+
+        const barraAstRec = document.getElementById('rec_barra_asteriscos_columnas');
+        if (barraAstRec) {
+            barraAstRec.style.display = (idDetAstActivo > 0 && columnasVisiblesRec.length > 0 && !recSoloLecturaActual) ? 'flex' : 'none';
+        }
+
+        const limpiarPrefAstRec = (txt) => String(txt || '').replace(/^\*+\s*/, '').trim();
+        const obtenerValorTecnicoCelda = (mObj, colNom) => {
+            const dTec = (mObj && mObj.datos_tecnico && typeof mObj.datos_tecnico === 'object') ? mObj.datos_tecnico : {};
+            if (dTec[colNom] !== undefined && String(dTec[colNom]).trim() !== '') return String(dTec[colNom]).trim();
+            const kBusq = normalizarClaveJsRec(colNom);
+            for (const [kT, vT] of Object.entries(dTec)) {
+                if (normalizarClaveJsRec(kT) === kBusq && String(vT ?? '').trim() !== '') {
+                    return String(vT).trim();
+                }
+            }
+            return '';
+        };
+
         thead.innerHTML = `<tr>
             ${mostrarSelFechaFab ? '<th style="text-align:center; width:36px;" title="Marcar filas para aplicar Fecha de Fabricación rápida (Shift+Clic para rangos)"><input type="checkbox" id="rec_chk_all_fab" onchange="toggleSeleccionTodasFilasFechaFab(this.checked)" style="cursor:pointer; width:15px; height:15px; accent-color:#1F3864;"></th>' : ''}
             <th style="text-align:center; width:42px;">#</th>
             <th style="min-width:130px;">Código Muestra</th>
             ${mostrarColDestino ? '<th style="min-width:210px;">Producto / Ensayo Destino</th>' : ''}
             <th style="min-width:140px;">Identificación / Ubicación</th>
-            ${camposTab.map(c => `<th style="min-width:125px;">${escapeHtml(c.nombre)}</th>`).join('')}
+            ${columnasVisiblesRec.map((colObj, cIdx) => {
+                const esTecCol = (colObj.rol === 'tecnico');
+                const marcaCol = mapaAstTab[colObj.nombre] || '';
+                const labelMostrar = marcaCol ? (marcaCol + ' ' + limpiarPrefAstRec(colObj.nombre)) : colObj.nombre;
+                const badgeRol = esTecCol
+                    ? '<div style="font-size:9.5px; font-weight:700; color:#1d4ed8; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;"><i class="fa-solid fa-lock" style="font-size:8.5px;"></i> Técnico (Lab)</div>'
+                    : '<div style="font-size:9.5px; font-weight:700; color:#9a3412; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;">Recepción</div>';
+                const clickableAst = (idDetAstActivo > 0 && !recSoloLecturaActual);
+                return `<th class="${clickableAst ? 'rec-col-ast-th' : ''} ${esTecCol ? 'rec-col-tec-th' : ''}"
+                            data-rec-col-idx="${cIdx}"
+                            data-rec-col-name="${escapeHtml(colObj.nombre)}"
+                            data-rec-raw-label="${escapeHtml(colObj.nombre)}"
+                            style="min-width:128px; vertical-align:middle;"
+                            title="${clickableAst ? 'Clic para seleccionar toda esta columna y asignar * o **' : ''}"
+                            ${clickableAst ? `onclick="toggleSeleccionColumnaRec(${cIdx})"` : ''}>
+                            ${badgeRol}<span class="rec-col-ast-label">${escapeHtml(labelMostrar)}</span>
+                        </th>`;
+            }).join('')}
         </tr>`;
 
         tbody.innerHTML = '';
-        const totalCols = (mostrarSelFechaFab ? 1 : 0) + (mostrarColDestino ? 4 : 3) + camposTab.length;
+        const totalCols = (mostrarSelFechaFab ? 1 : 0) + (mostrarColDestino ? 4 : 3) + columnasVisiblesRec.length;
         if (codigosTab.length === 0) {
             tbody.innerHTML = `<tr><td colspan="${totalCols}" style="padding:22px; text-align:center; color:#64748b;">No hay muestras pendientes para este producto.</td></tr>`;
             actualizarContadorSeleccionFechaFab();
+            if (typeof actualizarBarraAsteriscosRec === 'function') actualizarBarraAsteriscosRec();
             return;
         }
 
@@ -5538,7 +5715,22 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
             `;
 
             const dRec = m.datos_recepcion || {};
-            camposTab.forEach(c => {
+            columnasVisiblesRec.forEach((colObj, cIdx) => {
+                if (colObj.rol === 'tecnico') {
+                    const valTecRaw = obtenerValorTecnicoCelda(m, colObj.nombre);
+                    const marcaTec = mapaAstTab[colObj.nombre] || '';
+                    const valTecMostrar = (valTecRaw && marcaTec) ? (marcaTec + ' ' + limpiarPrefAstRec(valTecRaw)) : valTecRaw;
+                    html += `<td class="rec-col-tec-td" data-rec-col-idx="${cIdx}" data-rec-col-name="${escapeHtml(colObj.nombre)}" data-rec-tec-raw="${escapeHtml(valTecRaw)}" style="padding:8px 8px; border-bottom:1px solid #f1f5f9;">
+                        <input type="text" readonly disabled tabindex="-1"
+                               class="rtfm13-input rec-campo-tecnico-ro"
+                               style="height:38px; font-size:13px; padding:6px 10px; width:100%; min-width:110px;"
+                               placeholder="Solo Laboratorio"
+                               title="Columna técnica: llenada exclusivamente por Laboratorio (solo lectura para Atención al Cliente)"
+                               value="${escapeHtml(valTecMostrar)}">
+                    </td>`;
+                    return;
+                }
+                const c = colObj.campo;
                 const val = dRec[c.nombre] !== undefined ? dRec[c.nombre] : '';
                 const stepAttr = c.step ? `step="${escapeHtml(c.step)}"` : '';
                 const clave = normalizarClaveJsRec(c.nombre);
@@ -5559,7 +5751,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                     : (esAutoCalcRec ? `readonly tabindex="-1" title="${titleAuto}"` : '');
                 const bgInput = (recSoloLecturaActual || esAutoCalcRec) ? '#f1f5f9' : '#fff';
                 const cursorCss = esAutoCalcRec ? 'cursor:not-allowed; color:#334155; font-weight:600;' : '';
-                html += `<td style="padding:8px 8px; border-bottom:1px solid #f1f5f9;">
+                html += `<td data-rec-col-idx="${cIdx}" data-rec-col-name="${escapeHtml(c.nombre)}" style="padding:8px 8px; border-bottom:1px solid #f1f5f9;">
                     <input type="${escapeHtml(tipoInput)}" ${esEdadCampo ? '' : stepAttr} ${extraAttrEdad} ${roAttr}
                            class="rtfm13-input rec-campo-input"
                            style="height:38px; font-size:13.5px; padding:6px 10px; width:100%; min-width:110px; background:${bgInput}; ${cursorCss}"
@@ -5644,6 +5836,164 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                 }
             }
             actualizarContadorSeleccionFechaFab();
+        }
+        actualizarBarraAsteriscosRec();
+    }
+
+    function actualizarBarraAsteriscosRec() {
+        const tabla = document.getElementById('rec_tabla_muestras');
+        const idDet = parseInt(window.recIdDetalleAstActivo || 0, 10) || 0;
+        const mapaAst = (idDet > 0 && window.recAsteriscosPorDetalle && window.recAsteriscosPorDetalle[idDet])
+            ? window.recAsteriscosPorDetalle[idDet]
+            : {};
+        const selSet = window.recColsAstSeleccionadas || new Set();
+        const colsLista = Array.isArray(window.recColumnasVisiblesLista) ? window.recColumnasVisiblesLista : [];
+        const limpiarPref = (t) => String(t || '').replace(/^\*+\s*/, '').trim();
+
+        if (tabla) {
+            tabla.querySelectorAll('[data-rec-col-idx]').forEach(el => {
+                const idx = parseInt(el.getAttribute('data-rec-col-idx') || '-1', 10);
+                el.classList.toggle('rec-col-ast-selected', selSet.has(idx));
+            });
+            tabla.querySelectorAll('th[data-rec-col-name]').forEach(th => {
+                const cNom = th.getAttribute('data-rec-col-name') || '';
+                const rawLbl = th.getAttribute('data-rec-raw-label') || cNom;
+                const marca = mapaAst[cNom] || '';
+                const spanLbl = th.querySelector('.rec-col-ast-label');
+                if (spanLbl) {
+                    spanLbl.textContent = marca ? (marca + ' ' + limpiarPref(rawLbl)) : limpiarPref(rawLbl);
+                }
+            });
+            tabla.querySelectorAll('td.rec-col-tec-td[data-rec-col-name]').forEach(td => {
+                const cNom = td.getAttribute('data-rec-col-name') || '';
+                const rawVal = td.getAttribute('data-rec-tec-raw') || '';
+                const marca = mapaAst[cNom] || '';
+                const inpRo = td.querySelector('.rec-campo-tecnico-ro');
+                if (inpRo) {
+                    inpRo.value = (rawVal && marca) ? (marca + ' ' + limpiarPref(rawVal)) : rawVal;
+                }
+            });
+        }
+
+        const selNombres = Array.from(selSet).sort((a, b) => a - b).map(i => colsLista[i]).filter(Boolean);
+        const haySel = selNombres.length > 0;
+        const btnN = document.getElementById('rec_btn_ast_ninguno');
+        const btn1 = document.getElementById('rec_btn_ast_uno');
+        const btn2 = document.getElementById('rec_btn_ast_dos');
+        const btnL = document.getElementById('rec_btn_ast_limpiar');
+        const infoEl = document.getElementById('rec_ast_sel_info');
+        if (btnN) btnN.disabled = !haySel;
+        if (btn1) btn1.disabled = !haySel;
+        if (btn2) btn2.disabled = !haySel;
+        if (btnL) btnL.style.display = haySel ? 'inline-flex' : 'none';
+        if (infoEl) {
+            if (!haySel) {
+                infoEl.innerHTML = 'Haz clic en cualquier encabezado de columna (Recepción o Técnico) para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.';
+            } else {
+                const lbls = selNombres.map(n => '<strong>' + escapeHtml(n) + '</strong>').join(', ');
+                infoEl.innerHTML = (selNombres.length === 1 ? 'Columna seleccionada: ' : ('Columnas seleccionadas (' + selNombres.length + '): ')) + lbls;
+            }
+        }
+
+        const chipsWrap = document.getElementById('rec_ast_chips_wrap');
+        const chipsList = document.getElementById('rec_ast_chips_list');
+        const entradas = Object.entries(mapaAst).filter(([, m]) => m === '*' || m === '**');
+        if (chipsWrap && chipsList) {
+            chipsWrap.style.display = entradas.length > 0 ? 'flex' : 'none';
+            chipsList.innerHTML = '';
+            entradas.forEach(([colNom, marca]) => {
+                const chip = document.createElement('span');
+                chip.style.cssText = 'display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:600; background:#eff6ff; color:#1e3a8a; border:1px solid #bfdbfe;';
+                const txt = document.createElement('span');
+                txt.textContent = marca + ' ' + colNom;
+                const btnX = document.createElement('button');
+                btnX.type = 'button';
+                btnX.textContent = '×';
+                btnX.title = 'Quitar asterisco de ' + colNom;
+                btnX.style.cssText = 'border:0; background:transparent; color:#1e3a8a; font-weight:700; cursor:pointer; padding:0 2px; line-height:1;';
+                btnX.addEventListener('click', () => {
+                    delete mapaAst[colNom];
+                    actualizarBarraAsteriscosRec();
+                    guardarAsteriscosColumnasRecAjax(idDet, mapaAst);
+                });
+                chip.appendChild(txt);
+                chip.appendChild(btnX);
+                chipsList.appendChild(chip);
+            });
+        }
+    }
+
+    function toggleSeleccionColumnaRec(colIdx) {
+        if (recSoloLecturaActual) return;
+        const idx = parseInt(colIdx, 10);
+        if (Number.isNaN(idx)) return;
+        if (!window.recColsAstSeleccionadas) window.recColsAstSeleccionadas = new Set();
+        if (window.recColsAstSeleccionadas.has(idx)) {
+            window.recColsAstSeleccionadas.delete(idx);
+        } else {
+            window.recColsAstSeleccionadas.add(idx);
+        }
+        actualizarBarraAsteriscosRec();
+    }
+
+    function limpiarSeleccionColumnasRec() {
+        if (window.recColsAstSeleccionadas) window.recColsAstSeleccionadas.clear();
+        actualizarBarraAsteriscosRec();
+    }
+
+    function aplicarAsteriscoColumnasRec(marca) {
+        const idDet = parseInt(window.recIdDetalleAstActivo || 0, 10) || 0;
+        if (idDet <= 0 || !window.recColsAstSeleccionadas || window.recColsAstSeleccionadas.size === 0) return;
+        if (!window.recAsteriscosPorDetalle) window.recAsteriscosPorDetalle = {};
+        if (!window.recAsteriscosPorDetalle[idDet]) window.recAsteriscosPorDetalle[idDet] = {};
+        const mapaAst = window.recAsteriscosPorDetalle[idDet];
+        const colsLista = Array.isArray(window.recColumnasVisiblesLista) ? window.recColumnasVisiblesLista : [];
+        window.recColsAstSeleccionadas.forEach(idx => {
+            const cNom = colsLista[idx];
+            if (!cNom) return;
+            if (marca === '*' || marca === '**') {
+                mapaAst[cNom] = marca;
+            } else {
+                delete mapaAst[cNom];
+            }
+        });
+        actualizarBarraAsteriscosRec();
+        guardarAsteriscosColumnasRecAjax(idDet, mapaAst);
+    }
+
+    async function guardarAsteriscosColumnasRecAjax(idDet, mapaAst) {
+        const statusEl = document.getElementById('rec_ast_status');
+        if (statusEl) {
+            statusEl.style.color = '#475569';
+            statusEl.textContent = 'Guardando...';
+        }
+        const csrfInput = document.querySelector('input[name="csrf_token"]');
+        const fd = new FormData();
+        fd.append('csrf_token', csrfInput ? csrfInput.value : '');
+        fd.append('id_detalle', String(idDet));
+        fd.append('id_hoja', String(recHojaActualId || 0));
+        fd.append('columnas_asteriscos_json', JSON.stringify(mapaAst || {}));
+        try {
+            const resp = await fetch('/Cycsa/publico/operaciones/guardar-asteriscos-documento', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: fd
+            });
+            const res = await resp.json();
+            if (resp.ok && res && res.ok) {
+                if (statusEl) {
+                    statusEl.style.color = '#047857';
+                    statusEl.textContent = '✓ Guardado';
+                }
+            } else if (statusEl) {
+                statusEl.style.color = '#b91c1c';
+                statusEl.textContent = (res && res.mensaje) ? res.mensaje : 'No se pudo guardar.';
+            }
+        } catch (err) {
+            if (statusEl) {
+                statusEl.style.color = '#b91c1c';
+                statusEl.textContent = 'Error al guardar.';
+            }
         }
     }
 
@@ -5996,6 +6346,9 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         formData.append('id_hoja', String(recHojaActualId));
         formData.append('muestras_recepcion_json', JSON.stringify(payloadMuestras));
         formData.append('muestras_destino_json', JSON.stringify(payloadDestinos));
+        if (window.recAsteriscosPorDetalle && typeof window.recAsteriscosPorDetalle === 'object') {
+            formData.append('columnas_asteriscos_por_detalle_json', JSON.stringify(window.recAsteriscosPorDetalle));
+        }
         if (enviarRevision) {
             formData.append('enviar_recepcion_revision', '1');
             if (confirmarParcial) {

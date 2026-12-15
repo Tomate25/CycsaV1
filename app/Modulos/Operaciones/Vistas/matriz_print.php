@@ -160,6 +160,9 @@ if (empty($resultados) && !empty($muestrasSeteadas)) {
 
 $datosParaCodigo = !empty($resultados) ? $resultados : (!empty($muestrasSeteadas) ? $muestrasSeteadas : ($detalle['resultados_json'] ?? []));
 $reemision = $dec['reemision'] ?? [];
+$mapaVersionesMuestrasPrint = (isset($mapaVersionesMuestras) && is_array($mapaVersionesMuestras))
+    ? $mapaVersionesMuestras
+    : (isset($dec['muestras_versiones']) && is_array($dec['muestras_versiones']) ? $dec['muestras_versiones'] : []);
 $versionDesdeControlador = !empty($infoVersionImpresion['version']) ? (int)$infoVersionImpresion['version'] : (int)($versionActual ?? 0);
 $versionActualNum = (!empty($infoVersionImpresion) && empty($infoVersionImpresion['es_actual']))
     ? (int)($infoVersionImpresion['version'] ?? 1)
@@ -1007,8 +1010,13 @@ if (!empty($codigoInformePersonalizado)) {
                                         <?php foreach ($columnas as $col): 
                                             $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
                                             $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
-                                            if ($isCode && $versionActualNum > 1 && trim((string)$val) !== '' && function_exists('formatearCodigoMuestraVersionado')) {
-                                                $val = formatearCodigoMuestraVersionado((string)$val, $versionActualNum);
+                                            if ($isCode && trim((string)$val) !== '' && function_exists('formatearCodigoMuestraVersionado')) {
+                                                $verMuestraPrint = function_exists('resolverVersionMuestraParaCodigo')
+                                                    ? resolverVersionMuestraParaCodigo((string)$val, $mapaVersionesMuestrasPrint, $versionActualNum)
+                                                    : $versionActualNum;
+                                                if ($verMuestraPrint > 1) {
+                                                    $val = formatearCodigoMuestraVersionado((string)$val, $verMuestraPrint);
+                                                }
                                             }
                                             $colLabelCell = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
                                             if (function_exists('formatearValorCeldaConAsterisco')) {
