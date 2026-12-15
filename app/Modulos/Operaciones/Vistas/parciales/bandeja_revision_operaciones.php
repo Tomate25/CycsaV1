@@ -22,13 +22,14 @@ $csrfTokenRev = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 $puedeAprobarOp = !empty($esSupervisor) || tienePermiso('operaciones', 'aprobar') || tienePermiso('recepcion', 'aprobar');
 
 $solicitudesRecDevueltas = array_values(array_filter($solicitudesDevueltas, static fn($x) => (($x['tipo'] ?? '') === 'recepcion')));
+$informesCompactacionAprobados = array_values(array_filter($solicitudesAprobadas, static fn($x) => !empty($x['es_compactacion']) && (int)($x['id_detalle'] ?? 0) > 0));
 $cntInfLabRev = count($informesLabRevision);
 $cntRecRev = count($solicitudesRecepcionRevision);
 $cntRevTotal = $cntInfLabRev + $cntRecRev;
 $cntInfLabDev = count($informesLabDevueltos);
 $cntRecDev = count($solicitudesRecDevueltas);
 $cntDev = $cntInfLabDev + $cntRecDev;
-$cntInfLabApr = count($informesLabAprobados);
+$cntInfLabApr = count($informesLabAprobados) + count($informesCompactacionAprobados);
 $cntTodasOS = (int)($conteoBandejas['todas'] ?? count($ordenes ?? []));
 $esVistaRevisionUnificada = in_array($vistaActiva, ['revisiones', 'recepcion_revision'], true);
 $filtroAreaRevInicial = ($vistaActiva === 'recepcion_revision') ? 'recepcion' : 'todos';
@@ -505,12 +506,28 @@ $mapaGruposVentanaOp = [];
 
                     <?php foreach ($solicitudesRecepcionRevision as $sr):
                         $busqRecRow = mb_strtolower(trim($sr['codigo_os'] . ' ' . $sr['numero_registro'] . ' ' . $sr['cliente_nombre'] . ' ' . $sr['nombre_proyecto'] . ' ' . $sr['descripcion']), 'UTF-8');
+                        $idDetRecSr = (int)($sr['id_detalle_principal'] ?? 0);
+                        $idHojaRecSr = (int)($sr['id_hoja'] ?? 0);
+                        $esCompRecSr = !empty($sr['es_compactacion']);
+                        $urlDocRecSr = ($idDetRecSr > 0)
+                            ? ('/Cycsa/publico/operaciones/documento?id_detalle=' . $idDetRecSr . ($idHojaRecSr > 0 ? '&id_hoja=' . $idHojaRecSr : ''))
+                            : '';
+                        $urlPrintRecSr = ($idDetRecSr > 0)
+                            ? ('/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=' . $idDetRecSr . ($idHojaRecSr > 0 ? '&id_hoja=' . $idHojaRecSr : ''))
+                            : '';
                     ?>
                         <tr data-rev-area="recepcion" data-rev-busq="<?= htmlspecialchars($busqRecRow, ENT_QUOTES, 'UTF-8') ?>">
                             <td>
-                                <span class="cy-pill" style="background:#EEF2F9; color:#1F3864; border:1px solid #C7D4EA;">
-                                    <i class="fa-solid fa-inbox"></i> Recepción
-                                </span>
+                                <?php if ($esCompRecSr): ?>
+                                    <span class="cy-pill" style="background:#FFF7ED; color:#9A3412; border:1px solid #FED7AA;">
+                                        <i class="fa-solid fa-layer-group"></i> Compactación
+                                    </span>
+                                    <div style="font-size:11px; color:#64748B; margin-top:3px;">Recepción directa</div>
+                                <?php else: ?>
+                                    <span class="cy-pill" style="background:#EEF2F9; color:#1F3864; border:1px solid #C7D4EA;">
+                                        <i class="fa-solid fa-inbox"></i> Recepción
+                                    </span>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($sr['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
@@ -519,7 +536,7 @@ $mapaGruposVentanaOp = [];
                             </td>
                             <td>
                                 <div style="font-weight:600; color:#0F172A; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <span><?= htmlspecialchars($sr['nombre_proyecto'] ?: $sr['descripcion'], ENT_QUOTES, 'UTF-8') ?></span>
+                                    <span><?= htmlspecialchars(($sr['descripcion_ensayo_principal'] ?? '') ?: ($sr['nombre_proyecto'] ?: $sr['descripcion']), ENT_QUOTES, 'UTF-8') ?></span>
                                     <span class="cy-pill cy-pill-pend" style="font-size:10.5px;"><?= (int)$sr['total_muestras'] ?> muestra(s)</span>
                                 </div>
                                 <div style="font-size:11.5px; color:#64748B; margin-top:2px;"><?= htmlspecialchars($sr['descripcion'], ENT_QUOTES, 'UTF-8') ?></div>
@@ -530,8 +547,18 @@ $mapaGruposVentanaOp = [];
                             </td>
                             <td style="text-align:right; white-space:nowrap;">
                                 <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <?php if ($esCompRecSr && $urlPrintRecSr !== ''): ?>
+                                        <a href="<?= htmlspecialchars($urlPrintRecSr, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="cy-rev-btn cy-rev-btn-primary" title="Ver/Imprimir el informe oficial de Compactación">
+                                            <i class="fa-solid fa-eye"></i> Ver Informe
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ($urlDocRecSr !== ''): ?>
+                                        <a href="<?= htmlspecialchars($urlDocRecSr, ENT_QUOTES, 'UTF-8') ?>" class="cy-rev-btn" title="Abrir documento oficial completo para configurar notas, asteriscos (* / **) y aprobar">
+                                            <i class="fa-solid fa-file-lines"></i> Documento
+                                        </a>
+                                    <?php endif; ?>
                                     <button type="button" class="cy-rev-btn" onclick="abrirInspectorRecepcionOp(<?= (int)$sr['id_hoja'] ?>)">
-                                        <i class="fa-solid fa-eye"></i> Revisar datos
+                                        <i class="fa-solid fa-table-list"></i> Revisar datos
                                     </button>
                                     <?php if ($puedeAprobarOp): ?>
                                         <form method="POST" action="/Cycsa/publico/operaciones/aprobar-recepcion" style="display:inline;" onsubmit="return confirm('¿Confirmar aprobación de los datos de Recepción de esta hoja RT-FM-13?');">
@@ -646,11 +673,11 @@ $mapaGruposVentanaOp = [];
 </div>
 <?php elseif ($vistaActiva === 'aprobadas'): ?>
 <div class="cy-rev-card">
-    <?php if (empty($informesLabAprobados)): ?>
+    <?php if (empty($informesLabAprobados) && empty($informesCompactacionAprobados)): ?>
         <div class="cy-rev-empty">
             <i class="fa-solid fa-folder-open" style="font-size:26px; color:#64748B; display:block; margin-bottom:8px;"></i>
-            <strong>Aún no hay informes de Laboratorio aprobados.</strong>
-            <div style="margin-top:4px;">Cuando apruebe un informe individual o consolidado emitido por Laboratorio, aparecerá aquí listo para impresión y entrega al cliente.</div>
+            <strong>Aún no hay informes aprobados.</strong>
+            <div style="margin-top:4px;">Cuando apruebe un informe de Laboratorio o de Compactación, aparecerá aquí listo para impresión y entrega al cliente.</div>
         </div>
     <?php else: ?>
         <div class="table-responsive">
@@ -716,6 +743,51 @@ $mapaGruposVentanaOp = [];
                                     <?php endif; ?>
                                     <?php if (!empty($infApr['id_os'])): ?>
                                         <a href="/Cycsa/publico/operaciones/ver?id_os=<?= (int)$infApr['id_os'] ?>" class="cy-rev-btn">
+                                            Detalle O/S
+                                        </a>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    <?php foreach ($informesCompactacionAprobados as $compApr):
+                        $idDetCompApr = (int)($compApr['id_detalle'] ?? 0);
+                        $idHojaCompApr = (int)($compApr['id_hoja'] ?? 0);
+                        $qsHojaCompApr = $idHojaCompApr > 0 ? ('&id_hoja=' . $idHojaCompApr) : '';
+                    ?>
+                        <tr>
+                            <td style="white-space:nowrap;">
+                                <span class="cy-pill" style="background:#FFF7ED; color:#9A3412; border:1px solid #FED7AA;">
+                                    <i class="fa-solid fa-layer-group"></i> Compactación
+                                </span>
+                                <div style="font-size:11px; color:#64748B; margin-top:3px;">RT-FM-22 B</div>
+                            </td>
+                            <td>
+                                <div style="font-family:monospace; font-weight:800; color:#15803D;"><?= htmlspecialchars((string)($compApr['codigo_os'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-family:monospace; font-size:12px; font-weight:700; color:#1F3864;">
+                                    Reg: <?= htmlspecialchars((string)($compApr['numero_registro'] ?: '--'), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="font-weight:600; color:#0F172A;"><?= htmlspecialchars((string)($compApr['descripcion'] ?? 'Compactación'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-size:12px; color:#64748B;"><?= htmlspecialchars((string)($compApr['cliente_nombre'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
+                            </td>
+                            <td style="white-space:nowrap;">
+                                <span class="cy-pill cy-pill-ok"><i class="fa-solid fa-check"></i> Aprobado</span>
+                                <?php if (!empty($compApr['fecha_aprobacion'])): ?>
+                                    <div style="font-size:11px; color:#64748B; margin-top:3px;"><?= htmlspecialchars((string)$compApr['fecha_aprobacion'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td style="text-align:right; white-space:nowrap;">
+                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <a href="/Cycsa/publico/operaciones/imprimir-matriz?id_detalle=<?= $idDetCompApr ?><?= $qsHojaCompApr ?>" target="_blank" class="cy-rev-btn cy-rev-btn-primary">
+                                        <i class="fa-solid fa-file-pdf"></i> Ver / Imprimir Informe
+                                    </a>
+                                    <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetCompApr ?><?= $qsHojaCompApr ?>" class="cy-rev-btn">
+                                        <i class="fa-solid fa-file-lines"></i> Documento
+                                    </a>
+                                    <?php if (!empty($compApr['id_os'])): ?>
+                                        <a href="/Cycsa/publico/operaciones/ver?id_os=<?= (int)$compApr['id_os'] ?>" class="cy-rev-btn">
                                             Detalle O/S
                                         </a>
                                     <?php endif; ?>
@@ -1249,6 +1321,9 @@ $mapaGruposVentanaOp = [];
                     const mostrarColUbic = grp.filas.some(m => String(m.ubicacion || '').trim() !== '')
                         && !seenLower.has('nombre muestra') && !seenLower.has('ubicación') && !seenLower.has('ubicacion');
                     const colsFijasCount = 2 + (mostrarColUbic ? 1 : 0);
+                    const urlDocGrp = grp.idDetalle > 0
+                        ? ('/Cycsa/publico/operaciones/documento?id_detalle=' + grp.idDetalle + '&id_hoja=' + Number(h.id || idHoja))
+                        : '';
                     const urlMatrizGrp = grp.idDetalle > 0
                         ? ('/Cycsa/publico/operaciones/captura-matriz?id_detalle=' + grp.idDetalle + '&id_hoja=' + Number(h.id || idHoja))
                         : '';
@@ -1260,7 +1335,10 @@ $mapaGruposVentanaOp = [];
                         + '<span style="font-size:11.5px; font-weight:700; color:#475569; background:#FFFFFF; border:1px solid #CBD5E1; padding:2px 8px; border-radius:999px;">' + grp.filas.length + ' muestra(s)</span>'
                         + estadoCapBadge(grp.estadoCaptura, grp.esCompactacion)
                         + '</div>'
+                        + '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">'
+                        + (urlDocGrp ? '<a href="' + urlDocGrp + '" class="cy-rev-btn cy-rev-btn-primary" style="padding:4px 10px; font-size:11.5px;"><i class="fa-solid fa-file-lines"></i> Documento (Asteriscos / PDF)</a>' : '')
                         + (urlMatrizGrp ? '<a href="' + urlMatrizGrp + '" class="cy-rev-btn" style="padding:4px 10px; font-size:11.5px;"><i class="fa-solid fa-arrow-up-right-from-square"></i> Abrir matriz completa</a>' : '')
+                        + '</div>'
                         + '</div>'
                         + '<div style="overflow-x:auto;">'
                         + '<table id="tabla-inspector-recepcion-op" style="width:100%; border-collapse:collapse; font-size:12.5px;">'

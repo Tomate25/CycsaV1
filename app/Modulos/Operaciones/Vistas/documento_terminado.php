@@ -19,7 +19,7 @@ $ensayosHojaDoc = is_array($ensayosHojaDoc ?? null) ? $ensayosHojaDoc : [];
 
 $recepcionAprobadaDoc = ($estadoRecepcionDoc === 'aprobada');
 $tecnicoAprobadoDoc = ($revisionInfo['estado'] === 'aprobada') || $esCompactacionDoc;
-$documentoCompletoAprobado = $recepcionAprobadaDoc && ($revisionInfo['estado'] === 'aprobada');
+$documentoCompletoAprobado = $recepcionAprobadaDoc && ($revisionInfo['estado'] === 'aprobada' || $esCompactacionDoc);
 $puedeAprobarDocumentoFinal = $esSupervisor
     && !$documentoCompletoAprobado
     && ($esCompactacionDoc || !empty($revisionInfo['tiene_resultados']) || !empty($revisionInfo['puede_aprobar']));
@@ -249,7 +249,7 @@ foreach ($columnas as $colAstInit) {
                 <i class="fa-solid fa-file-pdf me-1"></i> Descargar PDF
             </a>
 
-            <?php if ($revisionInfo['estado'] === 'aprobada'): ?>
+            <?php if ($revisionInfo['estado'] === 'aprobada' || ($esCompactacionDoc && $recepcionAprobadaDoc)): ?>
                 <?php if (isset($pagoAutorizadoEnvio) && !$pagoAutorizadoEnvio): ?>
                     <button type="button" class="btn btn-outline-secondary btn-sm" disabled title="El cliente no ha pagado; no se pueden enviar resultados">
                         <i class="fa-solid fa-lock me-1"></i> Enviar al cliente (Pago pendiente)

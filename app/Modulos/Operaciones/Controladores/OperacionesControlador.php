@@ -130,6 +130,24 @@ class OperacionesControlador extends ControladorBase {
 
                 $mArrHs = json_decode((string)($hsRow['muestras_json'] ?? '[]'), true) ?: [];
                 $cantMuestrasHs = count($mArrHs);
+                $idDetDesdeMuestrasHs = (int)($hsRow['id_detalle_cotizacion'] ?? 0);
+                if ($idDetDesdeMuestrasHs <= 0) {
+                    foreach ($mArrHs as $mHsItem) {
+                        $candDet = (int)($mHsItem['id_detalle'] ?? ($mHsItem['id_detalle_cotizacion'] ?? 0));
+                        if ($candDet > 0) {
+                            $idDetDesdeMuestrasHs = $candDet;
+                            break;
+                        }
+                    }
+                }
+                if ($idDetDesdeMuestrasHs <= 0 && $hid > 0) {
+                    try {
+                        $stDetRm = $db->prepare("SELECT id_detalle_cotizacion FROM recepcion_muestras WHERE id_hoja = :hid AND id_detalle_cotizacion IS NOT NULL AND id_detalle_cotizacion > 0 ORDER BY id ASC LIMIT 1");
+                        $stDetRm->execute(['hid' => $hid]);
+                        $idDetDesdeMuestrasHs = (int)$stDetRm->fetchColumn();
+                    } catch (\Throwable $e) {
+                    }
+                }
                 $enviadoPorNom = !empty($hsRow['enviado_revision_recepcion_por'])
                     ? ($mapaUsuarios[(int)$hsRow['enviado_revision_recepcion_por']] ?? 'Recepción')
                     : (string)($hsRow['nombre_recibe_cycsa'] ?? 'Recepción');
@@ -141,6 +159,8 @@ class OperacionesControlador extends ControladorBase {
                     'cliente_nombre' => $clienteOSIt,
                     'nombre_proyecto' => $proyectoOSIt,
                     'id_hoja' => $hid,
+                    'id_detalle_principal' => $idDetDesdeMuestrasHs,
+                    'es_compactacion' => false,
                     'numero_registro' => (string)($hsRow['numero_registro'] ?? ('#' . $hid)),
                     'descripcion' => (string)($hsRow['descripcion_ensayo'] ?? 'Hoja RT-FM-13 Multi-muestra'),
                     'total_muestras' => $cantMuestrasHs,
@@ -169,11 +189,15 @@ class OperacionesControlador extends ControladorBase {
                 $hidPre = (int)($itPre['id_hoja'] ?? 0);
                 $kPre = $hidPre > 0 ? ('h_' . $hidPre) : ('os_' . $idOSIt);
                 if (!isset($resumenEnsayosPorHoja[$kPre])) {
-                    $resumenEnsayosPorHoja[$kPre] = ['total' => 0, 'aprobados' => 0, 'en_revision' => 0, 'devueltos' => 0, 'nombres' => [], 'primer_id_detalle' => 0];
+                    $resumenEnsayosPorHoja[$kPre] = ['total' => 0, 'aprobados' => 0, 'en_revision' => 0, 'devueltos' => 0, 'nombres' => [], 'primer_id_detalle' => 0, 'es_compactacion' => false];
                 }
                 $resumenEnsayosPorHoja[$kPre]['total']++;
-                if ((int)$resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] <= 0 && (int)($itPre['id'] ?? 0) > 0) {
-                    $resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] = (int)$itPre['id'];
+                $idDetPre = (int)($itPre['id_detalle'] ?? ($itPre['id'] ?? 0));
+                if ((int)$resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] <= 0 && $idDetPre > 0) {
+                    $resumenEnsayosPorHoja[$kPre]['primer_id_detalle'] = $idDetPre;
+                }
+                if (function_exists('esItemCompactacion') && esItemCompactacion($itPre)) {
+                    $resumenEnsayosPorHoja[$kPre]['es_compactacion'] = true;
                 }
                 $nomPre = trim((string)($itPre['descripcion_ensayo'] ?? ($itPre['nombre_comercial'] ?? 'Ensayo técnico')));
                 if ($nomPre !== '' && !in_array($nomPre, $resumenEnsayosPorHoja[$kPre]['nombres'], true)) {
@@ -192,15 +216,32 @@ class OperacionesControlador extends ControladorBase {
                 }
             }
 
-            // Enriquecer solicitudes de Recepción de esta O/S con detección multi-ensayo
+            // Enriquecer solicitudes de Recepción de esta O/S con detección multi-ensayo y compactación
+            $itemsPorDetalleOS = [];
+            foreach ($itemsOS as $itIdxMap) {
+                $idDM = (int)($itIdxMap['id_detalle'] ?? ($itIdxMap['id'] ?? 0));
+                if ($idDM > 0) {
+                    $itemsPorDetalleOS[$idDM] = $itIdxMap;
+                }
+            }
             foreach ($solicitudesRecepcionRevision as &$srEnr) {
                 if ((int)$srEnr['id_os'] !== $idOSIt) continue;
                 $kSr = ((int)$srEnr['id_hoja'] > 0) ? ('h_' . (int)$srEnr['id_hoja']) : ('os_' . $idOSIt);
-                $infoSr = $resumenEnsayosPorHoja[$kSr] ?? ['total' => 1, 'nombres' => []];
+                $infoSr = $resumenEnsayosPorHoja[$kSr] ?? ($resumenEnsayosPorHoja['os_' . $idOSIt] ?? ['total' => 1, 'nombres' => [], 'primer_id_detalle' => 0, 'es_compactacion' => false]);
                 $srEnr['total_ensayos_hoja'] = (int)$infoSr['total'];
                 $srEnr['es_multi_ensayo'] = ((int)$infoSr['total'] > 1);
                 $srEnr['ensayos_nombres'] = $infoSr['nombres'];
-                $srEnr['id_detalle_principal'] = (int)($infoSr['primer_id_detalle'] ?? 0);
+                if ((int)($srEnr['id_detalle_principal'] ?? 0) <= 0) {
+                    $srEnr['id_detalle_principal'] = (int)($infoSr['primer_id_detalle'] ?? 0);
+                }
+                $idDetSrCheck = (int)($srEnr['id_detalle_principal'] ?? 0);
+                $itemSrMatch = $idDetSrCheck > 0 ? ($itemsPorDetalleOS[$idDetSrCheck] ?? null) : null;
+                $srEnr['es_compactacion'] = !empty($infoSr['es_compactacion'])
+                    || ($itemSrMatch && function_exists('esItemCompactacion') && esItemCompactacion($itemSrMatch))
+                    || (stripos((string)($srEnr['descripcion'] ?? ''), 'compactaci') !== false || stripos((string)($srEnr['descripcion'] ?? ''), 'densímetro') !== false || stripos((string)($srEnr['descripcion'] ?? ''), 'densimetro') !== false);
+                if ($itemSrMatch && !empty($itemSrMatch['descripcion_ensayo'])) {
+                    $srEnr['descripcion_ensayo_principal'] = (string)$itemSrMatch['descripcion_ensayo'];
+                }
             }
             unset($srEnr);
 
@@ -5605,6 +5646,52 @@ class OperacionesControlador extends ControladorBase {
     }
 
     /**
+     * Construye filas en vivo desde Recepción (RT-FM-13) cuando la matriz aún no tiene filas guardadas
+     * (especialmente para ensayos de Compactación / Densímetro Nuclear que no pasan por captura en Laboratorio).
+     */
+    private function construirFilasRecepcionEnVivo(PDO $db, int $idOs, int $idDetalle, ?array $hojaRes, array $columnas, string $archivoMd): array {
+        $idHojaRes = (int)($hojaRes['id'] ?? 0);
+        if ($idHojaRes <= 0 || !function_exists('obtenerMuestrasHojaParaDetalle') || !function_exists('construirMapaDatosRecepcionPorHoja')) {
+            return [];
+        }
+        $muestrasAsig = obtenerMuestrasHojaParaDetalle($db, $idOs, $idDetalle, $hojaRes);
+        if (empty($muestrasAsig)) {
+            return [];
+        }
+        $mapaRec = construirMapaDatosRecepcionPorHoja($db, $idHojaRes);
+        foreach ($muestrasAsig as $mAd) {
+            $codM = strtoupper(trim((string)($mAd['codigo_muestra'] ?? '')));
+            if ($codM !== '' && !empty($mAd['datos_recepcion_json'])) {
+                $decM = json_decode((string)$mAd['datos_recepcion_json'], true);
+                if (is_array($decM) && !empty($decM)) {
+                    $mapaRec[$codM] = array_merge($mapaRec[$codM] ?? [], $decM);
+                }
+            }
+        }
+        $colCod = in_array('Código laboratorio', $columnas, true) ? 'Código laboratorio' : (in_array('Codigo Lab', $columnas, true) ? 'Codigo Lab' : 'Código laboratorio');
+        $filas = [];
+        foreach ($muestrasAsig as $mAd) {
+            $codOrig = trim((string)($mAd['codigo_muestra'] ?? ''));
+            $codKey = strtoupper($codOrig);
+            if ($codKey === '') continue;
+            $filaNueva = [];
+            foreach ($columnas as $colItem) {
+                $filaNueva[(string)$colItem] = '';
+            }
+            $filaNueva[$colCod] = $codOrig;
+            $nomBase = trim((string)($mapaRec[$codKey]['Nombre muestra'] ?? ($mAd['descripcion_ubicacion'] ?? '')));
+            if ($nomBase !== '') {
+                $filaNueva['Nombre muestra'] = $nomBase;
+            }
+            if (!empty($mapaRec[$codKey]) && function_exists('fusionarDatosRecepcionEnFilaMatriz')) {
+                $filaNueva = fusionarDatosRecepcionEnFilaMatriz($filaNueva, $mapaRec[$codKey], $columnas, true, $archivoMd);
+            }
+            $filas[] = $filaNueva;
+        }
+        return $filas;
+    }
+
+    /**
      * Vista de Impresión Oficial con Membrete Horizontal CYCSA para cualquier Matriz Técnica
      */
     public function imprimirMatrizProducto(Peticion $peticion, Respuesta $respuesta): void {
@@ -5709,6 +5796,11 @@ class OperacionesControlador extends ControladorBase {
             $detalle['observaciones'] = $hoja['observaciones'] ?? ($detalle['observaciones'] ?? '');
             $detalle['id_hoja'] = (int)$hoja['id'];
             $detalle['numero_registro'] = $hoja['numero_registro'] ?? '';
+            $detalle['hoja_es_acreditado'] = array_key_exists('es_acreditado', $hoja) ? $hoja['es_acreditado'] : null;
+            $detalle['hoja_acreditacion_productos_json'] = $hoja['acreditacion_productos_json'] ?? null;
+            if (function_exists('obtenerResultadosJsonMatriz')) {
+                $detalle['resultados_json'] = obtenerResultadosJsonMatriz($db, $idDetalle, (int)$hoja['id'], isset($detalle['resultados_json']) ? (string)$detalle['resultados_json'] : null);
+            }
         }
 
         $idHojaResolv = $hoja ? (int)$hoja['id'] : 0;
@@ -5803,6 +5895,13 @@ class OperacionesControlador extends ControladorBase {
 
         $metadatosGuardados = [];
         $decResultados = json_decode($detalle['resultados_json'] ?? '', true) ?: [];
+        if ($idHojaResolv > 0 && empty($decResultados['filas']) && (!isset($decResultados[0]) || !is_array($decResultados[0]))) {
+            $filasFusedPrint = $this->construirFilasRecepcionEnVivo($db, (int)$detalle['id_os'], $idDetalle, $hoja, $columnas, (string)$archivoMd);
+            if (!empty($filasFusedPrint)) {
+                $decResultados['filas'] = $filasFusedPrint;
+                $detalle['resultados_json'] = json_encode($decResultados, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+        }
         $versionActual = (int)($decResultados['version_actual'] ?? 1);
         $listaVersiones = isset($decResultados['versiones']) && is_array($decResultados['versiones']) ? $decResultados['versiones'] : [];
         $versionSolicitada = isset($_GET['version']) ? (int)$_GET['version'] : (isset($_GET['v']) ? (int)$_GET['v'] : $versionActual);
@@ -5950,6 +6049,13 @@ class OperacionesControlador extends ControladorBase {
         $muestrasSeteadas = [];
 
         $decResultados = json_decode($detalle['resultados_json'] ?? '', true) ?: [];
+        if ($hojaPdf && empty($decResultados['filas']) && (!isset($decResultados[0]) || !is_array($decResultados[0]))) {
+            $filasFusedPdf = $this->construirFilasRecepcionEnVivo($db, (int)$detalle['id_os'], $idDetalle, $hojaPdf, $columnas, (string)$archivoMd);
+            if (!empty($filasFusedPdf)) {
+                $decResultados['filas'] = $filasFusedPdf;
+                $detalle['resultados_json'] = json_encode($decResultados, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+        }
         $versionActual = (int)($decResultados['version_actual'] ?? 1);
         $listaVersiones = isset($decResultados['versiones']) && is_array($decResultados['versiones']) ? $decResultados['versiones'] : [];
         $versionSolicitada = isset($_GET['version']) ? (int)$_GET['version'] : (isset($_GET['v']) ? (int)$_GET['v'] : $versionActual);
