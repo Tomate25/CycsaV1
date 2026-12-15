@@ -1,18 +1,31 @@
+Options -Indexes
+
+<FilesMatch "(^\.env|\.sql$|\.zip$|\.log$|\.git|composer\.(json|lock|phar)|package\.json|\.bat$|\.md$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    
+
     # Si el archivo o directorio existe físicamente (ej. css, js, img), sírvelo normalmente
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
-    
+
     # Si no existe, redirige todo el tráfico a index.php para que el Enrutador de PHP lo maneje
     RewriteRule ^(.*)$ index.php [QSA,L]
 </IfModule>
 
-# 🔒 Encabezados HTTP de Seguridad (Defensa en Profundidad)
+# Encabezados HTTP de Seguridad (Defensa en Profundidad)
 <IfModule mod_headers.c>
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-XSS-Protection "1; mode=block"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
 </IfModule>

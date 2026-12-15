@@ -2,12 +2,17 @@
 /**
  * Vista Imprimible Oficial de Factura Comercial de Servicios de Laboratorio (CYCSA S.A.)
  */
-$montoTotal = (float)($os['cot_total'] ?? 0.0);
-$subtotal = (float)($os['cot_subtotal'] ?? ($montoTotal / 1.15));
-$iva = (float)($os['cot_iva'] ?? ($montoTotal - $subtotal));
+$montoTotal = isset($factura['total']) ? (float)$factura['total'] : (float)($os['cot_total'] ?? 0.0);
+$esExoneradaFac = !empty($factura['exonerada']) || !empty($cxc['exonerada']);
+$numExoneracionFac = trim((string)($factura['numero_exoneracion'] ?? ($cxc['numero_exoneracion'] ?? '')));
+$subtotal = isset($factura['subtotal']) ? (float)$factura['subtotal'] : (float)($os['cot_subtotal'] ?? ($esExoneradaFac ? $montoTotal : ($montoTotal / 1.15)));
+$iva = $esExoneradaFac ? 0.00 : (isset($factura['iva']) ? (float)$factura['iva'] : (float)($os['cot_iva'] ?? ($montoTotal - $subtotal)));
 $saldoActual = $cxc ? (float)$cxc['saldo'] : $montoTotal;
-$estadoFactura = $cxc ? $cxc['estado'] : 'Pendiente';
-$estaPagada = ($estadoFactura === 'Pagado' || $saldoActual <= 0.01);
+$estadoFactura = !empty($factura['estado']) && $factura['estado'] === 'anulada' ? 'Anulada' : ($cxc ? $cxc['estado'] : 'Pendiente');
+$estaAnulada = (strtolower($estadoFactura) === 'anulada');
+$estaPagada = (!$estaAnulada && ($estadoFactura === 'Pagado' || $saldoActual <= 0.01));
+$esCopiaDoc = !empty($factura['es_copia_actual']) || !empty($factura['es_copia']);
+$refNotaCobroFac = trim((string)($factura['referencia_nota_cobro'] ?? ''));
 $montoPagado = max(0.0, $montoTotal - $saldoActual);
 
 // Conversión a letras
@@ -16,8 +21,11 @@ $totalEnLetras = function_exists('numeroALetras') ? numeroALetras($montoTotal, '
 // Asiento contable vinculado
 $numAsiento = !empty($asientoDiario[0]['num_partida']) ? $asientoDiario[0]['num_partida'] : null;
 
-// Logo en base64
-$rutaLogo = dirname(__DIR__, 4) . '/publico/img/logo.png';
+// Logo completo CYCSA en base64
+$rutaLogo = dirname(__DIR__, 4) . '/publico/img/logo_cycsa_completo.png';
+if (!is_file($rutaLogo)) {
+    $rutaLogo = dirname(__DIR__, 4) . '/publico/img/logo.png';
+}
 $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(file_get_contents($rutaLogo)) : '';
 ?>
 <!DOCTYPE html>
@@ -385,13 +393,21 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
     <div class="no-print-bar">
         <div style="display: flex; align-items: center; gap: 10px;">
             <a href="/Cycsa/publico/ventas" class="btn-back">
-                <i class="fa-solid fa-arrow-left"></i> Volver a Operaciones LIMS
+                <i class="fa-solid fa-arrow-left"></i> Volver a Ventas
             </a>
             <span style="font-size: 12px; color: #64748b;">
                 O/S: <strong style="color: #0f3b68;"><?= htmlspecialchars($os['codigo_os']) ?></strong>
             </span>
         </div>
         <div style="display: flex; gap: 10px;">
+            <?php
+            $qsPre = !empty($factura['id'])
+                ? ('id_factura=' . (int)$factura['id'] . '&formato=preimpreso')
+                : ('id_os=' . (int)($os['id'] ?? 0) . '&formato=preimpreso');
+            ?>
+            <a href="/Cycsa/publico/ventas/imprimir-factura?<?= $qsPre ?>" class="btn-back" target="_blank">
+                <i class="fa-solid fa-ruler-combined"></i> Formato Preimpreso 6399
+            </a>
             <button onclick="window.print()" class="btn-print">
                 <i class="fa-solid fa-print"></i> Imprimir / Guardar en PDF
             </button>
@@ -408,8 +424,8 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
                     <img src="<?= $logoBase64 ?>" alt="Logo CYCSA" class="empresa-logo">
                 <?php endif; ?>
                 <div class="empresa-texto">
-                    <h1>CORPORACIÓN Y CONSTRUCCIONES S.A.</h1>
-                    <p><strong>CYCSA</strong> &bull; RUC: <strong>J0310000185934</strong></p>
+                    <h1>Consultoría y Construcción, S.A.</h1>
+                    <p><strong>CYCSA</strong> &bull; RUC: <strong>J0310000073465</strong></p>
                     <p>Servicios de Laboratorio de Suelos, Concretos, Asfaltos y Materiales</p>
                     <p><i class="fa-solid fa-location-dot"></i> Km 83.5 Carretera León-Managua &bull; Tel: +505 2310-3988 / 8851-6377</p>
                     <p><i class="fa-solid fa-envelope"></i> facturacion@cycsanic.com &bull; www.cycsanic.com</p>
@@ -417,12 +433,21 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
             </div>
 
             <div class="factura-meta-box">
-                <div class="doc-tipo">Factura Comercial</div>
+                <div class="doc-tipo">Factura Comercial <?= $esCopiaDoc ? '· COPIA' : '· ORIGINAL' ?></div>
                 <div class="doc-numero"><?= htmlspecialchars($facturaNum) ?></div>
-                <div class="meta-fila"><strong>Fecha Emisión:</strong> <?= date('d/m/Y', strtotime($cxc['fecha_emision'] ?? $os['fecha_emision'])) ?></div>
-                <div class="meta-fila"><strong>Fecha Vencimiento:</strong> <?= !empty($cxc['fecha_vencimiento']) ? date('d/m/Y', strtotime($cxc['fecha_vencimiento'])) : date('d/m/Y') ?></div>
+                <?php if ($estaAnulada): ?>
+                    <div style="background:#fee2e2;color:#b91c1c;font-weight:800;padding:3px 8px;border-radius:4px;margin-bottom:6px;font-size:11px;">ANULADA — <?= htmlspecialchars((string)($factura['motivo_anulacion'] ?? '')) ?></div>
+                <?php endif; ?>
+                <div class="meta-fila"><strong>Fecha Emisión:</strong> <?= date('d/m/Y', strtotime($factura['fecha_emision'] ?? $cxc['fecha_emision'] ?? $os['fecha_emision'])) ?></div>
+                <div class="meta-fila"><strong>Fecha Vencimiento:</strong> <?= !empty($cxc['fecha_vencimiento']) ? date('d/m/Y', strtotime($cxc['fecha_vencimiento'])) : (!empty($factura['fecha_vencimiento']) ? date('d/m/Y', strtotime($factura['fecha_vencimiento'])) : date('d/m/Y')) ?></div>
                 <div class="meta-fila"><strong>Orden de Servicio:</strong> <?= htmlspecialchars($os['codigo_os']) ?></div>
                 <div class="meta-fila"><strong>Cotización:</strong> <?= htmlspecialchars($os['cot_codigo']) ?></div>
+                <?php if ($refNotaCobroFac !== ''): ?>
+                    <div class="meta-fila"><strong>Nota de Cobro:</strong> #<?= htmlspecialchars($refNotaCobroFac) ?></div>
+                <?php endif; ?>
+                <?php if ($esExoneradaFac): ?>
+                    <div class="meta-fila" style="color:#0369a1;"><strong>N° Exoneración:</strong> <?= htmlspecialchars($numExoneracionFac ?: 'EXONERADO') ?></div>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -488,9 +513,9 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
             <thead>
                 <tr>
                     <th style="width: 35px; text-align: center;">#</th>
-                    <th style="width: 100px;">Código</th>
+                    <th style="width: 95px;">Código</th>
                     <th>Descripción del Ensayo / Servicio</th>
-                    <th style="width: 130px;">Norma / Procedimiento</th>
+                    <th style="width: 82px; text-align: center;">Unidad</th>
                     <th style="width: 55px; text-align: center;">Cant.</th>
                     <th style="width: 95px; text-align: right;">Precio Unit.</th>
                     <th style="width: 105px; text-align: right;">Subtotal</th>
@@ -503,18 +528,19 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
                     $cantIt = (float)($it['cantidad'] ?? 1.0);
                     $precioIt = (float)($it['precio_unitario'] ?? 0.0);
                     $subtotalIt = (float)($it['subtotal'] ?? ($cantIt * $precioIt));
+                    $unidadIt = trim((string)($it['unidad_medida'] ?? '')) ?: 'Unidad';
                 ?>
                 <tr>
                     <td style="text-align: center; color: #64748b; font-weight: 600;"><?= $numItem++ ?></td>
-                    <td style="font-family: monospace; font-size: 11px; color: #0f3b68;"><?= htmlspecialchars($it['codigo_servicio'] ?? 'LAB-' . $it['id']) ?></td>
+                    <td style="font-family: monospace; font-size: 11px; color: #0f3b68;"><?= htmlspecialchars($it['codigo_servicio'] ?? 'LAB-' . ($it['id'] ?? $numItem)) ?></td>
                     <td>
-                        <div style="font-weight: 700; color: #0f172a;"><?= htmlspecialchars($it['descripcion_ensayo']) ?></div>
+                        <div style="font-weight: 700; color: #0f172a;"><?= htmlspecialchars($it['descripcion_ensayo'] ?? $it['descripcion'] ?? '') ?></div>
                         <?php if (!empty($it['observaciones'])): ?>
                             <div style="font-size: 10.5px; color: #64748b; margin-top: 2px;"><?= htmlspecialchars($it['observaciones']) ?></div>
                         <?php endif; ?>
                     </td>
-                    <td style="font-family: monospace; font-size: 11px; color: #475569;"><?= htmlspecialchars($it['norma_astm'] ?? '-') ?></td>
-                    <td style="text-align: center; font-weight: 700;"><?= number_format($cantIt, 0) ?></td>
+                    <td style="text-align: center; font-size: 11px; color: #475569;"><?= htmlspecialchars($unidadIt) ?></td>
+                    <td style="text-align: center; font-weight: 700;"><?= htmlspecialchars(function_exists('formatearCantidadDetalleLimpia') ? formatearCantidadDetalleLimpia($cantIt) : number_format($cantIt, 0)) ?></td>
                     <td style="text-align: right;">C$ <?= number_format($precioIt, 2) ?></td>
                     <td style="text-align: right; font-weight: 700;">C$ <?= number_format($subtotalIt, 2) ?></td>
                 </tr>
@@ -568,7 +594,7 @@ $logoBase64 = file_exists($rutaLogo) ? 'data:image/png;base64,' . base64_encode(
                         <td style="text-align: right; font-weight: 700;">C$ <?= number_format($subtotal, 2) ?></td>
                     </tr>
                     <tr>
-                        <td style="font-weight: 600; color: #475569;">I.V.A. (15%):</td>
+                        <td style="font-weight: 600; color: #475569;"><?= $esExoneradaFac ? 'I.V.A. (EXONERADO):' : 'I.V.A. (15%):' ?></td>
                         <td style="text-align: right; font-weight: 700;">C$ <?= number_format($iva, 2) ?></td>
                     </tr>
                     <tr class="fila-total">

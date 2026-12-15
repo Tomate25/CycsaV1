@@ -173,9 +173,89 @@ function enviarCorreo(string|array $para, string $asunto, string $cuerpoHTML, st
  * soportando encabezados, párrafos, tablas, negrita/cursiva/subrayado, alineación
  * y embebiendo automáticamente todas las imágenes internas como base64.
  */
+/**
+ * Optimiza imágenes embebidas (especialmente PNGs pesados provenientes de DOCX o adjuntos)
+ * convirtiéndolas y redimensionándolas a JPEG compacto para evitar cuelgues/timeouts en Dompdf
+ * (`Cpdf::addImagePng` re-codifica PNGs grandes píxel a píxel, mientras JPEG se embebe directo).
+ */
+function optimizarImagenParaPdfDompdf(string $imgData, string $extFallback = 'jpg', int $maxWidth = 900, int $jpegQuality = 75): string {
+    $ext = strtolower(trim($extFallback));
+    $mimeFallback = match($ext) {
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        'gif' => 'image/gif',
+        default => 'image/jpeg'
+    };
+
+    if ($imgData === '') {
+        return '';
+    }
+
+    $info = @getimagesizefromstring($imgData);
+    $mimeReal = (is_array($info) && !empty($info['mime'])) ? (string)$info['mime'] : $mimeFallback;
+    $origW = is_array($info) ? (int)($info[0] ?? 0) : 0;
+    $origH = is_array($info) ? (int)($info[1] ?? 0) : 0;
+
+    // Si ya es JPEG compacto y no excede el ancho máximo, devolver directo sin recomprimir
+    if ($mimeReal === 'image/jpeg' && $origW > 0 && $origW <= $maxWidth && strlen($imgData) <= 180000) {
+        return 'data:image/jpeg;base64,' . base64_encode($imgData);
+    }
+
+    if (extension_loaded('gd') && function_exists('imagecreatefromstring') && $origW > 0 && $origH > 0) {
+        $src = @imagecreatefromstring($imgData);
+        if ($src !== false) {
+            $targetW = $origW;
+            $targetH = $origH;
+            if ($origW > $maxWidth) {
+                $targetW = $maxWidth;
+                $targetH = max(1, (int)round($origH * ($maxWidth / $origW)));
+            }
+            $dst = @imagecreatetruecolor($targetW, $targetH);
+            if ($dst !== false) {
+                $white = imagecolorallocate($dst, 255, 255, 255);
+                imagefill($dst, 0, 0, $white);
+                if ($origW >= 2000 && $maxWidth <= 750) {
+                    imagecopyresized($dst, $src, 0, 0, 0, 0, $targetW, $targetH, $origW, $origH);
+                } else {
+                    imagecopyresampled($dst, $src, 0, 0, 0, 0, $targetW, $targetH, $origW, $origH);
+                }
+                ob_start();
+                @imagejpeg($dst, null, $jpegQuality);
+                $jpgBytes = (string)ob_get_clean();
+                imagedestroy($dst);
+                imagedestroy($src);
+                if ($jpgBytes !== '') {
+                    return 'data:image/jpeg;base64,' . base64_encode($jpgBytes);
+                }
+            } else {
+                imagedestroy($src);
+            }
+        }
+    }
+
+    return 'data:' . $mimeReal . ';base64,' . base64_encode($imgData);
+}
+
 function extraerContenidoDocxAHtml(string $rutaDocx): string {
     if (!file_exists($rutaDocx) || !is_readable($rutaDocx)) {
         return '';
+    }
+
+    // Caché en disco por archivo+tamaño+mtime para evitar re-decodificar DOCX pesados en cada vista/envío PDF
+    $cacheDir = dirname(__DIR__, 2) . '/storage/cache';
+    $cacheFile = null;
+    $realDocx = realpath($rutaDocx) ?: $rutaDocx;
+    $fSize = @filesize($rutaDocx);
+    $fMtime = @filemtime($rutaDocx);
+    if ($fSize !== false && $fMtime !== false) {
+        $cacheKey = sha1($realDocx . '|' . $fSize . '|' . $fMtime . '|v2_optjpg');
+        $cacheFile = $cacheDir . '/docx_html_' . $cacheKey . '.html';
+        if (is_file($cacheFile) && is_readable($cacheFile)) {
+            $cached = @file_get_contents($cacheFile);
+            if ($cached !== false && $cached !== '') {
+                return $cached;
+            }
+        }
     }
 
     $zip = new \ZipArchive();
@@ -183,27 +263,30 @@ function extraerContenidoDocxAHtml(string $rutaDocx): string {
         return '';
     }
 
-    // 1. Mapear rId a imágenes internas desde word/_rels/document.xml.rels
+    // 1. Mapear rId a imágenes internas desde word/_rels/document.xml.rels (optimizadas a JPEG compacto para Dompdf)
     $mediaMap = [];
     $relsXml = $zip->getFromName('word/_rels/document.xml.rels');
     if ($relsXml !== false) {
         $relsDoc = new \DOMDocument();
         @$relsDoc->loadXML($relsXml);
+        $relsMedia = [];
         foreach ($relsDoc->getElementsByTagName('Relationship') as $rel) {
             $rId = $rel->getAttribute('Id');
             $target = $rel->getAttribute('Target');
-            if (stripos($target, 'media/') !== false) {
-                $imgFilename = basename($target);
-                $imgData = $zip->getFromName('word/media/' . $imgFilename);
-                if ($imgData !== false) {
-                    $ext = strtolower(pathinfo($imgFilename, PATHINFO_EXTENSION));
-                    $mime = match($ext) {
-                        'png' => 'image/png',
-                        'webp' => 'image/webp',
-                        'gif' => 'image/gif',
-                        default => 'image/jpeg'
-                    };
-                    $mediaMap[$rId] = 'data:' . $mime . ';base64,' . base64_encode($imgData);
+            if ($rId !== '' && stripos($target, 'media/') !== false) {
+                $relsMedia[$rId] = basename($target);
+            }
+        }
+        $totalImgsDocx = count($relsMedia);
+        $maxWDocx = $totalImgsDocx > 15 ? 720 : 960;
+        $qualDocx = $totalImgsDocx > 15 ? 68 : 78;
+        foreach ($relsMedia as $rId => $imgFilename) {
+            $imgData = $zip->getFromName('word/media/' . $imgFilename);
+            if ($imgData !== false && $imgData !== '') {
+                $ext = strtolower(pathinfo($imgFilename, PATHINFO_EXTENSION));
+                $dataUri = optimizarImagenParaPdfDompdf($imgData, $ext, $maxWDocx, $qualDocx);
+                if ($dataUri !== '') {
+                    $mediaMap[$rId] = $dataUri;
                 }
             }
         }
@@ -248,29 +331,21 @@ function extraerContenidoDocxAHtml(string $rutaDocx): string {
 
         $pHtml = '';
         $tieneContenido = false;
-        $runs = $xpath->query('.//w:r | .//w:drawing | .//w:pict', $pNode);
+        $runs = $xpath->query('.//w:r', $pNode);
+        $imgsEmitidasEnParrafo = [];
 
         foreach ($runs as $item) {
-            if ($item->nodeName === 'w:drawing' || $item->nodeName === 'w:pict') {
-                $blips = $xpath->query('.//*[@r:embed or @r:id]', $item);
+            $blips = $xpath->query('.//*[@r:embed or @r:id]', $item);
+            if ($blips->length > 0) {
                 foreach ($blips as $blip) {
                     $rId = $blip->getAttribute('r:embed') ?: $blip->getAttribute('r:id');
-                    if (!empty($rId) && isset($mediaMap[$rId])) {
+                    if (!empty($rId) && isset($mediaMap[$rId]) && !isset($imgsEmitidasEnParrafo[$rId])) {
+                        $imgsEmitidasEnParrafo[$rId] = true;
                         $pHtml .= '<div style="text-align: center; margin: 6px 0;"><img src="' . $mediaMap[$rId] . '" style="max-width: 95%; max-height: 16cm; height: auto; border: 1px solid #cbd5e1;"></div>';
                         $tieneContenido = true;
                     }
                 }
-            } elseif ($item->nodeName === 'w:r') {
-                $blips = $xpath->query('.//*[@r:embed or @r:id]', $item);
-                if ($blips->length > 0) {
-                    foreach ($blips as $blip) {
-                        $rId = $blip->getAttribute('r:embed') ?: $blip->getAttribute('r:id');
-                        if (!empty($rId) && isset($mediaMap[$rId])) {
-                            $pHtml .= '<div style="text-align: center; margin: 6px 0;"><img src="' . $mediaMap[$rId] . '" style="max-width: 95%; max-height: 16cm; height: auto; border: 1px solid #cbd5e1;"></div>';
-                            $tieneContenido = true;
-                        }
-                    }
-                }
+            }
 
                 $rPr = $item->getElementsByTagName('rPr')->item(0);
                 $isBold = false;
@@ -318,7 +393,6 @@ function extraerContenidoDocxAHtml(string $rutaDocx): string {
                     $pHtml .= $formatted;
                     $tieneContenido = true;
                 }
-            }
         }
 
         if (!$tieneContenido) return '';
@@ -363,6 +437,13 @@ function extraerContenidoDocxAHtml(string $rutaDocx): string {
         } elseif ($child->nodeName === 'w:tbl') {
             $htmlFinal .= $procesarTabla($child);
         }
+    }
+
+    if ($cacheFile !== null && $htmlFinal !== '') {
+        if (!is_dir($cacheDir)) {
+            @mkdir($cacheDir, 0775, true);
+        }
+        @file_put_contents($cacheFile, $htmlFinal, LOCK_EX);
     }
 
     return $htmlFinal;
@@ -589,13 +670,7 @@ function procesarArchivoAdjuntoCotizacion(array $cotizacion, string $logoHtml = 
     } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'])) {
         $imgData = @file_get_contents($rutaAdjunto);
         if ($imgData !== false) {
-            $mime = match($ext) {
-                'png' => 'image/png',
-                'webp' => 'image/webp',
-                'gif' => 'image/gif',
-                default => 'image/jpeg'
-            };
-            $b64 = 'data:' . $mime . ';base64,' . base64_encode($imgData);
+            $b64 = optimizarImagenParaPdfDompdf($imgData, $ext, 1000, 80);
             $resultado['html'] = "
             <div style=\"page-break-before: always;\">
                 <div class=\"header-box\">
@@ -777,6 +852,11 @@ function htmlDescripcionCotizacionMultilinea(?string $texto): string {
  * Genera el contenido binario de una cotización en formato PDF usando Dompdf.
  */
 function generarCotizacionPDF(array $cotizacion, array $detalles): string {
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(120);
+    }
+    @ini_set('memory_limit', '512M');
+
     $options = new Options();
     $options->set('isHtml5ParserEnabled', true);
     $options->set('isRemoteEnabled', false);
@@ -784,10 +864,15 @@ function generarCotizacionPDF(array $cotizacion, array $detalles): string {
     $options->set('fontCache', dirname(__DIR__, 2) . '/storage/cache');
     $dompdf = new Dompdf($options);
 
-    $logoPath = dirname(__DIR__, 2) . '/publico/img/logo_cycsa.jpg';
+    $logoPath = dirname(__DIR__, 2) . '/publico/img/logo_cycsa_completo.png';
+    if (!is_file($logoPath)) {
+        $logoPath = dirname(__DIR__, 2) . '/publico/img/logo_cycsa.jpg';
+    }
     $logoBase64 = '';
     if (file_exists($logoPath)) {
-        $logoBase64 = 'data:image/jpeg;base64,' . base64_encode(file_get_contents($logoPath));
+        $infoLp = @getimagesize($logoPath);
+        $mimeLp = (is_array($infoLp) && !empty($infoLp['mime'])) ? (string)$infoLp['mime'] : 'image/png';
+        $logoBase64 = 'data:' . $mimeLp . ';base64,' . base64_encode(file_get_contents($logoPath));
     }
 
     $bgPath = dirname(__DIR__, 2) . '/publico/img/hoja_vertical.jpg';
@@ -1023,7 +1108,7 @@ function generarCotizacionPDF(array $cotizacion, array $detalles): string {
             <div style=\"margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1.5px solid #1F3864; font-size: 8.2px; color: #334155;\">
                 <table style=\"width: 100%; border-collapse: collapse; background: transparent;\">
                     <tr>
-                        <td style=\"border: none; padding: 0; font-weight: bold; color: #1F3864;\">Cód. Doc CYCSA-RG-FM-31 V2R1 &bull; {$tituloAnexoPdf}</td>
+                        <td style=\"border: none; padding: 0; font-weight: bold; color: #1F3864;\">Cód. Doc CYCSA-RG-FM-31 V2R2 &bull; {$tituloAnexoPdf}</td>
                         <td style=\"border: none; padding: 0; text-align: right;\"><strong>{$codigo}</strong> &bull; Proyecto: {$proyectoNombre} &bull; v{$version}</td>
                     </tr>
                 </table>
@@ -1101,7 +1186,13 @@ function generarCotizacionPDF(array $cotizacion, array $detalles): string {
     $pdfSalida = $dompdf->output();
 
     if ($tienePdfAdjuntoParaFusionar) {
-        $pdfSalida = fusionarPdfConAdjunto($pdfSalida, $rutaPdfAdjuntoFusionar);
+        $pdfFusionado = fusionarPdfConAdjunto($pdfSalida, $rutaPdfAdjuntoFusionar);
+        if ($pdfFusionado !== $pdfSalida) {
+            $pdfSalida = $pdfFusionado;
+        } else {
+            agregarNumeracionPaginasDompdf($dompdf, 'Página {PAGE_NUM} de {PAGE_COUNT}', 20, 34, 8.0, [0.12, 0.22, 0.39], true);
+            $pdfSalida = $dompdf->output();
+        }
     }
 
     return $pdfSalida;
@@ -2328,29 +2419,18 @@ function obtenerArchivosFormatosAcreditadosOficiales(): array {
  * PJLA en formatos no acreditados como Bloques, Mortero, Cono de Arena, etc.).
  */
 function esEnsayoAcreditadoPorDefecto(array $detalle, array $schemaInfo = []): bool {
-    $archivoMd = basename(trim((string)($detalle['archivo_markdown'] ?? ($schemaInfo['archivo_markdown'] ?? ''))));
-    if ($archivoMd !== '') {
-        $norm = strtolower(strtr($archivoMd, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
-        $esOficialAcred = in_array($norm, obtenerArchivosFormatosAcreditadosOficiales(), true);
-        if (!$esOficialAcred) {
-            return false;
-        }
-        if (array_key_exists('es_acreditado', $schemaInfo) && $schemaInfo['es_acreditado'] !== null && $schemaInfo['es_acreditado'] !== '') {
-            $v = $schemaInfo['es_acreditado'];
-            if (is_bool($v)) return $v;
-            if (is_numeric($v)) return ((int)$v) === 1;
-            $s = mb_strtolower(trim((string)$v), 'UTF-8');
-            return in_array($s, ['1', 'true', 'si', 'sí', 'acreditado', 'yes'], true);
-        }
-        return true;
-    }
-
     if (array_key_exists('es_acreditado', $schemaInfo) && $schemaInfo['es_acreditado'] !== null && $schemaInfo['es_acreditado'] !== '') {
         $v = $schemaInfo['es_acreditado'];
         if (is_bool($v)) return $v;
         if (is_numeric($v)) return ((int)$v) === 1;
         $s = mb_strtolower(trim((string)$v), 'UTF-8');
         return in_array($s, ['1', 'true', 'si', 'sí', 'acreditado', 'yes'], true);
+    }
+
+    $archivoMd = basename(trim((string)($detalle['archivo_markdown'] ?? ($schemaInfo['archivo_markdown'] ?? ''))));
+    if ($archivoMd !== '') {
+        $norm = strtolower(strtr($archivoMd, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n']));
+        return in_array($norm, obtenerArchivosFormatosAcreditadosOficiales(), true);
     }
 
     $estatusProd = mb_strtolower(trim((string)($detalle['producto_estatus'] ?? ($detalle['prod_estatus'] ?? ($detalle['estatus_producto'] ?? ($detalle['estatus'] ?? ''))))), 'UTF-8');
@@ -2634,9 +2714,9 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
         && !array_key_exists('hoja_acreditacion_productos_json', $detalle)
         && !array_key_exists('hoja_acreditacion_productos', $detalle)
         && ($hojaEsAcreditado === null || $idDetalleActual > 0);
-    if ($necesitaConsultaHojaAcred && class_exists('App\\Nucleo\\Conexion')) {
+    if ($necesitaConsultaHojaAcred && class_exists('Cycsa\\Nucleo\\Conexion')) {
         try {
-            $dbAcred = \App\Nucleo\Conexion::obtenerInstancia();
+            $dbAcred = \Cycsa\Nucleo\Conexion::obtenerInstancia();
             $stAcred = $dbAcred->prepare("SELECT es_acreditado, acreditacion_productos_json FROM hojas_solicitud WHERE id = ? LIMIT 1");
             $stAcred->execute([(int)$detalle['id_hoja']]);
             $rowAcredDb = $stAcred->fetch(\PDO::FETCH_ASSOC);
@@ -2734,6 +2814,9 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
         }
     }
 
+    $rawMapaAst = $metadatosGuardados['columnas_asteriscos_mapa'] ?? ($detalle['columnas_asteriscos_mapa'] ?? []);
+    $columnasAsteriscosMapa = sanitizarMapaAsteriscosColumnas($rawMapaAst);
+
     return [
         'cliente_nombre' => $clienteNom,
         'cliente_direccion' => $clienteDir,
@@ -2765,10 +2848,127 @@ function resolverMetadatosEnsayo(array $detalle, array $schemaInfo = [], array $
         'nota_aditivos' => $notaAditivos,
         'observaciones_pendientes' => $observacionesPendientes,
         'columnas_asterisco' => $columnasAsterisco,
+        'columnas_asteriscos_mapa' => $columnasAsteriscosMapa,
         'disclaimer_personalizado' => $disclaimerPersonalizado,
         'notas_informe' => $notasInformeGuardadas,
         'notas_informe_personalizadas' => $notasPersonalizadasFlag,
     ];
+}
+
+/**
+ * Sanitiza un mapa asociativo de asteriscos por columna: ['Columna' => '*' | '**'].
+ */
+function sanitizarMapaAsteriscosColumnas($raw): array {
+    if (is_string($raw) && trim($raw) !== '') {
+        $dec = json_decode($raw, true);
+        $raw = is_array($dec) ? $dec : [];
+    }
+    if (!is_array($raw)) {
+        return [];
+    }
+    $limpio = [];
+    foreach ($raw as $col => $marca) {
+        $colTrim = trim((string)$col);
+        $marcaTrim = trim((string)$marca);
+        if ($colTrim !== '' && ($marcaTrim === '*' || $marcaTrim === '**')) {
+            $limpio[$colTrim] = $marcaTrim;
+        }
+    }
+    return $limpio;
+}
+
+/**
+ * Resuelve el mapa efectivo de asteriscos por columna combinando:
+ * - columnas_asteriscos_mapa (preferente: '*' o '**' como prefijo en encabezado y en cada celda, estilo InformeEnsayoBase.pdf)
+ * - columnas_asterisco (legado: '*' como sufijo en encabezado cuando la columna no está en columnas_asteriscos_mapa)
+ */
+function resolverMapaAsteriscosColumnas(array $metadatos): array {
+    $mapaRaw = sanitizarMapaAsteriscosColumnas($metadatos['columnas_asteriscos_mapa'] ?? []);
+    $mapaNorm = [];
+    foreach ($mapaRaw as $col => $marca) {
+        $norm = normalizarTextoClavePHP($col);
+        if ($norm !== '') {
+            $mapaNorm[$norm] = $marca;
+        }
+    }
+
+    $legacyNorm = [];
+    $rawLegacy = $metadatos['columnas_asterisco'] ?? [];
+    if (is_string($rawLegacy) && trim($rawLegacy) !== '') {
+        $rawLegacy = array_map('trim', explode(',', $rawLegacy));
+    }
+    if (is_array($rawLegacy)) {
+        foreach ($rawLegacy as $cAst) {
+            $norm = normalizarTextoClavePHP((string)$cAst);
+            if ($norm !== '' && !isset($mapaNorm[$norm])) {
+                $legacyNorm[$norm] = true;
+            }
+        }
+    }
+
+    return [
+        'mapa' => $mapaNorm,
+        'mapa_raw' => $mapaRaw,
+        'legacy' => $legacyNorm,
+    ];
+}
+
+/**
+ * Devuelve la marca de asterisco activa para una columna concreta:
+ * ['marca' => '' | '*' | '**', 'estilo' => 'none' | 'prefijo' | 'legacy_sufijo']
+ */
+function obtenerMarcaAsteriscoColumna(string $colLabel, array $mapaAsteriscos): array {
+    $norm = normalizarTextoClavePHP($colLabel);
+    if ($norm !== '' && isset($mapaAsteriscos['mapa'][$norm])) {
+        return [
+            'marca' => (string)$mapaAsteriscos['mapa'][$norm],
+            'estilo' => 'prefijo',
+        ];
+    }
+    if ($norm !== '' && !empty($mapaAsteriscos['legacy'][$norm])) {
+        return [
+            'marca' => '*',
+            'estilo' => 'legacy_sufijo',
+        ];
+    }
+    return [
+        'marca' => '',
+        'estilo' => 'none',
+    ];
+}
+
+/**
+ * Aplica la marca de asterisco al encabezado de columna según su configuración.
+ */
+function formatearEncabezadoConAsterisco(string $colLabel, array $mapaAsteriscos): string {
+    $info = obtenerMarcaAsteriscoColumna($colLabel, $mapaAsteriscos);
+    if ($info['estilo'] === 'prefijo' && $info['marca'] !== '') {
+        $sinPrefijo = ltrim((string)preg_replace('/^\*+\s*/u', '', trim($colLabel)));
+        return $info['marca'] . ' ' . $sinPrefijo;
+    }
+    if ($info['estilo'] === 'legacy_sufijo' && !str_contains($colLabel, '*')) {
+        return $colLabel . ' *';
+    }
+    return $colLabel;
+}
+
+/**
+ * Aplica el prefijo de asterisco ('* ' o '** ') al valor de una celda si toda la columna está marcada.
+ */
+function formatearValorCeldaConAsterisco(string $valor, string $colLabel, array $mapaAsteriscos): string {
+    $info = obtenerMarcaAsteriscoColumna($colLabel, $mapaAsteriscos);
+    if ($info['estilo'] !== 'prefijo' || $info['marca'] === '') {
+        return $valor;
+    }
+    $trimmed = trim($valor);
+    if ($trimmed === '' || $trimmed === '—' || $trimmed === '-') {
+        return $valor;
+    }
+    $sinPrefijo = ltrim((string)preg_replace('/^\*+\s*/u', '', $trimmed));
+    if ($sinPrefijo === '') {
+        return $valor;
+    }
+    return $info['marca'] . ' ' . $sinPrefijo;
 }
 
 /**
@@ -3086,8 +3286,8 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         }
     }
 
-    $columnas = $schemaInfo['columns'] ?? $columnas;
-    if (empty($columnas) || count($columnas) <= 6) {
+    $columnas = !empty($schemaInfo['columns']) ? $schemaInfo['columns'] : $columnas;
+    if (empty($schemaInfo['columns']) && (empty($columnas) || count($columnas) <= 6)) {
         $descLower = mb_strtolower(($detalle['descripcion_ensayo'] ?? '') . ' ' . $archivoMd, 'UTF-8');
         if (strpos($descLower, 'concreto') !== false || strpos($descLower, 'cilindro') !== false || strpos($descLower, 'compresi') !== false) {
             $columnas = [
@@ -3214,8 +3414,8 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         'Humedad Sitio (% P/P)' => 'ASTM D6938 / D2216',
         'Compactación ((%) (P/P))' => 'ASTM D6938-23',
         'Compactación (% P/P)' => 'ASTM D6938-23',
-        'Espesor (cm)' => 'In Situ',
-        'Profundidad (cm)' => 'In Situ',
+        'Espesor (cm)' => '',
+        'Profundidad (cm)' => '',
         'Área (in²)' => 'ASTM C39/C39M-26',
         'Área (cm²)' => 'ASTM C39/C39M-26',
         'Reven. (in)' => 'ASTM C143/C143M-26b',
@@ -3223,7 +3423,7 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         'Temp. (°C)' => 'ASTM C1064/C1064M-23',
         'Carga (lb)' => 'ASTM C39/C39M-26',
         'Carga (kg)' => 'ASTM C39/C39M-26',
-        'Peso Volumétrico (kg/m³)' => 'ASTM C29/C29M-23',
+        'Peso Volumétrico (kg/m³)' => 'ASTM C39/C39M-26',
         'Diseño de concreto (lb/in²)' => '',
         'R. Compresión (lb/in²)' => 'ASTM C39/C39M-26',
         'R. Compresión (kg/cm²)' => 'ASTM C39/C39M-26',
@@ -3240,43 +3440,48 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
     $fontSizeTh = (count($columnas) >= 12) ? '6.6px' : '7.6px';
     $fontSizeMetodo = (count($columnas) >= 12) ? '5.6px' : '6.6px';
 
-    // Fila 1: Encabezado superior con Métodos de Ensayo oficiales (ASTM)
-    $trMetodos = '<tr class="tr-metodos">';
-    $trMetodos .= '<th rowspan="2" style="width: 18px; border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . ';">#</th>';
-
-    $hasSampleCols = count($columnas) >= 2 && (stripos($columnas[0], 'código') !== false || stripos($columnas[0], 'codigo') !== false || stripos($columnas[0], 'lab') !== false);
-    $startColIdx = $hasSampleCols ? 2 : 1;
-    $spanMetodo = $hasSampleCols ? 2 : 1;
-
-    $trMetodos .= '<th colspan="' . $spanMetodo . '" style="border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; white-space: normal; word-wrap: break-word;">Método de ensayo</th>';
-
-    for ($ci = $startColIdx; $ci < count($columnas); $ci++) {
-        $cCol = $columnas[$ci];
-        $cColLabel = (stripos($cCol, 'P.V.S') !== false || stripos($cCol, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $cCol) : $cCol;
-        $cMetodo = $colMethods[$cCol] ?? ($colMethods[$cColLabel] ?? '');
-        $trMetodos .= '<th style="border: 1px solid #000; background: transparent; padding: 2.5px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeMetodo . '; white-space: normal; word-wrap: break-word; line-height: 1.1;">' . htmlspecialchars($cMetodo, ENT_QUOTES, 'UTF-8') . '</th>';
-    }
-    $trMetodos .= '</tr>';
-
-    // 2.18: Asteriscos por columna o valor
-    $columnasAsteriscoNorm = [];
-    foreach (($metaOficial['columnas_asterisco'] ?? []) as $cAst) {
-        $normAst = normalizarTextoClavePHP((string)$cAst);
-        if ($normAst !== '') {
-            $columnasAsteriscoNorm[$normAst] = true;
+    // Detectar si el formato ya incluye "Método de ensayo" como columna propia (ej. Granulometrías PE-06 / PE-16)
+    $tieneColumnaMetodoIntegradaPdf = false;
+    foreach ($columnas as $colChkPdf) {
+        if (stripos(normalizarTextoClavePHP((string)$colChkPdf), 'metododeensayo') !== false) {
+            $tieneColumnaMetodoIntegradaPdf = true;
+            break;
         }
     }
+
+    // Fila 1: Encabezado superior con Métodos de Ensayo oficiales (ASTM), sin columna extra #
+    $trMetodos = '';
+    if (!$tieneColumnaMetodoIntegradaPdf) {
+        $trMetodos = '<tr class="tr-metodos">';
+        $hasSampleCols = count($columnas) >= 2 && (stripos($columnas[0], 'código') !== false || stripos($columnas[0], 'codigo') !== false || stripos($columnas[0], 'lab') !== false);
+        $startColIdx = $hasSampleCols ? 2 : 1;
+        $spanMetodo = $hasSampleCols ? 2 : 1;
+
+        $trMetodos .= '<th colspan="' . $spanMetodo . '" style="border: 1px solid #000; background: transparent; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; white-space: normal; word-wrap: break-word;">Método de ensayo</th>';
+
+        for ($ci = $startColIdx; $ci < count($columnas); $ci++) {
+            $cCol = $columnas[$ci];
+            $cColLabel = (stripos($cCol, 'P.V.S') !== false || stripos($cCol, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $cCol) : $cCol;
+            $cMetodo = $colMethods[$cCol] ?? ($colMethods[$cColLabel] ?? '');
+            $trMetodos .= '<th style="border: 1px solid #000; background: transparent; padding: 2.5px 2px; text-align: center; vertical-align: middle; font-weight: normal; font-size: ' . $fontSizeMetodo . '; white-space: normal; word-wrap: break-word; line-height: 1.1;">' . htmlspecialchars($cMetodo, ENT_QUOTES, 'UTF-8') . '</th>';
+        }
+        $trMetodos .= '</tr>';
+    }
+
+    // 2.18: Asteriscos por columna (* o **) o por valor
+    $mapaAsteriscosPdf = resolverMapaAsteriscosColumnas($metaOficial);
     $tieneAsteriscoSimple = false;
 
     // Fila 2: Nombres oficiales de las Columnas de resultados
     $trColumnas = '<tr class="tr-columnas">';
     foreach ($columnas as $col) {
-        $colLabel = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
-        $colNormCheck = normalizarTextoClavePHP($colLabel);
-        if (isset($columnasAsteriscoNorm[$colNormCheck]) && !str_contains($colLabel, '*')) {
-            $colLabel .= ' *';
+        $colLabelBase = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
+        $marcaInfoPdf = obtenerMarcaAsteriscoColumna($colLabelBase, $mapaAsteriscosPdf);
+        if ($marcaInfoPdf['marca'] === '*') {
             $tieneAsteriscoSimple = true;
-        } elseif (str_starts_with(trim($colLabel), '*') && !str_starts_with(trim($colLabel), '**')) {
+        }
+        $colLabel = formatearEncabezadoConAsterisco($colLabelBase, $mapaAsteriscosPdf);
+        if (str_starts_with(trim($colLabel), '*') && !str_starts_with(trim($colLabel), '**')) {
             $tieneAsteriscoSimple = true;
         }
         $trColumnas .= '<th style="border: 1px solid #000; background: transparent; padding: 3.5px 2.5px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTh . '; line-height: 1.15; white-space: normal; word-wrap: break-word;">' . htmlspecialchars($colLabel, ENT_QUOTES, 'UTF-8') . '</th>';
@@ -3301,20 +3506,19 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         }
     }
 
-    $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf): string {
+    $construirTbodyPdf = static function (array $filasPagina, int $offsetInicio) use ($columnas, $schemaInfo, $fontSizeTd, $versionEfectivaPdf, $mapaAsteriscosPdf): string {
         $htmlTrs = '';
         if (!empty($filasPagina)) {
-            $numFila = $offsetInicio;
             foreach ($filasPagina as $fila) {
-                $numFila++;
                 $htmlTrs .= '<tr>';
-                $htmlTrs .= '<td style="border: 1px solid #000; padding: 3px 2px; text-align: center; vertical-align: middle; font-weight: bold; font-size: ' . $fontSizeTd . ';">' . $numFila . '</td>';
                 foreach ($columnas as $col) {
                     $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
                     $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
                     if ($isCode && $versionEfectivaPdf > 1 && trim((string)$val) !== '') {
                         $val = formatearCodigoMuestraVersionado((string)$val, $versionEfectivaPdf);
                     }
+                    $colLabelCell = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
+                    $val = formatearValorCeldaConAsterisco((string)$val, $colLabelCell, $mapaAsteriscosPdf);
                     $align = 'center';
                     $fontW = $isCode ? 'bold' : 'normal';
                     $htmlTrs .= '<td style="border: 1px solid #000; padding: 3px 2.5px; font-size: ' . $fontSizeTd . '; text-align: ' . $align . '; vertical-align: middle; font-weight: ' . $fontW . '; white-space: normal; word-wrap: break-word; line-height: 1.18;">' . htmlspecialchars((string)$val, ENT_QUOTES, 'UTF-8') . '</td>';
@@ -3324,7 +3528,6 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         } else {
             for ($k = 1; $k <= 4; $k++) {
                 $htmlTrs .= '<tr>';
-                $htmlTrs .= '<td style="border: 1px solid #000; padding: 2.5px 2px; text-align: center;">' . $k . '</td>';
                 foreach ($columnas as $col) {
                     $htmlTrs .= '<td style="border: 1px solid #000; padding: 2.5px 3px; text-align: center; color: #777;">&mdash;</td>';
                 }
@@ -3354,12 +3557,24 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
         }
     }
 
+    $esFormatoAcreditadoPdf = (!$sinLogoAcreditacion && !empty($metaOficial['logo_acreditacion']));
+    $yaTieneNotaAsteriscoPdf = false;
+    $yaTieneNotaGraficaPdf = false;
+    foreach ($notasOficiales as $nExPdf) {
+        if (stripos((string)$nExPdf, 'fuera del alcance de acreditación') !== false || stripos((string)$nExPdf, 'marcados con *') !== false) {
+            $yaTieneNotaAsteriscoPdf = true;
+        }
+        if (stripos((string)$nExPdf, 'gráfica de comparación') !== false) {
+            $yaTieneNotaGraficaPdf = true;
+        }
+    }
+
     // 2.18 / PT-13 Ver. 5 Rev. 2: Leyenda automática de asterisco (*)
-    if ($tieneAsteriscoSimple) {
-        $notasOficiales[] = '* Los resultados de ensayos marcados con * se basan en actividades de ensayo fuera del alcance de acreditación.';
+    if (($esFormatoAcreditadoPdf || $tieneAsteriscoSimple) && !$yaTieneNotaAsteriscoPdf) {
+        $notasOficiales[] = 'Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación';
     }
     // CYCSA-PT-13 Ver. 5 Rev. 2 Sec. 5.3 a: Nota obligatoria de No Declaración de Conformidad en Granulometría
-    if (stripos($archivoMd . ' ' . ($metaOficial['ensayo_realizado'] ?? ''), 'granulometr') !== false) {
+    if (stripos($archivoMd . ' ' . ($metaOficial['ensayo_realizado'] ?? ''), 'granulometr') !== false && !$yaTieneNotaGraficaPdf) {
         $notasOficiales[] = 'Nota: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.';
     }
     // CYCSA-PT-13 Ver. 5 Rev. 2 Sec. 5.2.1 c (Rev. 44): Identificación de laboratorio externo
@@ -3390,20 +3605,33 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
 
     $bgCss = !empty($bgBase64) ? 'background-image: url("data:image/jpeg;base64,' . $bgBase64 . '"); background-size: ' . $pageSizeMm . '; background-repeat: no-repeat;' : '';
 
+    $esVerticalPdf = ($orientacion === 'vertical');
+    $marginLeftPdf = $esVerticalPdf ? '7.2mm' : '9mm';
+    $marginRightPdf = $esVerticalPdf ? '7.2mm' : '9.5mm';
+    $colorBarraAzulPdf = $esVerticalPdf ? '#243f84' : '#263f81';
+    $topBarraAzulPdf = $sinLogo ? '30.5mm' : ($esVerticalPdf ? '41.2mm' : '40.5mm');
+    $alturaBarraAzulPdf = $esVerticalPdf ? '1.65mm' : '1.8mm';
+    $topZonaCabeceraPdf = $sinLogo ? '6mm' : '12mm';
+
     $notasHtml = '';
     if (!empty($notasOficiales)) {
         $notasHtml .= '<div class="notas-normativas">';
         foreach ($notasOficiales as $nota) {
-            $notasHtml .= '<div class="nota-linea">' . htmlspecialchars($nota, ENT_QUOTES, 'UTF-8') . '</div>';
+            $notaStrPdf = (string)$nota;
+            if (stripos($notaStrPdf, 'fuera del alcance de acreditación') !== false && stripos($notaStrPdf, 'marcados con *') !== false) {
+                $textoSinPrefijo = htmlspecialchars((string)preg_replace('/^\s*(?:Nota\s*:\s*|\*\s*)/iu', '', $notaStrPdf), ENT_QUOTES, 'UTF-8');
+                $notasHtml .= '<div class="nota-linea">Nota: <strong>' . $textoSinPrefijo . '</strong></div>';
+            } else {
+                $notasHtml .= '<div class="nota-linea">' . htmlspecialchars($notaStrPdf, ENT_QUOTES, 'UTF-8') . '</div>';
+            }
         }
         $notasHtml .= '</div>';
     }
     $disclaimerEsc = htmlspecialchars($disclaimerOficial, ENT_QUOTES, 'UTF-8');
 
     $logoAcredHtml = '';
-    $esFormatoAcreditadoPdf = (!$sinLogoAcreditacion && !empty($metaOficial['logo_acreditacion']));
-    $leftZonaCabecera = $sinLogo ? '8mm' : ($esFormatoAcreditadoPdf ? '46mm' : '47mm');
-    $rightZonaCabecera = '8mm';
+    $leftZonaCabecera = $sinLogo ? $marginLeftPdf : '46mm';
+    $rightZonaCabecera = $sinLogo ? $marginRightPdf : '46mm';
     if ($esFormatoAcreditadoPdf) {
         $urlAcred = $metaOficial['logo_acreditacion'];
         $cleanPath = preg_replace('#^/Cycsa/publico/#', '', $urlAcred);
@@ -3414,46 +3642,26 @@ function generarMatrizTecnicaPDF(array $detalle, array $muestrasSeteadas = [], a
             $extImg = strtolower(pathinfo($rutaAcredAbs, PATHINFO_EXTENSION));
             $mimeImg = ($extImg === 'svg') ? 'image/svg+xml' : (($extImg === 'png') ? 'image/png' : (($extImg === 'webp') ? 'image/webp' : 'image/jpeg'));
             $base64Acred = 'data:' . $mimeImg . ';base64,' . base64_encode((string)file_get_contents($rutaAcredAbs));
-            // Posición oficial de los 11 formatos acreditados PJLA #134013: esquina superior derecha
-            $logoAcredHtml = '<div style="position: absolute; top: 3mm; right: 12mm; height: 22mm; width: 34mm; text-align: right;"><img src="' . $base64Acred . '" style="max-height: 21mm; max-width: 34mm; object-fit: contain;"></div>';
-            $rightZonaCabecera = '48mm';
+            // Posición oficial de los formatos acreditados PJLA #134013: esquina superior derecha arriba de la barra azul
+            $logoAcredHtml = '<div style="position: absolute; top: 5.5mm; right: ' . $marginRightPdf . '; height: 32mm; width: 38mm; text-align: right;"><img src="' . $base64Acred . '" style="max-height: 31mm; max-width: 37mm;"></div>';
         } else {
             $esFormatoAcreditadoPdf = false;
-            $leftZonaCabecera = $sinLogo ? '8mm' : '47mm';
         }
     }
 
-    if ($esFormatoAcreditadoPdf) {
-        $cabeceraHtml = <<<CAB_ACRED
-    <table style="width: 100%; height: 20mm; border-collapse: collapse;">
+    // Encabezado Oficial UNIFICADO (idéntico para formatos acreditados y no acreditados; el sello PJLA aparece en esquina superior derecha solo cuando es acreditado)
+    $cabeceraHtml = <<<CAB_OFICIAL
+    <table style="width: 100%; height: 24mm; border-collapse: collapse;">
         <tr>
             <td style="text-align: center; vertical-align: middle;">
-                <div style="font-size: 13.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: #000000;">{$tituloInforme}</div>
-                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11px; font-weight: 700; color: #000000; letter-spacing: 0.3px; margin-top: 2px;">{$codigoInformeConsecutivo}</div>
-                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 8px; font-weight: 600; color: #1f2937; margin-top: 2px;">{$codigoFormatoOficial}</div>
+                <div style="font-size: 13px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.4px; color: #000000; font-family: Arial, Helvetica, sans-serif;">{$tituloInforme}</div>
+                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11px; font-weight: 600; color: #000000; letter-spacing: 0.3px; margin-top: 2px;">{$codigoInformeConsecutivo}</div>
+                <div style="font-family: Arial, Helvetica, sans-serif; font-size: 8px; font-weight: normal; color: #000000; margin-top: 2px;">{$codigoFormatoOficial}</div>
                 {$bannerSustituyeHtml}
             </td>
         </tr>
     </table>
-CAB_ACRED;
-    } else {
-        // Formato clásico anterior (No Acreditado): sin sello PJLA, consecutivo azul y recuadro de código a la derecha
-        $cabeceraHtml = <<<CAB_CLASICO
-    <table style="width: 100%; height: 20mm; border-collapse: collapse;">
-        <tr>
-            <td style="width: 72%; text-align: center; vertical-align: middle;">
-                <div style="font-size: 13.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #000000;">{$tituloInforme}</div>
-                <div style="font-family: monospace; font-size: 11px; font-weight: bold; color: #103487; letter-spacing: 0.5px; margin-top: 2px;">{$codigoInformeConsecutivo}</div>
-                {$bannerSustituyeHtml}
-            </td>
-            <td style="width: 28%; text-align: right; vertical-align: middle;">
-                <div style="border: 1.5px solid #000000; padding: 3px 7px; font-weight: bold; font-size: 9.5px; display: inline-block; font-family: monospace; color: #000000;">{$codigoFormatoOficial}</div>
-                <div style="font-size: 7.5px; font-weight: bold; color: #333333; margin-top: 2px;">ISO/IEC 17025:2017</div>
-            </td>
-        </tr>
-    </table>
-CAB_CLASICO;
-    }
+CAB_OFICIAL;
 
     // Firmas dinámicas oficiales: Izquierda = Revisado por, Derecha = Aprobado por (capturado directo del usuario)
     $revisionData = isset($decMatriz['revision']) && is_array($decMatriz['revision']) ? $decMatriz['revision'] : [];
@@ -3470,13 +3678,12 @@ CAB_CLASICO;
     }
 
     // La barra inferior del membrete oficial inicia en 28.7mm (horizontal) / 27.94mm (vertical);
-    // ubicamos las firmas limpiamente arriba (31mm) aprovechando mejor el área útil de la hoja.
-    $zonaFirmasBottom = '31mm';
-    $zonaCuerpoBottomAjustado = ($orientacion === 'vertical') ? '48mm' : '47mm';
-    $topZonaCuerpoPdf = $sinLogo ? '24mm' : '25mm';
-    $metaWidthConLogoMm = ($orientacion === 'vertical') ? '161mm' : '225mm';
-    $metaOffsetLeftCss = $sinLogo ? 'width: 100%; margin-left: 0;' : "width: {$metaWidthConLogoMm}; margin-left: 38mm;";
-    $marginBottomContMetaPdf = $sinLogo ? '5px' : '15px';
+    // ubicamos las firmas limpiamente arriba (29.5mm / 29mm) sin línea negra superior, tal como en los formatos oficiales.
+    $zonaFirmasBottom = $esVerticalPdf ? '29mm' : '29.5mm';
+    $zonaCuerpoBottomAjustado = $esVerticalPdf ? '45mm' : '43mm';
+    $topZonaCuerpoPdf = $sinLogo ? '35mm' : ($esVerticalPdf ? '45.5mm' : '45mm');
+    $metaOffsetLeftCss = 'width: 100%; margin-left: 0;';
+    $marginBottomContMetaPdf = '8px';
 
     $firmasHtml = <<<FIRMAS
 <div class="zona-firmas-pie">
@@ -3484,19 +3691,19 @@ CAB_CLASICO;
         <tr>
             <td style="width: 50%; text-align: left; vertical-align: top; padding: 0;">
                 <div style="display: inline-block; width: 225px; text-align: center;">
-                    <div style="height: 28px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$revisadoMostrarPdf}</div>
-                        <div style="color: #333; font-size: 7.5px;">{$revisadoCargoPdf}</div>
+                    <div style="height: 24px;"></div>
+                    <div style="padding-top: 2px;">
+                        <div style="font-weight: bold; font-size: 8.5px; color: #000000;">{$revisadoMostrarPdf}</div>
+                        <div style="color: #000000; font-size: 7.5px;">{$revisadoCargoPdf}</div>
                     </div>
                 </div>
             </td>
             <td style="width: 50%; text-align: right; vertical-align: top; padding: 0;">
                 <div style="display: inline-block; width: 225px; text-align: center;">
-                    <div style="height: 28px;"></div>
-                    <div style="border-top: 1px solid #000; padding-top: 3px;">
-                        <div style="font-weight: bold; font-size: 8.5px;">{$aprobadoMostrarPdf}</div>
-                        <div style="color: #333; font-size: 7.5px;">{$aprobadoCargoPdf}</div>
+                    <div style="height: 24px;"></div>
+                    <div style="padding-top: 2px;">
+                        <div style="font-weight: bold; font-size: 8.5px; color: #000000;">{$aprobadoMostrarPdf}</div>
+                        <div style="color: #000000; font-size: 7.5px;">{$aprobadoCargoPdf}</div>
                     </div>
                 </div>
             </td>
@@ -3505,7 +3712,6 @@ CAB_CLASICO;
 </div>
 FIRMAS;
 
-    $esVerticalPdf = ($orientacion === 'vertical');
     $pdfW = $esVerticalPdf ? '215.9mm' : '279.4mm';
     $pdfH = $esVerticalPdf ? '279.0mm' : '215.5mm';
     $paginasPdf = paginarFilasInformeOficial($resultados, $esVerticalPdf, count($notasOficiales));
@@ -3556,7 +3762,7 @@ FIRMAS;
         </tr>
         <tr>
             <td class="lbl-col">Método de muestreo:</td>
-            <td class="val-col" style="font-weight: bold; font-family: monospace;">{$metodoMuestreo}</td>
+            <td class="val-col">{$metodoMuestreo}</td>
         </tr>
         {$aditivosCabeceraHtml}
     </table>
@@ -3602,6 +3808,7 @@ META_PDF;
     <div class="zona-cabecera">
         {$cabeceraHtml}
     </div>
+    <div class="linea-azul-superior"></div>
     <div class="zona-cuerpo" style="bottom: {$bottomCuerpoPag};">
         {$cabeceraMetaPag}
         <table class="matriz-tbl">
@@ -3644,29 +3851,37 @@ PAG_PDF;
     }
     .zona-cabecera {
         position: absolute;
-        top: 3mm;
+        top: {$topZonaCabeceraPdf};
         left: {$leftZonaCabecera};
         right: {$rightZonaCabecera};
-        height: 21mm;
+        height: 24mm;
+    }
+    .linea-azul-superior {
+        position: absolute;
+        top: {$topBarraAzulPdf};
+        left: {$marginLeftPdf};
+        right: {$marginRightPdf};
+        height: {$alturaBarraAzulPdf};
+        background-color: {$colorBarraAzulPdf};
     }
     .zona-cuerpo {
         position: absolute;
         top: {$topZonaCuerpoPdf};
-        left: 8mm;
-        right: 8mm;
+        left: {$marginLeftPdf};
+        right: {$marginRightPdf};
         bottom: {$zonaCuerpoBottomAjustado};
     }
     .zona-firmas-pie {
         position: absolute;
         bottom: {$zonaFirmasBottom};
-        left: 8mm;
-        right: 8mm;
+        left: {$marginLeftPdf};
+        right: {$marginRightPdf};
     }
     table.meta-informe-tbl {
         {$metaOffsetLeftCss}
         border-collapse: collapse;
         font-size: 7.8px;
-        margin-bottom: 5px;
+        margin-bottom: 8px;
     }
     table.meta-informe-tbl td {
         padding: 1.3px 3px;
@@ -3704,10 +3919,10 @@ PAG_PDF;
         line-height: 1.2;
     }
     .disclaimer-normativo {
-        font-style: italic;
-        color: #222222;
+        font-style: normal;
+        color: #000000;
         text-align: justify;
-        margin-bottom: 1.5px;
+        margin-bottom: 2px;
     }
     .notas-normativas {
         color: #000000;
@@ -3741,10 +3956,10 @@ PAG_PDF;
         margin-top: 2px;
     }
     table.firmas-tbl td {
-        width: 33.33%;
+        width: 50%;
         text-align: center;
         vertical-align: top;
-        padding: 0 10px;
+        padding: 0;
     }
 </style>
 </head>
@@ -3758,7 +3973,7 @@ HTML;
     $dompdf->setPaper($esVerticalPdf ? [0, 0, 612.0, 792.0] : [0, 0, 792.0, 612.0], $esVerticalPdf ? 'portrait' : 'landscape');
     $dompdf->render();
 
-    agregarNumeracionPaginasDompdf($dompdf, 'Página {PAGE_NUM} de {PAGE_COUNT}', 22, 40, 8.5, [0.06, 0.20, 0.53], true);
+    agregarNumeracionPaginasDompdf($dompdf, 'Página {PAGE_NUM} de {PAGE_COUNT}', $esVerticalPdf ? 20 : 24, $esVerticalPdf ? 18 : 38, 7.5, [0.0, 0.0, 0.0], true);
 
     return $dompdf->output();
 }
@@ -4267,7 +4482,13 @@ function generarCotizacionCompletaPDF(array $cotizacion, array $detalles): strin
     $pdfSalida = $dompdf->output();
 
     if ($tienePdfAdjuntoParaFusionar) {
-        $pdfSalida = fusionarPdfConAdjunto($pdfSalida, $rutaPdfAdjuntoFusionar);
+        $pdfFusionado = fusionarPdfConAdjunto($pdfSalida, $rutaPdfAdjuntoFusionar);
+        if ($pdfFusionado !== $pdfSalida) {
+            $pdfSalida = $pdfFusionado;
+        } else {
+            agregarNumeracionPaginasDompdf($dompdf, 'Página {PAGE_NUM} de {PAGE_COUNT}', 20, 34, 8.0, [0.12, 0.22, 0.39], true);
+            $pdfSalida = $dompdf->output();
+        }
     }
 
     return $pdfSalida;
@@ -5544,9 +5765,19 @@ function formatearCodigoMuestraVersionado(string $codigoMuestra, int $versionDoc
  * @param array<int, mixed> $filas
  * @return array<int, mixed>
  */
-function aplicarVersionadoACodigosMuestrasFilas(array $filas, int $versionDocumento): array {
+function aplicarVersionadoACodigosMuestrasFilas(array $filas, int $versionDocumento, ?array $codigosAfectados = null): array {
     if ($versionDocumento <= 1) {
         return $filas;
+    }
+    $filtroSet = null;
+    if (is_array($codigosAfectados) && $codigosAfectados !== []) {
+        $filtroSet = [];
+        foreach ($codigosAfectados as $ca) {
+            $base = strtoupper(normalizarCodigoMuestraBasePHP((string)$ca));
+            if ($base !== '') {
+                $filtroSet[$base] = true;
+            }
+        }
     }
     $clavesCodigo = ['Código laboratorio', 'Codigo laboratorio', 'Codigo Lab', 'codigo_lab', 'codigo_muestra'];
     foreach ($filas as &$fila) {
@@ -5555,6 +5786,12 @@ function aplicarVersionadoACodigosMuestrasFilas(array $filas, int $versionDocume
         }
         foreach ($clavesCodigo as $k) {
             if (isset($fila[$k]) && is_string($fila[$k]) && trim($fila[$k]) !== '') {
+                if ($filtroSet !== null) {
+                    $baseActual = strtoupper(normalizarCodigoMuestraBasePHP($fila[$k]));
+                    if (!isset($filtroSet[$baseActual])) {
+                        continue;
+                    }
+                }
                 $fila[$k] = formatearCodigoMuestraVersionado($fila[$k], $versionDocumento);
             }
         }
@@ -6690,7 +6927,10 @@ function sincronizarRoturasConMatriz(PDO $db, int $idHoja, int $idDetalle, array
 
     $stmtCd = $db->prepare("SELECT resultados_json FROM cotizacion_detalles WHERE id = :id");
     $stmtCd->execute(['id' => $idDetalle]);
-    $rawJson = $stmtCd->fetchColumn();
+    $rawJsonCd = $stmtCd->fetchColumn();
+    $rawJson = function_exists('obtenerResultadosJsonMatriz')
+        ? obtenerResultadosJsonMatriz($db, $idDetalle, $idHoja, is_string($rawJsonCd) ? $rawJsonCd : null)
+        : (is_string($rawJsonCd) ? $rawJsonCd : null);
     if (empty($rawJson)) {
         return 0;
     }
@@ -6772,8 +7012,13 @@ function sincronizarRoturasConMatriz(PDO $db, int $idHoja, int $idDetalle, array
 
     if ($actualizadas > 0) {
         $matrizData['filas'] = $filas;
-        $db->prepare("UPDATE cotizacion_detalles SET resultados_json = :json WHERE id = :id")
-           ->execute(['json' => json_encode($matrizData, JSON_UNESCAPED_UNICODE), 'id' => $idDetalle]);
+        $jsonSyncFinal = json_encode($matrizData, JSON_UNESCAPED_UNICODE);
+        if (function_exists('guardarResultadosJsonMatriz')) {
+            guardarResultadosJsonMatriz($db, 0, $idDetalle, $idHoja, (string)$jsonSyncFinal);
+        } else {
+            $db->prepare("UPDATE cotizacion_detalles SET resultados_json = :json WHERE id = :id")
+               ->execute(['json' => $jsonSyncFinal, 'id' => $idDetalle]);
+        }
     }
 
     return $actualizadas;
@@ -7990,6 +8235,45 @@ if (!function_exists('esLineaComercialServicioMensual')) {
     }
 }
 
+if (!function_exists('esDetalleCantidadIlimitada')) {
+    /**
+     * Determina si un producto/ensayo de `cotizacion_detalles` debe mostrarse con símbolo
+     * de infinito (∞) o con su cantidad numérica fija.
+     * - En modalidad puntual (no mensual y no incluido en anexo mensual): siempre numérico (false).
+     * - En servicio mensual:
+     *   - cantidad_ilimitada === 0 => cantidad fija ingresada por el usuario (false, mostrar dígito).
+     *   - cantidad_ilimitada === 1 => ilimitada (true, mostrar ∞).
+     *   - cantidad_ilimitada === null (registros legados) => ilimitada (true, mostrar ∞).
+     */
+    function esDetalleCantidadIlimitada(array $detalle, bool $esMensual = false): bool {
+        $esAnexoMens = !empty($detalle['es_incluido_anexo_mensual']) && (int)$detalle['es_incluido_anexo_mensual'] === 1;
+        if (!$esMensual && !$esAnexoMens) {
+            return false;
+        }
+        if (array_key_exists('cantidad_ilimitada', $detalle) && $detalle['cantidad_ilimitada'] !== null && $detalle['cantidad_ilimitada'] !== '') {
+            return (int)$detalle['cantidad_ilimitada'] === 1;
+        }
+        if (isset($detalle['cantidad']) && is_numeric($detalle['cantidad']) && (float)$detalle['cantidad'] > 1.0001) {
+            return false;
+        }
+        return true;
+    }
+}
+
+if (!function_exists('formatearCantidadDetalleLimpia')) {
+    /**
+     * Formatea una cantidad numérica de producto/ensayo sin ceros decimales innecesarios
+     * (ej. 5.00 -> "5", 12.50 -> "12.5").
+     */
+    function formatearCantidadDetalleLimpia(mixed $cantidad): string {
+        $val = (float)($cantidad ?? 1);
+        if (abs($val - round($val)) < 0.0001) {
+            return number_format(round($val), 0, '.', '');
+        }
+        return rtrim(rtrim(number_format($val, 2, '.', ''), '0'), '.');
+    }
+}
+
 if (!function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
     /**
      * Filtra un listado de detalles/ensayos de cotización para uso OPERATIVO (O/S, RT-FM-13, RT-FM-60,
@@ -8059,9 +8343,7 @@ if (!function_exists('verificarAprobacionCompletaParaInformes')) {
             ];
         }
 
-        if (class_exists(\Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::class)) {
-            \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
-        }
+        // DDL desacoplado de peticiones web (BAS-04): las migraciones corren vía CLI / /migraciones.
 
         $stmtH = $db->prepare("SELECT * FROM hojas_solicitud WHERE id = :id LIMIT 1");
         $stmtH->execute(['id' => $idHoja]);

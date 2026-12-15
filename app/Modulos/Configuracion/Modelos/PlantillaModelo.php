@@ -886,6 +886,21 @@ class PlantillaModelo {
      * Obtiene los renglones detallados de una Hoja de Solicitud con sus plantillas y versiones.
      */
     public function obtenerDetallesPorHoja(int $idHoja): array {
+        $tieneHcJoin = false;
+        try {
+            $chkHc = $this->db->query("SHOW COLUMNS FROM hojas_solicitud_detalles LIKE 'id_hoja_campo'");
+            $tieneHcJoin = (bool)($chkHc && $chkHc->fetch(PDO::FETCH_ASSOC));
+        } catch (\Throwable $e) {
+            $tieneHcJoin = false;
+        }
+
+        $selHc = $tieneHcJoin
+            ? ", hc.codigo_formato AS hoja_campo_codigo_formato, hc.numero AS hoja_campo_numero, hc.estado AS hoja_campo_estado"
+            : "";
+        $joinHc = $tieneHcJoin
+            ? " LEFT JOIN hojas_campo hc ON hsd.id_hoja_campo = hc.id "
+            : "";
+
         $sql = "SELECT hsd.*,
                        pr.ensayo_servicio,
                        pr.nombre_comercial AS ensayo_nombre_comercial,
@@ -899,11 +914,12 @@ class PlantillaModelo {
                        p.sello_acreditacion_url,
                        p.cliente_id AS plantilla_cliente_id,
                        pv.version AS version_congelada,
-                       pv.hash_integridad
+                       pv.hash_integridad{$selHc}
                 FROM hojas_solicitud_detalles hsd
                 LEFT JOIN productos pr ON hsd.ensayo_id = pr.id
                 LEFT JOIN plantillas p ON hsd.plantilla_id = p.id
                 LEFT JOIN plantilla_versiones pv ON hsd.plantilla_version_id = pv.id
+                {$joinHc}
                 WHERE hsd.id_hoja_solicitud = :hid
                 ORDER BY hsd.orden ASC, hsd.id ASC";
 

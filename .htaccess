@@ -2,7 +2,7 @@ DirectoryIndex index.php
 Options -Indexes
 
 # 🔒 Bloquear acceso a archivos sensibles y de configuración
-<FilesMatch "(^\.env|\.sql$|\.zip$|\.log$|\.git|composer\.(json|lock|phar)|package\.json|\.bat$)">
+<FilesMatch "(^\.env|\.sql$|\.zip$|\.log$|\.git|composer\.(json|lock|phar)|package\.json|\.bat$|\.md$|phpunit\.xml)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

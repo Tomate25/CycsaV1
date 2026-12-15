@@ -3,13 +3,15 @@
 use Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio;
 
 $tabActiva = $_GET['tab'] ?? 'bandeja';
-if (!in_array($tabActiva, ['bandeja', 'programadas'], true)) {
+if (!in_array($tabActiva, ['bandeja', 'programadas', 'devueltas'], true)) {
     $tabActiva = 'bandeja';
 }
 
 $muestras = $muestras ?? [];
 $rupturas = $rupturas ?? [];
 $lotesProximosLab = $lotesProximosLab ?? [];
+$informesDevueltosLab = $informesDevueltosLab ?? [];
+$cntDevueltasPendientesLab = (int)($cntDevueltasPendientesLab ?? 0);
 $conteosPeriodosLab = $conteosPeriodosLab ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
 $muestrasPorPeriodoLab = $muestrasPorPeriodoLab ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
 $periodoLabActivo = $periodoLabActivo ?? '7';
@@ -463,6 +465,64 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
         </div>
     </div>
 
+    <?php
+        $hcTec = $hojasCampoTecnico ?? [];
+        $hcDisp = (int)($hcTec['disponibles'] ?? 0);
+        $hcUsad = (int)($hcTec['utilizadas'] ?? 0);
+        $hcTecId = (int)($hcTec['id_tecnico'] ?? 0);
+        $hcTecNom = (string)($hcTec['tecnico_nombre'] ?? '');
+        $hcProx = $hcTec['proxima_hoja'] ?? null;
+        $hcTodosTecs = is_array($hcTec['todos_tecnicos'] ?? null) ? $hcTec['todos_tecnicos'] : [];
+        $hcPorFmt = is_array($hcTec['por_formato'] ?? null) ? $hcTec['por_formato'] : [];
+        $hcUrlActual = '/Cycsa/publico/laboratorio?tab=' . urlencode((string)$tabActiva);
+    ?>
+    <!-- Panel de Hojas de Campo Disponibles del Técnico en Laboratorio -->
+    <div id="panel-hojas-campo-tecnico-lab" style="background: <?= $hcDisp > 0 ? '#f0fdf4' : '#fffbeb' ?>; border: 1px solid <?= $hcDisp > 0 ? '#86efac' : '#fde68a' ?>; border-left: 4px solid <?= $hcDisp > 0 ? '#15803d' : '#d97706' ?>; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <div style="width: 40px; height: 40px; border-radius: 10px; background: <?= $hcDisp > 0 ? '#dcfce7' : '#fef3c7' ?>; color: <?= $hcDisp > 0 ? '#15803d' : '#b45309' ?>; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">
+                <i class="fa-solid fa-clipboard-list"></i>
+            </div>
+            <div>
+                <div style="font-size: 13px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span>Hojas de Campo Disponibles<?= $hcTecNom !== '' ? ' · ' . htmlspecialchars($hcTecNom, ENT_QUOTES, 'UTF-8') : '' ?></span>
+                    <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 800; background: <?= $hcDisp > 0 ? '#15803d' : '#d97706' ?>; color: #ffffff;">
+                        <?= $hcDisp ?> disponible<?= $hcDisp === 1 ? '' : 's' ?>
+                    </span>
+                    <span style="display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #e2e8f0; color: #334155;">
+                        <?= $hcUsad ?> utilizada<?= $hcUsad === 1 ? '' : 's' ?>
+                    </span>
+                    <?php if (!empty($hcProx)): ?>
+                        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #dbeafe; color: #1e40af; font-family: monospace;">
+                            Próxima: <?= htmlspecialchars((string)$hcProx['codigo_formato'], ENT_QUOTES, 'UTF-8') ?> #<?= (int)$hcProx['numero'] ?>
+                        </span>
+                    <?php endif; ?>
+                </div>
+                <div style="font-size: 12px; color: #475569; margin-top: 3px;">
+                    Se descuenta automáticamente <strong>1 hoja</strong> cada vez que terminas de ensayar un lote (sea de 1 o varias muestras).
+                    <?php if (!empty($hcPorFmt)): ?>
+                        <?php foreach ($hcPorFmt as $pfHc): if ((int)$pfHc['disponibles'] <= 0) continue; ?>
+                            &middot; <strong><?= htmlspecialchars((string)$pfHc['codigo_formato'], ENT_QUOTES, 'UTF-8') ?></strong>: <?= (int)$pfHc['disponibles'] ?> disp. (#<?= (int)$pfHc['min_disp'] ?>–#<?= (int)$pfHc['max_disp'] ?>)
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+        <?php if (!empty($hcTodosTecs)): ?>
+        <form method="POST" action="/Cycsa/publico/laboratorio/seleccionar-tecnico-hojas" style="display: flex; align-items: center; gap: 6px; margin: 0;">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="redirect_to" value="<?= htmlspecialchars($hcUrlActual, ENT_QUOTES, 'UTF-8') ?>">
+            <label for="sel_tec_hojas_lab" style="font-size: 11.5px; font-weight: 700; color: #334155; white-space: nowrap;">Técnico:</label>
+            <select id="sel_tec_hojas_lab" name="id_tecnico" onchange="this.form.submit()" style="font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; font-weight: 600;">
+                <?php foreach ($hcTodosTecs as $tHcOpt): ?>
+                    <option value="<?= (int)$tHcOpt['id'] ?>" <?= (int)$tHcOpt['id'] === $hcTecId ? 'selected' : '' ?>>
+                        <?= htmlspecialchars((string)$tHcOpt['nombre'], ENT_QUOTES, 'UTF-8') ?> (<?= (int)$tHcOpt['disponibles'] ?> disp.)
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </form>
+        <?php endif; ?>
+    </div>
+
     <!-- Mensajes Flash -->
     <?php if (!empty($exito)): ?>
         <div class="cy-note mb-3 d-flex align-items-center gap-2" role="status">
@@ -477,6 +537,18 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
         </div>
     <?php endif; ?>
 
+    <?php if ($cntDevueltasPendientesLab > 0 && $tabActiva !== 'devueltas'): ?>
+        <div style="background:#FEF2F2; border:1px solid #FCA5A5; border-left:4px solid #DC2626; border-radius:8px; padding:11px 16px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px; color:#991B1B;">
+            <div>
+                <i class="fa-solid fa-rotate-left me-1"></i>
+                <strong>Atención Laboratorio:</strong> Operaciones devolvió <strong><?= $cntDevueltasPendientesLab ?> informe(s)</strong> con muestras reabiertas que deben <strong>volverse a ensayar</strong> antes de reenviarlas a revisión.
+            </div>
+            <a href="?tab=devueltas" class="lab-btn lab-btn-sm" style="background:#DC2626; border-color:#DC2626; color:#FFFFFF;">
+                <i class="fa-solid fa-flask-vial"></i> Ver Devueltas para Re-ensayo (<?= $cntDevueltasPendientesLab ?>)
+            </a>
+        </div>
+    <?php endif; ?>
+
     <!-- Pestañas Principales -->
     <div class="lab-tabs-nav" role="tablist">
         <a href="?tab=bandeja" class="lab-tab-link <?= $tabActiva === 'bandeja' ? 'active' : '' ?>" role="tab" aria-selected="<?= $tabActiva === 'bandeja' ? 'true' : 'false' ?>">
@@ -486,8 +558,13 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
         </a>
         <a href="?tab=programadas&periodo=<?= urlencode((string)$periodoLabActivo) ?>" class="lab-tab-link <?= $tabActiva === 'programadas' ? 'active' : '' ?>" role="tab" aria-selected="<?= $tabActiva === 'programadas' ? 'true' : 'false' ?>">
             <i class="fa-solid fa-calendar-check"></i>
-            <span>2. Próximos Ensayos · Lotes FM-60</span>
+            <span>2. Próximos Ensayos · Por Fecha y RT-FM-60</span>
             <span class="lab-tab-count"><?= (int)($conteosPeriodosLab['todos'] ?? count($lotesProximosLab)) ?></span>
+        </a>
+        <a href="?tab=devueltas" class="lab-tab-link <?= $tabActiva === 'devueltas' ? 'active' : '' ?>" role="tab" aria-selected="<?= $tabActiva === 'devueltas' ? 'true' : 'false' ?>">
+            <i class="fa-solid fa-rotate-left"></i>
+            <span>3. Devueltas para Re-ensayo</span>
+            <span class="lab-tab-count" <?= $cntDevueltasPendientesLab > 0 ? 'style="background:#DC2626; color:#FFFFFF;"' : '' ?>><?= $cntDevueltasPendientesLab ?></span>
         </a>
     </div>
 
@@ -950,7 +1027,8 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <span class="cy-meta" style="font-weight: 600;">Organizar por:</span>
                     <div class="btn-group cy-seg" role="group" aria-label="Modo de agrupación de lotes" id="lab-prog-group-switch">
-                        <button type="button" class="btn is-active" data-group-mode="urgencia" onclick="cambiarModoAgrupacionLab('urgencia')">Urgencia</button>
+                        <button type="button" class="btn is-active" data-group-mode="fecha" onclick="cambiarModoAgrupacionLab('fecha')">Fecha (Mismo Día)</button>
+                        <button type="button" class="btn" data-group-mode="urgencia" onclick="cambiarModoAgrupacionLab('urgencia')">Urgencia</button>
                         <button type="button" class="btn" data-group-mode="hoja" onclick="cambiarModoAgrupacionLab('hoja')">Hoja RT-FM-60</button>
                         <button type="button" class="btn" data-group-mode="edad" onclick="cambiarModoAgrupacionLab('edad')">Edad</button>
                         <button type="button" class="btn" data-group-mode="lista" onclick="cambiarModoAgrupacionLab('lista')">Lista plana</button>
@@ -1051,6 +1129,102 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
             <?php endif; ?>
         </div>
 
+    <!-- =========================================================================
+         PESTAÑA 3: MUESTRAS E INFORMES DEVUELTOS POR OPERACIONES (RE-ENSAYO)
+         ========================================================================= -->
+    <?php elseif ($tabActiva === 'devueltas'): ?>
+        <div class="lab-card">
+            <div style="padding:14px 18px; border-bottom:1px solid var(--cy-border); background:#FEF2F2; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <div style="font-size:15px; font-weight:700; color:#991B1B;">
+                        <i class="fa-solid fa-rotate-left me-1"></i> Informes y Muestras Devueltas por Operaciones (Re-ensayo Obligatorio)
+                    </div>
+                    <div class="cy-meta" style="color:#7F1D1D;">
+                        Las muestras devueltas desde Operaciones fueron reabiertas automáticamente. Vuelva a ensayarlas en su lote y emita nuevamente el informe individual o consolidado para devolverlo a revisión.
+                    </div>
+                </div>
+                <span class="cy-pill cy-pill-danger"><?= $cntDevueltasPendientesLab ?> pendiente(s) de re-ensayo</span>
+            </div>
+
+            <?php if (empty($informesDevueltosLab)): ?>
+                <div style="padding:44px 20px; text-align:center; color:var(--cy-muted);">
+                    <i class="fa-solid fa-circle-check" style="font-size:28px; color:#15803D; display:block; margin-bottom:10px;"></i>
+                    <strong>No hay muestras ni informes devueltos pendientes de re-ensayo.</strong>
+                </div>
+            <?php else: ?>
+                <div style="overflow-x:auto;">
+                    <table class="lab-table">
+                        <thead>
+                            <tr>
+                                <th>Informe Devuelto</th>
+                                <th>Hoja RT-FM-60 · Ensayo</th>
+                                <th>Muestras a Re-ensayar</th>
+                                <th>Observación de Operaciones</th>
+                                <th>Estado Re-ensayo</th>
+                                <th style="text-align:right;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($informesDevueltosLab as $infDev):
+                                $reqRe = !empty($infDev['requiere_reensayo']);
+                                $idHojaDev = (int)($infDev['id_hoja'] ?? 0);
+                                $idDetDev = (int)($infDev['id_detalle_cotizacion'] ?? 0);
+                                $urlReensayo = '/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . $idHojaDev
+                                    . ($idDetDev > 0 ? '&id_detalle=' . $idDetDev : '')
+                                    . '&todos=1';
+                                $codsDevList = is_array($infDev['codigos_devueltos'] ?? null) ? $infDev['codigos_devueltos'] : [];
+                            ?>
+                            <tr class="lab-row-main <?= $reqRe ? 'is-vencida' : '' ?>">
+                                <td style="white-space:nowrap;">
+                                    <div style="font-family:ui-monospace,monospace; font-weight:700; color:#991B1B;">
+                                        <?= htmlspecialchars((string)$infDev['numero'], ENT_QUOTES, 'UTF-8') ?>
+                                    </div>
+                                    <div class="cy-meta">
+                                        <?= (($infDev['tipo'] ?? '') === 'consolidado') ? 'Consolidado' : 'Individual / Parcial' ?> · v<?= (int)($infDev['version'] ?? 1) ?>
+                                    </div>
+                                    <?php if (!empty($infDev['fecha_revision'])): ?>
+                                        <div class="cy-meta"><?= htmlspecialchars(date('d/m/Y H:i', strtotime((string)$infDev['fecha_revision'])), ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <div style="font-family:ui-monospace,monospace; font-weight:700; color:var(--cy-brand);">
+                                        RT-FM-60 · Reg. <?= htmlspecialchars((string)($infDev['hoja_numero_registro'] ?: ('#' . $idHojaDev)), ENT_QUOTES, 'UTF-8') ?>
+                                    </div>
+                                    <div style="font-weight:600; font-size:13px;"><?= htmlspecialchars((string)($infDev['nombre_ensayo'] ?? 'Ensayo de Laboratorio'), ENT_QUOTES, 'UTF-8') ?></div>
+                                </td>
+                                <td>
+                                    <div class="lab-codigos-box" style="margin-top:0;">
+                                        <?php foreach ($codsDevList as $cD): ?>
+                                            <span class="lab-codigo-chip" style="background:#FEE2E2; color:#991B1B; border-color:#FCA5A5;"><?= htmlspecialchars((string)$cD, ENT_QUOTES, 'UTF-8') ?></span>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </td>
+                                <td style="max-width:340px; font-size:13px; color:#991B1B;">
+                                    <strong><?= htmlspecialchars((string)($infDev['motivo_devolucion'] ?: 'Observación registrada por Operaciones.'), ENT_QUOTES, 'UTF-8') ?></strong>
+                                    <?php if (!empty($infDev['revisado_nombre'])): ?>
+                                        <div class="cy-meta">Por: <?= htmlspecialchars((string)$infDev['revisado_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="white-space:nowrap;">
+                                    <?php if ($reqRe): ?>
+                                        <span class="cy-pill cy-pill-danger"><i class="fa-solid fa-triangle-exclamation"></i> Pendiente re-ensayo (<?= (int)$infDev['pendientes_reensayo'] ?>)</span>
+                                    <?php else: ?>
+                                        <span class="cy-pill cy-pill-ok"><i class="fa-solid fa-check"></i> Re-ensayada · Lista para emitir informe</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="text-align:right; white-space:nowrap;">
+                                    <a href="<?= htmlspecialchars($urlReensayo, ENT_QUOTES, 'UTF-8') ?>" class="lab-btn lab-btn-primary lab-btn-sm">
+                                        <i class="fa-solid fa-flask-vial"></i> <?= $reqRe ? 'Re-ensayar en Lote' : 'Abrir Lote / Emitir' ?>
+                                    </a>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </div>
+
     <?php endif; ?>
 </div>
 
@@ -1102,7 +1276,7 @@ ksort($edadesPresentesProg, SORT_NUMERIC);
 <script>
 const LAB_TAB_ACTIVA = <?= json_encode($tabActiva) ?>;
 const LAB_LOTES_PROG = <?= json_encode($lotesProgJs, JSON_UNESCAPED_UNICODE) ?>;
-let labProgModoGrupo = 'urgencia';
+let labProgModoGrupo = 'fecha';
 let labProgEdadFiltro = 'todas';
 
 function labEsc(str) {
@@ -1260,8 +1434,8 @@ function construirFilaTablaLoteProg(lt, idxUnico, ocultarHojaCol = false) {
                     <a href="${labEsc(lt.url_fm60)}" target="_blank" class="lab-btn lab-btn-sm" title="Imprimir hoja RT-FM-60 individual de este lote">
                         <i class="fa-solid fa-file-pdf"></i> RT-FM-60 Lote
                     </a>
-                    <a href="${labEsc(lt.url_laboratorio)}" class="lab-btn lab-btn-primary lab-btn-sm" title="Abrir únicamente las muestras de este lote">
-                        <i class="fa-solid fa-hammer"></i> Capturar Lote
+                    <a href="${labEsc(lt.url_laboratorio + '&abrir_batch=1')}" class="lab-btn lab-btn-primary lab-btn-sm" title="Abrir y ensayar juntas las muestras programadas de esta fecha">
+                        <i class="fa-solid fa-flask-vial"></i> Ensayar Juntas
                     </a>
                 </div>
             </td>
@@ -1331,7 +1505,32 @@ function renderizarLotesProgramadosLab() {
 
     // Construir grupos según el modo activo
     const grupos = [];
-    if (labProgModoGrupo === 'urgencia') {
+    if (labProgModoGrupo === 'fecha') {
+        const mapF = new Map();
+        filtrados.forEach(lt => {
+            const fKey = lt.fecha_ensayo || 'sin-fecha';
+            if (!mapF.has(fKey)) {
+                const esHoy = (lt.dias_restantes === 0);
+                const esVenc = (lt.dias_restantes < 0);
+                const suf = esHoy ? ' — HOY' : (esVenc ? ' — VENCIDA' : '');
+                mapF.set(fKey, {
+                    key: 'fecha-' + fKey,
+                    titulo: `Fecha de Ruptura: ${lt.fecha_ensayo_fmt || fKey}${suf}`,
+                    subtitulo: 'Muestras programadas para romperse juntas este día',
+                    urlFm60Dia: fKey !== 'sin-fecha'
+                        ? `/Cycsa/publico/laboratorio/imprimir-solicitud?fecha_ensayo=${encodeURIComponent(fKey)}&solo_proximos=1`
+                        : '',
+                    clase: esVenc ? 'urg-inmediata' : (esHoy ? 'urg-semana' : 'urg-mes'),
+                    ordenFecha: fKey,
+                    items: [],
+                });
+            }
+            mapF.get(fKey).items.push(lt);
+        });
+        Array.from(mapF.values())
+            .sort((a, b) => String(a.ordenFecha).localeCompare(String(b.ordenFecha)))
+            .forEach(g => grupos.push(g));
+    } else if (labProgModoGrupo === 'urgencia') {
         const buckets = [
             { key: 'inmediata', titulo: 'Atención Inmediata · Vencidos y Hoy', clase: 'urg-inmediata', items: [] },
             { key: 'semana', titulo: 'Esta Semana · Próximos 1 a 7 días', clase: 'urg-semana', items: [] },
@@ -1392,7 +1591,9 @@ function renderizarLotesProgramadosLab() {
         const filas = g.items.map((lt, lIdx) => construirFilaTablaLoteProg(lt, `${gIdx}-${lIdx}`, ocultarH)).join('');
         const extraHojaBtn = g.urlHoja
             ? `<a href="${labEsc(g.urlHoja)}" class="lab-btn lab-btn-sm" onclick="event.stopPropagation();">Hoja completa</a>`
-            : '';
+            : (g.urlFm60Dia
+                ? `<a href="${labEsc(g.urlFm60Dia)}" target="_blank" class="lab-btn lab-btn-primary lab-btn-sm" onclick="event.stopPropagation();" title="Imprimir RT-FM-60 conjunto con todas las muestras que se rompen en esta fecha"><i class="fa-solid fa-print"></i> RT-FM-60 del Día</a>`
+                : '');
 
         html += `
             <div class="lab-group-card">
@@ -1526,7 +1727,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (LAB_TAB_ACTIVA === 'programadas' && LAB_LOTES_PROG.length > 0) {
         try {
             const saved = localStorage.getItem('cycsa_lab_vista_lotes');
-            if (saved && ['urgencia', 'hoja', 'edad', 'lista'].includes(saved)) {
+            if (saved && ['fecha', 'urgencia', 'hoja', 'edad', 'lista'].includes(saved)) {
                 labProgModoGrupo = saved;
             }
         } catch (e) {}

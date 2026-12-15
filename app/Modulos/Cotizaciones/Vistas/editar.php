@@ -377,7 +377,12 @@
                         <td>
                             <input type="text" name="ensayo_unidad[]" class="form-control spec-unidad" placeholder="Unidad" value="<?= htmlspecialchars($det['unidad_medida'] ?? 'Unidad', ENT_QUOTES, 'UTF-8') ?>" style="font-size: 12.5px;">
                         </td>
-                        <td><input type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" name="ensayo_cant[]" class="form-control cant-input" min="1" value="<?= $det['cantidad'] ?>" required oninput="calcularFila(this)" style="text-align: center;"></td>
+                        <?php
+                        $cantLimpiaEdit = function_exists('formatearCantidadDetalleLimpia')
+                            ? formatearCantidadDetalleLimpia($det['cantidad'] ?? 1)
+                            : rtrim(rtrim(number_format((float)($det['cantidad'] ?? 1), 2, '.', ''), '0'), '.');
+                        ?>
+                        <td><input type="text" inputmode="numeric" pattern="[0-9]+(\.[0-9]+)?" autocomplete="off" name="ensayo_cant[]" class="form-control cant-input" min="1" value="<?= htmlspecialchars($cantLimpiaEdit, ENT_QUOTES, 'UTF-8') ?>" required oninput="calcularFila(this)" style="text-align: center;"></td>
                         <td><input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" autocomplete="off" name="ensayo_precio[]" class="form-control precio-input" min="0" value="<?= $det['precio_unitario'] ?>" required oninput="calcularFila(this)" style="text-align: right;" <?= $isCatalogo ? 'readonly style="background-color: #f1f5f9; color: #1e293b; font-weight: 600; cursor: not-allowed; border-color: #cbd5e1; text-align: right;"' : '' ?>></td>
                         <td style="vertical-align: middle; font-weight: 700; text-align: right; color: #0f172a;" class="subtotal-texto">C$ <?= number_format($det['subtotal'], 2, '.', ',') ?></td>
                         <td style="text-align: center; vertical-align: middle;">
@@ -527,7 +532,9 @@
     }
     $autorizadorOtroVal = $configNotas['descuento_autorizado_otro'] ?? '';
 
-    $incluirAnexo = !isset($cotizacion['incluir_anexo_tecnico']) || (int)$cotizacion['incluir_anexo_tecnico'] === 1 || !empty($cotizacion['anexo_tecnico']);
+    $incluirAnexo = $cotEsMensualEdit
+        ? (!isset($cotizacion['incluir_anexo_tecnico']) || (int)$cotizacion['incluir_anexo_tecnico'] === 1 || empty(trim((string)($cotizacion['anexo_tecnico'] ?? ''))))
+        : (!empty($cotizacion['incluir_anexo_tecnico']) && (int)$cotizacion['incluir_anexo_tecnico'] === 1);
     $archivoAdjunto = $cotizacion['archivo_adjunto'] ?? '';
     ?>
 
@@ -688,6 +695,8 @@
         </div>
     </div>
 
+    <?php include __DIR__ . '/partials/condiciones_operacion_equipo_form.php'; ?>
+
     <!-- SECCIÓN DOCUMENTOS ADJUNTOS / ARCHIVO COMPLEMENTARIO -->
     <div class="seccion-form">
         <h3 class="seccion-titulo"><i class="fa-solid fa-paperclip"></i> Documentos Adjuntos / Archivo Complementario</h3>
@@ -696,17 +705,21 @@
         </p>
 
         <div>
-            <label class="form-label"><i class="fa-solid fa-file-arrow-up"></i> Adjuntar Archivo Digital Adicional (Opcional - PDF, DOCX, XLSX)</label>
+            <label class="form-label"><i class="fa-solid fa-file-arrow-up"></i> Adjuntar Archivo Digital Adicional (Opcional - Cualquier documento)</label>
             <?php 
                 $adjuntoActual = $archivoAdjunto ?? $cotizacion['archivo_adjunto'] ?? '';
                 if (!empty($adjuntoActual)): 
             ?>
-                <div class="mb-2 d-inline-flex align-items-center gap-2" style="font-size: 13px; background: var(--cy-brand-soft); padding: 6px 12px; border-radius: 6px; border: 1px solid var(--cy-border);">
-                    <i class="fa-solid fa-file-arrow-down" style="color: var(--cy-brand);"></i> Archivo actual: <a href="/Cycsa/publico/<?= htmlspecialchars($adjuntoActual, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="cy-action-link">Ver adjunto actual</a>
+                <div class="mb-2 d-inline-flex align-items-center flex-wrap gap-3" style="font-size: 13px; background: var(--cy-brand-soft); padding: 6px 12px; border-radius: 6px; border: 1px solid var(--cy-border);">
+                    <span><i class="fa-solid fa-file-arrow-down" style="color: var(--cy-brand);"></i> Archivo actual: <a href="/Cycsa/publico/<?= htmlspecialchars($adjuntoActual, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="cy-action-link">Ver adjunto actual</a></span>
+                    <label style="display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; color: #b91c1c; cursor: pointer;">
+                        <input type="checkbox" name="eliminar_archivo_adjunto" value="1">
+                        Quitar adjunto
+                    </label>
                 </div>
             <?php endif; ?>
-            <input type="file" name="archivo_adjunto" id="archivo_adjunto" class="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg">
-            <span class="cy-meta mt-1 d-block">Formatos aceptados: PDF, DOCX, XLSX, PNG, JPG (Máx. 10MB).</span>
+            <input type="file" name="archivo_adjunto" id="archivo_adjunto" class="form-control">
+            <span class="cy-meta mt-1 d-block">Formatos aceptados: PDF, Word, Excel, PowerPoint, CSV, TXT, Imágenes, ZIP, CAD y otros documentos (Máx. 25MB).</span>
         </div>
     </div>
 

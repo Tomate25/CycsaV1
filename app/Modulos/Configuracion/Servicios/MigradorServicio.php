@@ -12,6 +12,70 @@ class MigradorServicio {
     private static bool $ejecutando = false;
 
     /**
+     * Ejecuta un archivo SQL de migración de forma idempotente ignorando errores benignos
+     * de columnas/índices/tablas ya existentes (1050, 1060, 1061, 1062, 1091).
+     */
+    private static function ejecutarSqlIdempotente(PDO $db, string $rutaSql): string {
+        if (!file_exists($rutaSql)) {
+            return '';
+        }
+        $sql = (string)file_get_contents($rutaSql);
+        if (trim($sql) === '') {
+            return '';
+        }
+        $lineas = preg_split('/\R/', $sql) ?: [];
+        $limpias = [];
+        foreach ($lineas as $l) {
+            $trim = ltrim($l);
+            if (str_starts_with($trim, '--') || str_starts_with($trim, '#')) {
+                continue;
+            }
+            $limpias[] = $l;
+        }
+        $sentencias = array_filter(array_map('trim', explode(';', implode("\n", $limpias))));
+        $ok = 0;
+        $skip = 0;
+        $codigosBenignos = [1050, 1060, 1061, 1062, 1091];
+        foreach ($sentencias as $st) {
+            if ($st === '') continue;
+            try {
+                $db->exec($st);
+                $ok++;
+            } catch (\PDOException $e) {
+                $driverCode = (int)($e->errorInfo[1] ?? 0);
+                if (in_array($driverCode, $codigosBenignos, true)) {
+                    $skip++;
+                    continue;
+                }
+                error_log('MigradorServicio SQL (' . basename($rutaSql) . '): ' . $e->getMessage());
+            }
+        }
+        return "ok={$ok}, skip={$skip}";
+    }
+
+    /**
+     * Ejecuta una migración PHP inline aislando el scope con $db.
+     */
+    private static function ejecutarScriptPhpIdempotente(PDO $db, string $rutaPhp): string {
+        if (!file_exists($rutaPhp)) {
+            return '';
+        }
+        ob_start();
+        try {
+            (static function (PDO $db, string $archivo): void {
+                require $archivo;
+            })($db, $rutaPhp);
+            return (string)ob_get_clean();
+        } catch (\Throwable $e) {
+            if (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            error_log('MigradorServicio PHP (' . basename($rutaPhp) . '): ' . $e->getMessage());
+            return '[WARN] ' . $e->getMessage();
+        }
+    }
+
+    /**
      * Verifica y ejecuta de forma idempotente las migraciones pendientes en la base de datos
      * (Especialmente útil en hosting compartido como Bluehost cPanel donde no se dispone de terminal CLI).
      */
@@ -487,6 +551,71 @@ class MigradorServicio {
             }
 
             // =========================================================================
+            // FASE 27A-BAS01: Migraciones PHP previas faltantes (004, 024, 027, 028)
+            // =========================================================================
+            foreach ([
+                '004_plantillas_ensayos.php',
+                '024_cotizacion_descripcion_multilinea.php',
+                '027_bitacora_entidades.php',
+            ] as $migPhpPrev) {
+                $rutaPrev = dirname(__DIR__, 4) . '/database/migrations/' . $migPhpPrev;
+                if (file_exists($rutaPrev)) {
+                    $resultados[basename($migPhpPrev, '.php')] = self::ejecutarScriptPhpIdempotente($db, $rutaPrev);
+                }
+            }
+            $ruta028 = dirname(__DIR__, 4) . '/database/migrations/028_orden_servicio_cotizacion_version.php';
+            if (file_exists($ruta028)) {
+                ob_start();
+                try {
+                    require_once $ruta028;
+                    if (function_exists('ejecutarMigracion028')) {
+                        ejecutarMigracion028($db);
+                    }
+                    $resultados['028_orden_servicio_cotizacion_version'] = ob_get_clean();
+                } catch (Throwable $e028) {
+                    if (ob_get_level() > 0) ob_end_clean();
+                    $resultados['028_orden_servicio_cotizacion_version'] = '[028 WARN] ' . $e028->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 28: Migración 037 y 038 ANTES de 039..047..049 (corrige orden 038->047)
+            // =========================================================================
+            if (!defined('PHPUNIT_RUNNING')) {
+                $ruta037 = dirname(__DIR__, 4) . '/database/migrations/037_auto_ingreso_lab_sin_aprobacion.php';
+                if (file_exists($ruta037)) {
+                    ob_start();
+                    try {
+                        require_once $ruta037;
+                        if (function_exists('ejecutarMigracion037')) {
+                            ejecutarMigracion037($db);
+                        }
+                        $resultados['037_auto_ingreso_lab_sin_aprobacion'] = ob_get_clean();
+                    } catch (Throwable $e037) {
+                        if (ob_get_level() > 0) ob_end_clean();
+                        error_log('Migracion 037: ' . $e037->getMessage());
+                        $resultados['037_auto_ingreso_lab_sin_aprobacion'] = '[037 WARN] ' . $e037->getMessage();
+                    }
+                }
+
+                $ruta038 = dirname(__DIR__, 4) . '/database/migrations/038_catalogo_productos_v42_y_codigo_agn.php';
+                if (file_exists($ruta038)) {
+                    ob_start();
+                    try {
+                        require_once $ruta038;
+                        if (function_exists('ejecutarMigracion038')) {
+                            ejecutarMigracion038($db, true);
+                        }
+                        $resultados['038_catalogo_productos_v42_y_codigo_agn'] = ob_get_clean();
+                    } catch (Throwable $e038) {
+                        if (ob_get_level() > 0) ob_end_clean();
+                        error_log('Migracion 038: ' . $e038->getMessage());
+                        $resultados['038_catalogo_productos_v42_y_codigo_agn'] = '[038 WARN] ' . $e038->getMessage();
+                    }
+                }
+            }
+
+            // =========================================================================
             // FASE 30: Migración 039 - Plan Maestro Lab, Flujos 16 Nov y Formatos H/F
             // =========================================================================
             $ruta039 = dirname(__DIR__, 4) . '/database/migrations/039_plan_maestro_lab_flujos_formatos.php';
@@ -525,6 +654,33 @@ class MigradorServicio {
                     }
                     error_log('Migracion 040: ' . $e040->getMessage());
                     $resultados['040_reordenamiento_flujo_recepcion_tecnico_matriz_lab'] = '[040 WARN] ' . $e040->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 31B: Migraciones PHP 041/042 y SQL 041-047 (BAS-01)
+            // =========================================================================
+            foreach ([
+                '041_hojas_solicitud_firma_adicional.php',
+                '042_hojas_solicitud_multidetalle_por_muestra.php',
+            ] as $migPhp4142) {
+                $ruta4142 = dirname(__DIR__, 4) . '/database/migrations/' . $migPhp4142;
+                if (file_exists($ruta4142)) {
+                    $resultados[basename($migPhp4142, '.php')] = self::ejecutarScriptPhpIdempotente($db, $ruta4142);
+                }
+            }
+            foreach ([
+                '041_pt13_remisiones_revision_anulacion.sql',
+                '042_periodo_mensual_cotizacion_y_extension_hoja.sql',
+                '043_matrices_y_laboratorio_por_hoja_producto.sql',
+                '044_cotizacion_detalles_anexo_mensual_flag.sql',
+                '045_ordenes_servicio_validaciones_rg_fm_39_v1r1.sql',
+                '046_informes_rotura_seleccion_muestras.sql',
+                '047_formatos_acreditados_pjla.sql',
+            ] as $migSql) {
+                $rutaSql = dirname(__DIR__, 4) . '/database/migrations/' . $migSql;
+                if (file_exists($rutaSql)) {
+                    $resultados[basename($migSql, '.sql') . '_sql'] = self::ejecutarSqlIdempotente($db, $rutaSql);
                 }
             }
 
@@ -634,46 +790,99 @@ class MigradorServicio {
             }
 
             // =========================================================================
-            // FASE 28: Migración 037 - Auto-ingreso a Laboratorio de RT-FM-13 pendientes
+            // FASE 27F: Migración 051 - Cantidad opcional / ilimitada (∞) en Servicio Mensual
             // =========================================================================
-            if (!defined('PHPUNIT_RUNNING')) {
-                $ruta037 = dirname(__DIR__, 4) . '/database/migrations/037_auto_ingreso_lab_sin_aprobacion.php';
-                if (file_exists($ruta037)) {
-                    ob_start();
-                    try {
-                        require_once $ruta037;
-                        if (function_exists('ejecutarMigracion037')) {
-                            ejecutarMigracion037($db);
-                        }
-                        $resultados['037_auto_ingreso_lab_sin_aprobacion'] = ob_get_clean();
-                    } catch (Throwable $e037) {
-                        if (ob_get_level() > 0) {
-                            ob_end_clean();
-                        }
-                        error_log('Migracion 037: ' . $e037->getMessage());
-                        $resultados['037_auto_ingreso_lab_sin_aprobacion'] = '[037 WARN] ' . $e037->getMessage();
+            $ruta051 = dirname(__DIR__, 4) . '/database/migrations/051_cantidad_ilimitada_servicio_mensual.php';
+            if (file_exists($ruta051)) {
+                ob_start();
+                try {
+                    require_once $ruta051;
+                    if (function_exists('ejecutarMigracion051')) {
+                        ejecutarMigracion051($db);
                     }
+                    $resultados['051_cantidad_ilimitada_servicio_mensual'] = ob_get_clean();
+                } catch (Throwable $e051) {
+                    if (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    error_log('Migracion 051: ' . $e051->getMessage());
+                    $resultados['051_cantidad_ilimitada_servicio_mensual'] = '[051 WARN] ' . $e051->getMessage();
                 }
+            }
 
-                // =========================================================================
-                // FASE 29: Migración 038 - Catálogo de Productos v4.2 y Código AGN
-                // =========================================================================
-                $ruta038 = dirname(__DIR__, 4) . '/database/migrations/038_catalogo_productos_v42_y_codigo_agn.php';
-                if (file_exists($ruta038)) {
-                    ob_start();
-                    try {
-                        require_once $ruta038;
-                        if (function_exists('ejecutarMigracion038')) {
-                            ejecutarMigracion038($db, true);
-                        }
-                        $resultados['038_catalogo_productos_v42_y_codigo_agn'] = ob_get_clean();
-                    } catch (Throwable $e038) {
-                        if (ob_get_level() > 0) {
-                            ob_end_clean();
-                        }
-                        error_log('Migracion 038: ' . $e038->getMessage());
-                        $resultados['038_catalogo_productos_v42_y_codigo_agn'] = '[038 WARN] ' . $e038->getMessage();
+            // =========================================================================
+            // FASE 27G: Migración 052 - Tabla central secuencias_documentos y UNIQUE RT-FM-13
+            // =========================================================================
+            $ruta052 = dirname(__DIR__, 4) . '/database/migrations/052_secuencias_documentos_y_unique_rtfm13.php';
+            if (file_exists($ruta052)) {
+                ob_start();
+                try {
+                    require_once $ruta052;
+                    if (function_exists('ejecutarMigracion052')) {
+                        ejecutarMigracion052($db);
                     }
+                    $resultados['052_secuencias_documentos_y_unique_rtfm13'] = ob_get_clean();
+                } catch (Throwable $e052) {
+                    if (ob_get_level() > 0) ob_end_clean();
+                    error_log('Migracion 052: ' . $e052->getMessage());
+                    $resultados['052_secuencias_documentos_y_unique_rtfm13'] = '[052 WARN] ' . $e052->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27H: Migración 053 - Facturación real, Notas de Cobro y Cartera CxC
+            // =========================================================================
+            $ruta053 = dirname(__DIR__, 4) . '/database/migrations/053_facturacion_notas_cobro_cartera.php';
+            if (file_exists($ruta053)) {
+                ob_start();
+                try {
+                    require_once $ruta053;
+                    if (function_exists('ejecutarMigracion053')) {
+                        ejecutarMigracion053($db);
+                    }
+                    $resultados['053_facturacion_notas_cobro_cartera'] = ob_get_clean();
+                } catch (Throwable $e053) {
+                    if (ob_get_level() > 0) ob_end_clean();
+                    error_log('Migracion 053: ' . $e053->getMessage());
+                    $resultados['053_facturacion_notas_cobro_cartera'] = '[053 WARN] ' . $e053->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27I: Migración 054 - Módulo Hojas de Campo (Inventario y Trazabilidad)
+            // =========================================================================
+            $ruta054 = dirname(__DIR__, 4) . '/database/migrations/054_hojas_campo_inventario.php';
+            if (file_exists($ruta054)) {
+                ob_start();
+                try {
+                    require_once $ruta054;
+                    if (function_exists('ejecutarMigracion054')) {
+                        ejecutarMigracion054($db);
+                    }
+                    $resultados['054_hojas_campo_inventario'] = ob_get_clean();
+                } catch (Throwable $e054) {
+                    if (ob_get_level() > 0) ob_end_clean();
+                    error_log('Migracion 054: ' . $e054->getMessage());
+                    $resultados['054_hojas_campo_inventario'] = '[054 WARN] ' . $e054->getMessage();
+                }
+            }
+
+            // =========================================================================
+            // FASE 27J: Migración 055 - rol_captura configurable en plantilla_campos
+            // =========================================================================
+            $ruta055 = dirname(__DIR__, 4) . '/database/migrations/055_plantilla_campos_rol_captura.php';
+            if (file_exists($ruta055)) {
+                ob_start();
+                try {
+                    require_once $ruta055;
+                    if (function_exists('ejecutarMigracion055')) {
+                        ejecutarMigracion055($db);
+                    }
+                    $resultados['055_plantilla_campos_rol_captura'] = ob_get_clean();
+                } catch (Throwable $e055) {
+                    if (ob_get_level() > 0) ob_end_clean();
+                    error_log('Migracion 055: ' . $e055->getMessage());
+                    $resultados['055_plantilla_campos_rol_captura'] = '[055 WARN] ' . $e055->getMessage();
                 }
             }
         } catch (Throwable $e) {

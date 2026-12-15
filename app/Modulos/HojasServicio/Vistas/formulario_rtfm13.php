@@ -313,7 +313,7 @@ $datosInicialesJson = json_encode(
                                     <i class="fa-solid fa-certificate me-1"></i> Acreditación PJLA #134013 por Producto / Ensayo (CYCSA-RT-FM-22)
                                 </div>
                                 <div style="font-size: 11px; color: #475569; margin-top: 2px;">
-                                    Marque cuáles ensayos salen con el <strong>formato oficial acreditado (sello PJLA)</strong> y cuáles con el <strong>formato clásico sin logo</strong>.
+                                    Marque cuáles ensayos salen con el <strong>sello de acreditación PJLA #134013</strong> y cuáles salen <strong>sin sello PJLA</strong> (ambos mantienen el mismo formato oficial unificado CYCSA).
                                 </div>
                             </div>
                             <div id="hs_acred_acciones_rapidas" style="display: none; gap: 6px; flex-wrap: wrap;">
@@ -330,16 +330,7 @@ $datosInicialesJson = json_encode(
                         </div>
                         <div class="rtfm13-form-group">
                             <label>Persona quien tomó la muestra:</label>
-                            <input type="text" name="nombre_persona_toma_muestra" id="hs_persona_toma" list="lista_tecnicos_hs_os" required class="rtfm13-input" placeholder="Nombre (Ej: Juan / Cliente)">
-                            <datalist id="lista_tecnicos_hs_os">
-                                <option value="Cliente / Entregada por Cliente"></option>
-                                <?php if (!empty($tecnicos)): ?>
-                                    <?php foreach ($tecnicos as $t): ?>
-                                        <?php $nomTec = htmlspecialchars($t['nombre'] ?? $t['nombre_tecnico'] ?? ''); ?>
-                                        <option value="<?= $nomTec ?>"></option>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </datalist>
+                            <?php $claseSelectPersonaToma = 'rtfm13-input'; $estiloSelectPersonaToma = ''; include __DIR__ . '/partials/persona_toma_selector_rtfm13.php'; ?>
                         </div>
                         <div class="rtfm13-form-group">
                             <label>1.2 Fecha y hora en que se tomó:</label>
@@ -406,11 +397,11 @@ $datosInicialesJson = json_encode(
                                     <th style="width:36px; text-align:center;">
                                         <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas las muestras para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                                     </th>
-                                    <th style="width:18%;"><i class="fa-solid fa-barcode me-1"></i> # Muestra / Código</th>
-                                    <th style="width:24%;"><i class="fa-solid fa-location-dot me-1"></i> Ubicación / Identificación</th>
-                                    <th style="width:16%;"><i class="fa-solid fa-calendar-days me-1"></i> Observaciones / Edad</th>
-                                    <th style="width:25%;"><i class="fa-solid fa-flask-vial me-1"></i> Producto / Ensayo Destino</th>
-                                    <th style="width:86px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
+                                    <th style="width:16%;"><i class="fa-solid fa-barcode me-1"></i> # Muestra / Código</th>
+                                    <th style="width:20%;"><i class="fa-solid fa-location-dot me-1"></i> Ubicación / Identificación</th>
+                                    <th style="width:13%;"><i class="fa-solid fa-calendar-days me-1"></i> Observaciones / Edad</th>
+                                    <th style="width:27%;"><i class="fa-solid fa-flask-vial me-1"></i> Producto / Ensayo Destino</th>
+                                    <th style="width:82px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
                                     <th style="width:5%; text-align:center;"><i class="fa-solid fa-trash me-1"></i></th>
                                 </tr>
                             </thead>
@@ -985,6 +976,10 @@ $datosInicialesJson = json_encode(
         window.esCompactacionHojaActual = typeof data.es_compactacion_hoja !== 'undefined' ? !!data.es_compactacion_hoja : false;
         window.plantillaSugeridaHojaActual = data.plantilla_sugerida_hoja || null;
         window.productosPermitidosActuales = data.productos_permitidos_os || data.productos_permitidos || [];
+        window.hojasCampoDisponiblesRTFM13 = Array.isArray(data.hojas_campo_disponibles) ? data.hojas_campo_disponibles : [];
+        if (typeof window.poblarSelectorLoteHojaCampoRTFM13 === 'function') {
+            window.poblarSelectorLoteHojaCampoRTFM13();
+        }
 
         const alertaAlcEl = document.getElementById('hs_alerta_alcance_mensual');
         if (typeof actualizarPanelPeriodoSidebarHS === 'function') {
@@ -1104,9 +1099,13 @@ $datosInicialesJson = json_encode(
                     const cond = ens.condiciones_muestra || 'Estándar / Muestra sin alteración';
                     const proc = ens.procedimiento || 'CYCSA-PE-01';
                     const um = ens.unidad_medida || 'Unidad';
-                    const cantHtml = (esMensRefOs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                    const esIlimRef13 = (esMensRefOs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                        && (ens.cantidad_ilimitada === null || ens.cantidad_ilimitada === undefined || ens.cantidad_ilimitada === '' || parseInt(ens.cantidad_ilimitada, 10) === 1);
+                    const cantNumRef13 = parseFloat(ens.cantidad || 1);
+                    const cantTxtRef13 = Number.isInteger(cantNumRef13) ? String(cantNumRef13) : cantNumRef13.toFixed(2).replace(/\.?0+$/, '');
+                    const cantHtml = esIlimRef13
                         ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:16px; font-weight:700; color:#1F3864;">&infin;</span>'
-                        : parseFloat(ens.cantidad || 1).toFixed(2);
+                        : cantTxtRef13;
 
                     tr.innerHTML = `
                         <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
@@ -1156,8 +1155,12 @@ $datosInicialesJson = json_encode(
         if (elEntrega) elEntrega.value = h.nombre_persona_entrega_muestra || '';
         const elProcedencia = document.getElementById('hs_procedencia');
         if (elProcedencia) elProcedencia.value = h.procedencia_punto_muestreo || '';
-        const elPersonaToma = document.getElementById('hs_persona_toma');
-        if (elPersonaToma) elPersonaToma.value = h.nombre_persona_toma_muestra || '';
+        if (typeof window.seleccionarPersonaTomaRTFM13 === 'function') {
+            window.seleccionarPersonaTomaRTFM13(h.nombre_persona_toma_muestra || '');
+        } else {
+            const elPersonaToma = document.getElementById('hs_persona_toma');
+            if (elPersonaToma) elPersonaToma.value = h.nombre_persona_toma_muestra || '';
+        }
         const elFechaToma = document.getElementById('hs_fecha_toma');
         if (elFechaToma) elFechaToma.value = h.fecha_hora_toma_muestra ? h.fecha_hora_toma_muestra.replace(' ', 'T').substring(0, 16) : '';
 
@@ -1195,7 +1198,8 @@ $datosInicialesJson = json_encode(
                     parseInt(det.bloqueado_recepcion || 0),
                     det.plantilla_codigo || '',
                     det.plantilla_nombre || '',
-                    parseInt(det.id_detalle_cotizacion || h.id_detalle_cotizacion || 0, 10) || 0
+                    parseInt(det.id_detalle_cotizacion || h.id_detalle_cotizacion || 0, 10) || 0,
+                    det
                 );
             });
         } else if (Array.isArray(muestrasArr) && muestrasArr.length > 0) {
@@ -1353,7 +1357,7 @@ $datosInicialesJson = json_encode(
                     <span style="min-width:0;">
                         <strong style="font-size:12px; color:#0f172a; display:block; line-height:1.25;">${escapeHtml(item.nombre)}</strong>
                         <span class="hs-acred-pill" style="display:inline-block; margin-top:4px; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px; ${checked ? 'background:#dcfce7; color:#166534;' : 'background:#f1f5f9; color:#475569;'}">
-                            ${checked ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico'}
+                            ${checked ? 'Acreditado · Con sello PJLA' : 'No acreditado · Sin sello PJLA'}
                         </span>
                         ${item.es_acreditable_pjla ? '<span style="display:inline-block; margin-top:4px; margin-left:4px; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8;">Alcance PJLA</span>' : ''}
                     </span>
@@ -1398,7 +1402,7 @@ $datosInicialesJson = json_encode(
                 card.style.borderColor = on ? '#16a34a' : '#cbd5e1';
                 const pill = card.querySelector('.hs-acred-pill');
                 if (pill) {
-                    pill.textContent = on ? 'Acreditado · Con sello PJLA' : 'No acreditado · Formato clásico';
+                    pill.textContent = on ? 'Acreditado · Con sello PJLA' : 'No acreditado · Sin sello PJLA';
                     pill.style.background = on ? '#dcfce7' : '#f1f5f9';
                     pill.style.color = on ? '#166534' : '#475569';
                 }
@@ -1468,7 +1472,7 @@ $datosInicialesJson = json_encode(
         if (!tbody) return;
         tbody.innerHTML = `
             <tr id="fila-sin-muestras">
-                <td colspan="7" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
+                <td colspan="8" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
                     <div style="font-size:32px; color:#94a3b8; margin-bottom:8px;"><i class="fa-solid fa-vial-circle-check"></i></div>
                     <div style="font-size:14px; font-weight:700; color:#1e293b;">No hay especímenes registrados en esta hoja</div>
                     <div style="font-size:12px; color:#64748b; margin-top:4px;">Haga clic en el botón azul <strong>"+ Agregar Muestra"</strong> para ingresar los especímenes recibidos o recolectados en campo.</div>
@@ -1478,7 +1482,7 @@ $datosInicialesJson = json_encode(
         actualizarContadorEspecimenes();
     }
 
-    function agregarFilaMuestraModal(tipo = null, nom = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, codigoPlantillaPrevia = '', nombrePlantillaPrevia = '', idDetalleCot = 0) {
+    function agregarFilaMuestraModal(tipo = null, nom = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, codigoPlantillaPrevia = '', nombrePlantillaPrevia = '', idDetalleCot = 0, hojaCampoInfo = null) {
         const tbody = document.getElementById('hs-tbody-muestras');
         if (!tbody) return;
 

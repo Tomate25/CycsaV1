@@ -490,7 +490,7 @@ class HojasServicioControlador extends ControladorBase {
                     }
                 }
 
-                $stmtDetCot = $db->prepare("SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.cantidad, cd.precio_unitario, cd.subtotal, COALESCE(cd.unidad_medida, p.unidad_medida, 'Unidad') AS unidad_medida, COALESCE(cd.procedimiento, p.procedimiento_muestreo, p.norma_astm) AS procedimiento, COALESCE(cd.codigo_servicio, p.codigo_servicio) AS codigo_servicio FROM cotizacion_detalles cd LEFT JOIN productos p ON cd.id_producto = p.id WHERE cd.id_cotizacion = :id_cot ORDER BY cd.id ASC");
+                $stmtDetCot = $db->prepare("SELECT cd.id, cd.id_producto, cd.descripcion_ensayo, cd.observaciones, cd.es_incluido_anexo_mensual, cd.cantidad_ilimitada, cd.cantidad, cd.precio_unitario, cd.subtotal, COALESCE(cd.unidad_medida, p.unidad_medida, 'Unidad') AS unidad_medida, COALESCE(cd.procedimiento, p.procedimiento_muestreo, p.norma_astm) AS procedimiento, COALESCE(cd.codigo_servicio, p.codigo_servicio) AS codigo_servicio FROM cotizacion_detalles cd LEFT JOIN productos p ON cd.id_producto = p.id WHERE cd.id_cotizacion = :id_cot ORDER BY cd.id ASC");
                 $stmtDetCot->execute(['id_cot' => $idCotOS]);
                 $detallesCotizacionOS = $stmtDetCot->fetchAll(PDO::FETCH_ASSOC) ?: [];
                 if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
@@ -518,9 +518,19 @@ class HojasServicioControlador extends ControladorBase {
             }
         }
 
+        $hojasCampoDisponibles = [];
+        try {
+            if (class_exists(\Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::class)) {
+                $hojasCampoDisponibles = (new \Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo())->obtenerDisponiblesParaTecnico(null);
+            }
+        } catch (\Throwable $eHcDisp) {
+            $hojasCampoDisponibles = [];
+        }
+
         return [
             'status' => 'success',
             'producto_hoja_id' => $idProductoHoja,
+            'hojas_campo_disponibles' => $hojasCampoDisponibles,
             'plantilla_sugerida_hoja' => $pltSugeridaHoja,
             'es_compactacion_hoja' => $esCompactacionHoja,
             'alerta_alcance_mensual' => $alertaAlcanceMensual,
@@ -816,9 +826,22 @@ class HojasServicioControlador extends ControladorBase {
             // 2. Modificar productos existentes en cotizacion_detalles (omitir los marcados para quitar)
             $idsQuitarSet = array_fill_keys($idsQuitar, true);
             $seModificoCotizacion = false;
+            $tieneColIlimitadaAmp = false;
+            try {
+                $chkIlimAmp = $db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'cantidad_ilimitada'");
+                $tieneColIlimitadaAmp = (bool)($chkIlimAmp && $chkIlimAmp->fetch(PDO::FETCH_ASSOC));
+            } catch (\Throwable $e) {
+                $tieneColIlimitadaAmp = false;
+            }
             if ($idCotizacion > 0 && is_array($productosModificar) && $productosModificar !== []) {
-                $stmtGetDet = $db->prepare("SELECT id, descripcion_ensayo, cantidad, precio_unitario FROM cotizacion_detalles WHERE id = :id AND id_cotizacion = :id_cot LIMIT 1");
-                $stmtUpdDet = $db->prepare("UPDATE cotizacion_detalles SET descripcion_ensayo = :desc, cantidad = :cant, precio_unitario = :precio, subtotal = :sub WHERE id = :id AND id_cotizacion = :id_cot");
+                $sqlGetDetAmp = $tieneColIlimitadaAmp
+                    ? "SELECT id, descripcion_ensayo, cantidad, cantidad_ilimitada, precio_unitario FROM cotizacion_detalles WHERE id = :id AND id_cotizacion = :id_cot LIMIT 1"
+                    : "SELECT id, descripcion_ensayo, cantidad, precio_unitario FROM cotizacion_detalles WHERE id = :id AND id_cotizacion = :id_cot LIMIT 1";
+                $sqlUpdDetAmp = $tieneColIlimitadaAmp
+                    ? "UPDATE cotizacion_detalles SET descripcion_ensayo = :desc, cantidad = :cant, cantidad_ilimitada = :cant_ilim, precio_unitario = :precio, subtotal = :sub WHERE id = :id AND id_cotizacion = :id_cot"
+                    : "UPDATE cotizacion_detalles SET descripcion_ensayo = :desc, cantidad = :cant, precio_unitario = :precio, subtotal = :sub WHERE id = :id AND id_cotizacion = :id_cot";
+                $stmtGetDet = $db->prepare($sqlGetDetAmp);
+                $stmtUpdDet = $db->prepare($sqlUpdDetAmp);
 
                 foreach ($productosModificar as $pm) {
                     if (!is_array($pm)) {
@@ -834,7 +857,22 @@ class HojasServicioControlador extends ControladorBase {
                         continue;
                     }
 
-                    $nuevaCant = isset($pm['cantidad']) ? max(0.01, (float)$pm['cantidad']) : (float)$detActual['cantidad'];
+                    $ilimAnterior = array_key_exists('cantidad_ilimitada', $detActual) && $detActual['cantidad_ilimitada'] !== null
+                        ? (int)$detActual['cantidad_ilimitada']
+                        : null;
+                    if (array_key_exists('cantidad_ilimitada', $pm)) {
+                        $nuevaIlim = !empty($pm['cantidad_ilimitada']) ? 1 : 0;
+                    } elseif (array_key_exists('cantidad', $pm) && ($pm['cantidad'] === '' || $pm['cantidad'] === null)) {
+                        $nuevaIlim = 1;
+                    } elseif (array_key_exists('cantidad', $pm) && is_numeric($pm['cantidad']) && (float)$pm['cantidad'] > 0) {
+                        $nuevaIlim = 0;
+                    } else {
+                        $nuevaIlim = $ilimAnterior;
+                    }
+
+                    $nuevaCant = ($nuevaIlim === 1)
+                        ? 1.0
+                        : ((isset($pm['cantidad']) && is_numeric($pm['cantidad'])) ? max(0.01, (float)$pm['cantidad']) : (float)$detActual['cantidad']);
                     $nuevaDesc = (isset($pm['descripcion_ensayo']) && trim((string)$pm['descripcion_ensayo']) !== '')
                         ? trim((string)$pm['descripcion_ensayo'])
                         : (string)$detActual['descripcion_ensayo'];
@@ -845,26 +883,32 @@ class HojasServicioControlador extends ControladorBase {
 
                     $cantAnterior = (float)$detActual['cantidad'];
                     $descAnterior = (string)$detActual['descripcion_ensayo'];
-                    if (abs($nuevaCant - $cantAnterior) < 0.0001 && $nuevaDesc === $descAnterior && abs($nuevoPrecio - $precioAnterior) < 0.0001) {
+                    $cambioIlim = ($tieneColIlimitadaAmp && $nuevaIlim !== $ilimAnterior);
+                    if (!$cambioIlim && abs($nuevaCant - $cantAnterior) < 0.0001 && $nuevaDesc === $descAnterior && abs($nuevoPrecio - $precioAnterior) < 0.0001) {
                         continue;
                     }
 
                     $nuevoSub = round($nuevaCant * $nuevoPrecio, 2);
 
-                    $stmtUpdDet->execute([
+                    $paramsUpdAmp = [
                         'desc' => $nuevaDesc,
                         'cant' => $nuevaCant,
                         'precio' => $nuevoPrecio,
                         'sub' => $nuevoSub,
                         'id' => $idDet,
                         'id_cot' => $idCotizacion,
-                    ]);
+                    ];
+                    if ($tieneColIlimitadaAmp) {
+                        $paramsUpdAmp['cant_ilim'] = $nuevaIlim;
+                    }
+                    $stmtUpdDet->execute($paramsUpdAmp);
                     $seModificoCotizacion = true;
                     $resumenCambios['modificados'][] = [
                         'id_detalle' => $idDet,
                         'descripcion' => $nuevaDesc,
                         'cantidad_anterior' => $cantAnterior,
                         'cantidad_nueva' => $nuevaCant,
+                        'cantidad_ilimitada' => $nuevaIlim,
                         'precio_unitario' => $nuevoPrecio,
                     ];
                 }
@@ -992,10 +1036,17 @@ class HojasServicioControlador extends ControladorBase {
             $nuevosIdsDetalle = [];
             if ($idCotizacion > 0 && is_array($productosAgregar) && $productosAgregar !== []) {
                 $stmtProd = $db->prepare("SELECT id, nombre_comercial, ensayo_servicio, condiciones_muestra, procedimiento_muestreo, unidad_medida, codigo_servicio, norma_astm, observaciones, precio FROM productos WHERE id = :id LIMIT 1");
-                $sqlInsDet = $tieneColFlagAnexo
-                    ? "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :es_anx, :cant, :precio, :sub)"
-                    : "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant, :precio, :sub)";
+                if ($tieneColFlagAnexo && $tieneColIlimitadaAmp) {
+                    $sqlInsDet = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad_ilimitada, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :es_anx, :cant_ilim, :cant, :precio, :sub)";
+                } elseif ($tieneColFlagAnexo) {
+                    $sqlInsDet = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :es_anx, :cant, :precio, :sub)";
+                } elseif ($tieneColIlimitadaAmp) {
+                    $sqlInsDet = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad_ilimitada, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant_ilim, :cant, :precio, :sub)";
+                } else {
+                    $sqlInsDet = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal) VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant, :precio, :sub)";
+                }
                 $stmtInsDet = $db->prepare($sqlInsDet);
+                $esOsMensualParaNuevos = !empty($os['es_multimes']) || !empty($os['cotizacion_es_mensual']) || $tieneLineaComercialMensual;
 
                 foreach ($productosAgregar as $pa) {
                     if (!is_array($pa)) {
@@ -1016,7 +1067,14 @@ class HojasServicioControlador extends ControladorBase {
                         continue;
                     }
 
-                    $cant = max(0.01, (float)($pa['cantidad'] ?? 1));
+                    if (array_key_exists('cantidad_ilimitada', $pa)) {
+                        $esIlimNuevo = !empty($pa['cantidad_ilimitada']) ? 1 : 0;
+                    } elseif ($esOsMensualParaNuevos && (!array_key_exists('cantidad', $pa) || $pa['cantidad'] === '' || $pa['cantidad'] === null)) {
+                        $esIlimNuevo = 1;
+                    } else {
+                        $esIlimNuevo = 0;
+                    }
+                    $cant = ($esIlimNuevo === 1) ? 1.0 : max(0.01, (float)($pa['cantidad'] ?? 1));
                     $precioExplicito = array_key_exists('precio_unitario', $pa) && $pa['precio_unitario'] !== '' && $pa['precio_unitario'] !== null;
                     $precio = $precioExplicito
                         ? max(0.0, (float)$pa['precio_unitario'])
@@ -1041,6 +1099,9 @@ class HojasServicioControlador extends ControladorBase {
                     if ($tieneColFlagAnexo) {
                         $paramsInsDet['es_anx'] = $esIncluidoAnxNuevo;
                     }
+                    if ($tieneColIlimitadaAmp) {
+                        $paramsInsDet['cant_ilim'] = $esIlimNuevo;
+                    }
                     $stmtInsDet->execute($paramsInsDet);
                     $nuevoIdDet = (int)$db->lastInsertId();
                     if ($nuevoIdDet > 0) {
@@ -1052,6 +1113,7 @@ class HojasServicioControlador extends ControladorBase {
                         'id_producto' => $prodRow ? (int)$prodRow['id'] : null,
                         'descripcion' => $desc,
                         'cantidad' => $cant,
+                        'cantidad_ilimitada' => $esIlimNuevo,
                         'precio_unitario' => $precio,
                     ];
                 }
@@ -1564,6 +1626,9 @@ class HojasServicioControlador extends ControladorBase {
                     $usuarioId = 1;
                 }
                 $pltModelo->guardarDetallesMuestrasHoja($idHojaGuardada, $filasDetalles, $usuarioId);
+
+                // Las Hojas de Campo NO se asignan ni descuentan desde RT-FM-13:
+                // el técnico visualiza su saldo asignado en Laboratorio y se descuenta automáticamente 1 hoja al completar cada lote ensayado.
 
                 // Aprovisionar una recepción de matriz independiente por cada (Hoja RT-FM-13 × Producto asignado)
                 if (function_exists('asegurarMatricesPorHojaYProductos')) {

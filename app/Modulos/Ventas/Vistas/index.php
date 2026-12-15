@@ -29,11 +29,15 @@
             <h2 style="margin:0;color:#0f172a;font-family:'Outfit';"><i class="fa-solid fa-chart-line" style="color:#103487;"></i> Ventas, Facturación y Cobro</h2>
             <p style="margin:5px 0 0;color:#64748b;font-size:13px;">Gestión comercial de órdenes de servicio, facturas, cobros y saldos.</p>
         </div>
-        <form method="GET" action="/Cycsa/publico/ventas" style="display:flex;gap:8px;">
-            <input type="hidden" name="estado" value="<?= htmlspecialchars($estado) ?>">
-            <input name="q" value="<?= htmlspecialchars($busqueda) ?>" placeholder="O/S, cliente o factura..." style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;min-width:240px;">
-            <button class="btn-venta btn-cobrar"><i class="fa-solid fa-search"></i> Buscar</button>
-        </form>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <a href="/Cycsa/publico/ventas/notas-cobro" class="btn-venta btn-factura"><i class="fa-solid fa-file-invoice-dollar"></i> Notas de Cobro</a>
+            <a href="/Cycsa/publico/contabilidad/cartera" class="btn-venta btn-factura"><i class="fa-solid fa-briefcase"></i> Cartera (C$)</a>
+            <form method="GET" action="/Cycsa/publico/ventas" style="display:flex;gap:8px;">
+                <input type="hidden" name="estado" value="<?= htmlspecialchars($estado) ?>">
+                <input name="q" value="<?= htmlspecialchars($busqueda) ?>" placeholder="O/S, cliente o factura..." style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;min-width:240px;">
+                <button class="btn-venta btn-cobrar"><i class="fa-solid fa-search"></i> Buscar</button>
+            </form>
+        </div>
     </div>
 
     <?php if (!empty($exito)): ?><div class="alert alert-success"><?= htmlspecialchars($exito) ?></div><?php endif; ?>
@@ -62,11 +66,15 @@
                     <td style="color:<?= (float)$orden['saldo'] > 0 ? '#b91c1c' : '#15803d' ?>;font-weight:800;">C$ <?= number_format((float)$orden['saldo'], 2) ?></td>
                     <td><span class="estado-venta <?= $pagada ? 'estado-pagado' : ($parcial ? 'estado-parcial' : 'estado-pendiente') ?>"><i class="fa-solid <?= $pagada ? 'fa-circle-check' : 'fa-clock' ?>"></i><?= htmlspecialchars($orden['estado_pago']) ?></span></td>
                     <td style="text-align:right;white-space:nowrap;">
-                        <a class="btn-venta btn-factura" target="_blank" href="/Cycsa/publico/ventas/imprimir-factura?id_os=<?= (int)$orden['id'] ?>"><i class="fa-solid fa-print"></i> Factura</a>
+                        <?php $qsFac = !empty($orden['id_factura']) ? ('id_factura=' . (int)$orden['id_factura']) : ('id_os=' . (int)$orden['id']); ?>
+                        <a class="btn-venta btn-factura" target="_blank" href="/Cycsa/publico/ventas/imprimir-factura?<?= $qsFac ?>"><i class="fa-solid fa-print"></i> Factura</a>
+                        <a class="btn-venta btn-factura" target="_blank" href="/Cycsa/publico/ventas/imprimir-factura?<?= $qsFac ?>&formato=preimpreso" title="Formato preimpreso 6399"><i class="fa-solid fa-ruler-combined"></i> 6399</a>
                         <?php if (!$pagada): ?>
                             <button class="btn-venta btn-cobrar" type="button" onclick='abrirVenta(<?= json_encode([
                                 'id'=>(int)$orden['id'], 'os'=>$orden['codigo_os'], 'factura'=>$orden['factura_numero'],
-                                'saldo'=>(float)$orden['saldo'], 'cliente'=>$orden['cliente_nombre']
+                                'saldo'=>(float)$orden['saldo'], 'cliente'=>$orden['cliente_nombre'],
+                                'id_cxc'=>(int)($orden['cxc_id'] ?? 0), 'dias_credito'=>(int)($orden['cliente_dias_credito'] ?? 30),
+                                'exonerado'=>!empty($orden['cliente_exonerado']) ? 1 : 0
                             ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'><i class="fa-solid fa-cash-register"></i> <?= $parcial ? 'Registrar abono' : 'Facturar / cobrar' ?></button>
                         <?php endif; ?>
                     </td>
@@ -87,14 +95,19 @@
         <form method="POST" action="/Cycsa/publico/ventas/procesar-facturacion">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
             <input type="hidden" name="id_os" id="ventaIdOs">
+            <input type="hidden" name="id_cxc" id="ventaIdCxc">
             <div class="venta-grid">
-                <div class="venta-field"><label>Número de factura</label><input name="factura_numero" id="ventaFactura" required></div>
+                <div class="venta-field"><label>Serie</label><input name="serie" id="ventaSerie" value="A" maxlength="8"></div>
+                <div class="venta-field"><label>Número de factura (opcional: auto)</label><input name="factura_numero" id="ventaFactura" placeholder="Vacío = consecutivo automático"></div>
                 <div class="venta-field"><label>Monto a registrar (C$)</label><input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" autocomplete="off" min="0.01" name="monto" id="ventaMonto" required></div>
                 <div class="venta-field"><label>Método</label><select name="metodo_pago" id="ventaMetodo" onchange="cambiarMetodoVenta()"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option><option value="credito">Crédito</option></select></div>
                 <div class="venta-field"><label>Fecha</label><input type="date" name="fecha" value="<?= date('Y-m-d') ?>" required></div>
                 <div class="venta-field" id="ventaBanco" style="display:none;"><label>Cuenta bancaria receptora</label><select name="id_banco_cuenta" id="ventaBancoSelect"><option value="">Seleccione...</option><?php foreach ($bancos as $banco): ?><option value="<?= (int)$banco['id'] ?>"><?= htmlspecialchars($banco['banco_nombre'].' - '.$banco['numero_cuenta'].' ('.$banco['moneda'].')') ?></option><?php endforeach; ?></select></div>
                 <div class="venta-field" id="ventaReferencia" style="display:none;"><label>Referencia bancaria</label><input name="referencia"></div>
-                <div class="venta-field" id="ventaCredito" style="display:none;"><label>Plazo de crédito (días)</label><input type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" min="1" max="180" name="dias_credito" value="30"></div>
+                <div class="venta-field" id="ventaCredito" style="display:none;"><label>Plazo de crédito (días)</label><input type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" min="0" max="180" name="dias_credito" id="ventaDiasCredito" value="30"></div>
+                <div class="venta-field"><label style="display:flex;align-items:center;gap:6px;margin-top:8px;"><input type="checkbox" name="exonerada" value="1" id="ventaExonerada" style="width:auto;"> Factura Exonerada (IVA C$ 0.00)</label></div>
+                <div class="venta-field"><label>N° Exoneración</label><input name="numero_exoneracion" id="ventaNumExoneracion" placeholder="Si aplica"></div>
+                <div class="venta-field" style="grid-column:1 / -1;"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" name="nueva_factura_parcial" value="1" id="ventaNuevaParcial" style="width:auto;"> Emitir como nueva factura parcial / mensual independiente</label></div>
             </div>
             <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px;border-top:1px solid #e2e8f0;padding-top:16px;">
                 <button type="button" class="btn-venta" onclick="cerrarVenta()">Cancelar</button>
@@ -107,9 +120,13 @@
 <script>
 function abrirVenta(datos) {
     document.getElementById('ventaIdOs').value = datos.id;
-    document.getElementById('ventaFactura').value = datos.factura;
+    document.getElementById('ventaIdCxc').value = datos.id_cxc || '';
+    document.getElementById('ventaFactura').value = datos.id_cxc ? (datos.factura || '') : '';
     document.getElementById('ventaMonto').value = Number(datos.saldo || 0).toFixed(2);
     document.getElementById('ventaResumen').textContent = datos.os + ' · ' + datos.cliente;
+    document.getElementById('ventaDiasCredito').value = String(datos.dias_credito || 30);
+    document.getElementById('ventaExonerada').checked = !!datos.exonerado;
+    document.getElementById('ventaNuevaParcial').checked = false;
     document.getElementById('ventaMetodo').value = 'efectivo';
     cambiarMetodoVenta();
     document.getElementById('modalVenta').style.display = 'block';

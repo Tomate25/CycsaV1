@@ -18,8 +18,13 @@ def fusionar_y_enumerar(ruta_principal: str, ruta_adjunto: str, ruta_salida: str
         return False
 
     try:
-        reader_principal = PdfReader(ruta_principal)
-        reader_adjunto = PdfReader(ruta_adjunto)
+        reader_principal = PdfReader(ruta_principal, strict=False)
+        reader_adjunto = PdfReader(ruta_adjunto, strict=False)
+        if reader_adjunto.is_encrypted:
+            try:
+                reader_adjunto.decrypt('')
+            except Exception:
+                pass
 
         writer_combinado = PdfWriter()
         for p in reader_principal.pages:

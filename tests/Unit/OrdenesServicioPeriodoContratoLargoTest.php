@@ -522,7 +522,7 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
         $idsActivos = array_map(static fn($e) => (int)$e['id'], $osAprobada['ensayos'] ?? []);
         $this->assertContains($idDetA, $idsActivos);
         $this->assertNotContains($idDetB, $idsActivos, 'El producto B desmarcado en Editar y Aprobar debe quedar desactivado.');
-        $this->assertCount(2, $idsActivos, 'Debe quedar activo A + el nuevo producto C agregado al aprobar.');
+        $this->assertCount(1, $idsActivos, 'No debe agregar productos nuevos desde Editar/Aprobar O/S; solo debe quedar activo A.');
 
         // Verificar que B sigue en ensayos_todos con permitido = 0 (no borrado)
         $encontradoB = null;
@@ -536,15 +536,8 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
         $this->assertSame(0, (int)$encontradoB['permitido']);
 
         // 2. Desde "Guardar Cambios" (sin re-aprobar) en O/S ya aprobada: reactivar B conservando estado Aprobada
-        $idDetC = 0;
-        foreach ($idsActivos as $idAct) {
-            if ($idAct !== $idDetA) {
-                $idDetC = $idAct;
-            }
-        }
-        $_POST['ensayos_permitidos'] = [$idDetA, $idDetB, $idDetC];
-        $_POST['productos_agregar_json'] = '[]';
-        unset($_POST['aprobar_al_guardar']);
+        $_POST['ensayos_permitidos'] = [$idDetA, $idDetB];
+        unset($_POST['productos_agregar_json'], $_POST['aprobar_al_guardar']);
 
         ob_start();
         $ctrl->actualizar(new Peticion(), new Respuesta());
@@ -604,5 +597,353 @@ class OrdenesServicioPeriodoContratoLargoTest extends TestCase {
         $this->assertStringContainsString('Abrir PDF Cotización', $htmlAnexo);
 
         $_SESSION['usuario_rol'] = 1;
+    }
+
+    public function testServicioMensualPermiteCantidadFijaEnAlgunosProductosEInfinitoEnLosDemas(): void {
+        $prods = $this->db->query("SELECT id, nombre_comercial FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 3")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(3, $prods, 'Se requieren al menos 3 productos activos en cycsa_test.');
+
+        // 1. Construir Anexo Mensual desde POST con 1 ensayo sin cantidad (∞) y 1 con cantidad fija (15)
+        $postAnexo = [
+            'es_mensual' => '1',
+            'incluir_anexo_tecnico' => '1',
+            'anexo_mensual' => [
+                'modalidad' => 'mensual',
+                'ensayos_presente' => '1',
+                'condiciones_presente' => '1',
+                'ensayo_incluido' => [0 => '1', 1 => '1'],
+                'ensayo_id_producto' => [0 => (string)$prods[0]['id'], 1 => (string)$prods[1]['id']],
+                'ensayo_categoria' => [0 => 'Suelo', 1 => 'Concreto'],
+                'ensayo_nombre' => [0 => (string)$prods[0]['nombre_comercial'], 1 => (string)$prods[1]['nombre_comercial']],
+                'ensayo_cantidad' => [0 => '', 1 => '15'],
+                'ensayo_unidad' => [0 => 'Ensayo', 1 => 'Cilindro'],
+            ],
+        ];
+        $anexo = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost($postAnexo, true);
+        $this->assertNull($anexo['ensayos'][0]['cantidad'], 'El ensayo sin cantidad debe quedar en null (∞).');
+        $this->assertSame(15.0, (float)$anexo['ensayos'][1]['cantidad'], 'El ensayo con cantidad debe conservar el dígito 15.');
+        $this->assertSame('Cilindro', (string)$anexo['ensayos'][1]['unidad_medida']);
+
+        // 2. Renderizar Anexo HTML (pantalla y PDF): debe mostrar ∞ para el primero y "15 Cilindro" para el segundo
+        $htmlAnexo = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::renderHtml($anexo, true);
+        $this->assertStringContainsString('&infin;', $htmlAnexo);
+        $this->assertStringContainsString('<strong>15</strong>', $htmlAnexo);
+        $this->assertStringContainsString('Cilindro', $htmlAnexo);
+
+        // 3. Guardar anexo en cotización mensual y sincronizar ensayos operativos en cotizacion_detalles
+        $anexoJson = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar($anexo);
+        $this->db->prepare("UPDATE cotizaciones SET es_mensual = 1, incluir_anexo_tecnico = 1, anexo_tecnico = ? WHERE id = ?")
+            ->execute([$anexoJson, $this->idCotizacionPrueba]);
+        $this->db->prepare("UPDATE ordenes_servicio SET es_multimes = 1, tipo_contrato = 'Marco', duracion_meses = 3 WHERE id = ?")
+            ->execute([$this->idOSPrueba]);
+
+        $insertados = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion(
+            $this->db,
+            $this->idCotizacionPrueba,
+            $this->idOSPrueba
+        );
+        $this->assertSame(2, $insertados);
+
+        $stDets = $this->db->prepare("SELECT id, id_producto, cantidad, cantidad_ilimitada FROM cotizacion_detalles WHERE id_cotizacion = ? ORDER BY id ASC");
+        $stDets->execute([$this->idCotizacionPrueba]);
+        $dets = $stDets->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(2, $dets);
+        $this->assertSame(1, (int)$dets[0]['cantidad_ilimitada'], 'El ensayo sin cantidad debe marcarse cantidad_ilimitada = 1.');
+        $this->assertSame(0, (int)$dets[1]['cantidad_ilimitada'], 'El ensayo con cantidad 15 debe marcarse cantidad_ilimitada = 0.');
+        $this->assertSame(15.0, (float)$dets[1]['cantidad']);
+
+        // 4. Verificar FM-39 (OrdenesServicio/Vistas/detalle.php): muestra ∞ en fila 1 y 15 en fila 2
+        $os = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $esModoPdfRgFm39 = false;
+        $hojasServicioOs = [];
+        $mostrar_bitacora = false;
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/OrdenesServicio/Vistas/detalle.php';
+        $htmlFm39 = (string)ob_get_clean();
+        $this->assertStringContainsString('&infin;', $htmlFm39);
+        $this->assertMatchesRegularExpression('/<td[^>]*>\s*15\s*<\/td>/', $htmlFm39, 'FM-39 debe mostrar el dígito 15 para el ensayo con cantidad fija.');
+
+        // 5. Cambiar vía ejecutarAmpliacionPeriodoYProductos: fila 1 pasa a cantidad fija 8 y fila 2 pasa a ∞,
+        //    y agregar producto 3 con cantidad fija 4
+        $hsCtrl = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
+        $resAmp = $hsCtrl->ejecutarAmpliacionPeriodoYProductos(
+            $this->idOSPrueba,
+            [
+                'omitir_actualizacion_periodo' => true,
+                'productos_modificar' => [
+                    ['id_detalle' => (int)$dets[0]['id'], 'cantidad' => 8, 'cantidad_ilimitada' => 0],
+                    ['id_detalle' => (int)$dets[1]['id'], 'cantidad' => 1, 'cantidad_ilimitada' => 1],
+                ],
+                'productos_agregar' => [
+                    ['id_producto' => (int)$prods[2]['id'], 'descripcion_ensayo' => (string)$prods[2]['nombre_comercial'], 'cantidad' => 4, 'cantidad_ilimitada' => 0],
+                ],
+            ],
+            1,
+            'Tester'
+        );
+        $this->assertTrue((bool)($resAmp['ok'] ?? false));
+
+        $stDets->execute([$this->idCotizacionPrueba]);
+        $detsPost = $stDets->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(3, $detsPost);
+        $this->assertSame(0, (int)$detsPost[0]['cantidad_ilimitada']);
+        $this->assertSame(8.0, (float)$detsPost[0]['cantidad']);
+        $this->assertSame(1, (int)$detsPost[1]['cantidad_ilimitada']);
+        $this->assertSame(0, (int)$detsPost[2]['cantidad_ilimitada']);
+        $this->assertSame(4.0, (float)$detsPost[2]['cantidad']);
+    }
+
+    public function testAprobarOSRegistraAutomaticamenteFirmaCapturandoUsuario(): void {
+        $prod = $this->db->query("SELECT id, nombre_comercial FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $this->assertIsArray($prod);
+        $this->db->prepare("INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, 2, 100, 200)")
+            ->execute([$this->idCotizacionPrueba, (int)$prod['id'], (string)$prod['nombre_comercial']]);
+        $idDet = (int)$this->db->lastInsertId();
+
+        // Tomar un usuario real de cycsa_test
+        $uRow = $this->db->query("SELECT id, nombre, id_rol FROM usuarios WHERE activo = 1 ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $this->assertIsArray($uRow);
+        $uid = (int)$uRow['id'];
+        $uNombre = trim((string)$uRow['nombre']);
+
+        $this->db->prepare("UPDATE ordenes_servicio SET estado = 'Estado 2: Revision', autorizado_admin_usuario_id = NULL, autorizado_admin_nombre = NULL, autorizado_admin_fecha = NULL WHERE id = ?")
+            ->execute([$this->idOSPrueba]);
+
+        $_SESSION['usuario_id'] = $uid;
+        $_SESSION['usuario_rol'] = 1;
+        $_SESSION['usuario_nombre'] = $uNombre;
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $_SESSION['csrf_token'],
+            'id_os' => $this->idOSPrueba,
+            'ensayos_permitidos' => [$idDet],
+        ];
+
+        $ctrl = new OrdenesServicioControlador();
+        ob_start();
+        $ctrl->aprobarOS(new Peticion(), new Respuesta());
+        ob_end_clean();
+
+        $osPost = $this->osModelo->obtenerPorId($this->idOSPrueba);
+        $this->assertSame('Aprobada', (string)($osPost['estado'] ?? ''));
+        $this->assertSame($uid, (int)($osPost['autorizado_admin_usuario_id'] ?? 0), 'Debe capturar el ID del usuario que aprobó la O/S.');
+        $this->assertSame($uNombre, (string)($osPost['autorizado_admin_nombre'] ?? ''), 'Debe capturar el nombre real del usuario que aprobó la O/S.');
+        $this->assertNotEmpty($osPost['autorizado_admin_fecha'] ?? null, 'Debe sellar fecha y hora automática al aprobar la O/S.');
+
+        $historial = \Cycsa\Modulos\OrdenesServicio\Servicios\ValidacionOrdenServicioServicio::obtenerHistorial($this->db, $this->idOSPrueba);
+        $firmaHist = array_values(array_filter(
+            $historial,
+            static fn(array $h): bool => ($h['campo_validacion'] ?? '') === 'autorizado_admin' && ($h['accion'] ?? '') === 'validar'
+        ));
+        $this->assertNotEmpty($firmaHist, 'Debe quedar registro inmutable en el historial de validaciones/firmas.');
+        $this->assertSame($uNombre, (string)($firmaHist[0]['usuario_nombre'] ?? ''));
+    }
+
+    public function testCotizacionMensualPropagaCantidadDirectaAOSYEditarOSPermiteAumentarYAgregarProductos(): void {
+        $prods = $this->db->query("SELECT id, nombre_comercial, COALESCE(unidad_medida, 'Unidad') AS unidad_medida FROM productos WHERE activo = 1 ORDER BY id ASC LIMIT 4")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertCount(4, $prods, 'Se requieren al menos 4 productos activos en cycsa_test.');
+
+        $idUser = (int)$this->db->query("SELECT id FROM usuarios ORDER BY id ASC LIMIT 1")->fetchColumn();
+        $cotModelo = new \Cycsa\Modulos\Cotizaciones\Modelos\CotizacionModelo();
+        $codCotMens = 'COT-MP-' . substr(uniqid(), -6);
+        $anexoPost = \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::construirDesdePost([
+            'es_mensual' => '1',
+            'incluir_anexo_tecnico' => '1',
+            'anexo_mensual' => [
+                'modalidad' => 'mensual',
+                'ensayos_presente' => '1',
+                'condiciones_presente' => '1',
+                'ensayo_incluido' => [0 => '1', 1 => '1', 2 => '1'],
+                'ensayo_id_producto' => [
+                    0 => (string)$prods[0]['id'],
+                    1 => (string)$prods[1]['id'],
+                    2 => (string)$prods[2]['id'],
+                ],
+                'ensayo_categoria' => [0 => 'Concreto', 1 => 'Concreto', 2 => 'Suelo'],
+                'ensayo_nombre' => [
+                    0 => (string)$prods[0]['nombre_comercial'],
+                    1 => (string)$prods[1]['nombre_comercial'],
+                    2 => (string)$prods[2]['nombre_comercial'],
+                ],
+                // Producto 0 viene también en tabla comercial con cantidad 12 y vacío en anexo (no debe perder 12).
+                // Producto 1 tiene cantidad fija 16 en anexo mensual.
+                // Producto 2 queda vacío (∞).
+                'ensayo_cantidad' => [0 => '', 1 => '16', 2 => ''],
+                'ensayo_unidad' => [0 => 'Unidad', 1 => 'Cilindro', 2 => 'Ensayo'],
+            ],
+        ], true);
+
+        $idCotNueva = 0;
+        $idOsAuto = 0;
+        try {
+            $okSave = $cotModelo->guardarCotizacionCompleta([
+                'codigo' => $codCotMens,
+                'id_cliente' => $this->idClientePrueba,
+                'id_cliente_factura' => $this->idClientePrueba,
+                'id_cliente_informe' => $this->idClientePrueba,
+                'condicion_comercial' => 'credito',
+                'tipo_moneda' => 1,
+                'id_usuario_creador' => $idUser,
+                'id_responsable_interno' => $idUser,
+                'atencion_a' => 'Ing. Obra',
+                'direccion_cliente' => 'Managua',
+                'nombre_proyecto' => 'Proyecto Propagación Mensual',
+                'direccion_proyecto' => 'Km 10',
+                'prioridad' => 'Normal',
+                'fecha_limite' => null,
+                'condicion_pago' => 'Crédito 30 días',
+                'tiempo_entrega' => 'Mensual',
+                'vigencia_oferta' => '15 días',
+                'es_mensual' => 1,
+                'duracion_meses' => 3,
+                'fecha_inicio_periodo' => '2026-12-01',
+                'fecha_fin_periodo' => '2027-03-01',
+                'periodicidad' => 'Mensual',
+                'configuracion_notas' => '{}',
+                'contactos' => '[]',
+                'incluir_anexo_tecnico' => 1,
+                'anexo_tecnico' => \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::codificar($anexoPost),
+                'archivo_adjunto' => null,
+                'subtotal' => 1200.00,
+                'descuento' => 0.00,
+                'exonerado' => 0,
+                'exoneracion_no' => null,
+                'impuesto' => 180.00,
+                'total' => 1380.00,
+                'fecha_entrega' => null,
+                'fecha_seguimiento' => null,
+            ], [
+                [
+                    'id_producto' => null,
+                    'descripcion' => 'Servicio mensual de laboratorio in situ (90 días)',
+                    'unidad_medida' => 'Mes',
+                    'cantidad' => 3,
+                    'precio' => 0.00,
+                    'subtotal' => 0.00,
+                ],
+                [
+                    'id_producto' => (int)$prods[0]['id'],
+                    'descripcion' => (string)$prods[0]['nombre_comercial'],
+                    'unidad_medida' => (string)$prods[0]['unidad_medida'],
+                    'cantidad' => 12,
+                    'precio' => 100.00,
+                    'subtotal' => 1200.00,
+                ],
+            ]);
+            $this->assertTrue($okSave);
+
+            $stIdCot = $this->db->prepare("SELECT id FROM cotizaciones WHERE codigo = ? LIMIT 1");
+            $stIdCot->execute([$codCotMens]);
+            $idCotNueva = (int)$stIdCot->fetchColumn();
+            $this->assertGreaterThan(0, $idCotNueva);
+
+            // Aprobar por cliente -> crea O/S y sincroniza ensayos y cantidades del anexo mensual
+            $okApr = $cotModelo->registrarDecisionCliente($idCotNueva, 'Aprobada por Cliente');
+            $this->assertTrue($okApr);
+
+            $stOs = $this->db->prepare("SELECT id FROM ordenes_servicio WHERE id_cotizacion = ? LIMIT 1");
+            $stOs->execute([$idCotNueva]);
+            $idOsAuto = (int)$stOs->fetchColumn();
+            $this->assertGreaterThan(0, $idOsAuto);
+
+            $osAuto = $this->osModelo->obtenerPorId($idOsAuto);
+            $this->assertIsArray($osAuto);
+            $ensByProd = [];
+            foreach (($osAuto['ensayos'] ?? []) as $eRow) {
+                $ensByProd[(int)($eRow['id_producto'] ?? 0)] = $eRow;
+            }
+
+            $p0 = $ensByProd[(int)$prods[0]['id']] ?? null;
+            $p1 = $ensByProd[(int)$prods[1]['id']] ?? null;
+            $p2 = $ensByProd[(int)$prods[2]['id']] ?? null;
+            $this->assertIsArray($p0, 'Producto 0 (tabla comercial mensual) debe llegar a la O/S.');
+            $this->assertIsArray($p1, 'Producto 1 (anexo mensual con cantidad 16) debe llegar a la O/S.');
+            $this->assertIsArray($p2, 'Producto 2 (anexo mensual ilimitado) debe llegar a la O/S.');
+
+            $this->assertSame(12.0, (float)$p0['cantidad']);
+            $this->assertFalse(esDetalleCantidadIlimitada($p0, true), 'Producto 0 con cantidad 12 en cotización mensual NO debe convertirse en ∞.');
+            $this->assertSame(16.0, (float)$p1['cantidad']);
+            $this->assertFalse(esDetalleCantidadIlimitada($p1, true), 'Producto 1 con cantidad 16 en anexo mensual debe llegar con dígito 16 a la O/S.');
+            $this->assertSame('Cilindro', (string)$p1['unidad_medida']);
+            $this->assertTrue(esDetalleCantidadIlimitada($p2, true), 'Producto 2 sin cantidad en anexo mensual debe quedar ilimitado (∞).');
+
+            // Verificar que editar.php muestra cantidades en solo lectura (heredadas de cotización) y NO permite agregar productos ni aumentar cantidades
+            $os = $osAuto;
+            $cotizacion = $cotModelo->obtenerPorId($idCotNueva);
+            $detalles = $osAuto['ensayos'];
+            $clientes = [];
+            $productos_catalogo = $prods;
+            $es_servicio_mensual = true;
+            $ensayosPermitidosActuales = [];
+            ob_start();
+            include dirname(__DIR__, 2) . '/app/Modulos/OrdenesServicio/Vistas/editar.php';
+            $htmlEditarOs = (string)ob_get_clean();
+            $this->assertStringNotContainsString('name="productos_agregar_json"', $htmlEditarOs);
+            $this->assertStringNotContainsString('id="os_edit_select_cat"', $htmlEditarOs);
+            $this->assertStringNotContainsString('name="ensayos_cantidad[', $htmlEditarOs);
+            $this->assertStringContainsString('16', $htmlEditarOs);
+            $this->assertStringContainsString('&infin;', $htmlEditarOs);
+
+            // Enviar POST forjado con ensayos_cantidad y productos_agregar_json -> actualizar() debe IGNORAR ambos y conservar las cantidades originales de la cotización
+            $this->db->prepare("UPDATE ordenes_servicio SET estado = 'Aprobada' WHERE id = ?")->execute([$idOsAuto]);
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = [
+                'csrf_token' => $_SESSION['csrf_token'],
+                'id_os' => $idOsAuto,
+                'atencion_a' => (string)($osAuto['atencion_a'] ?? ''),
+                'nombre_proyecto' => (string)($osAuto['nombre_proyecto'] ?? ''),
+                'forma_pago' => (string)($osAuto['forma_pago'] ?? ''),
+                'condicion_comercial' => (string)($osAuto['condicion_comercial'] ?? 'credito'),
+                'id_cliente_factura' => (int)($osAuto['id_cliente_factura'] ?? $this->idClientePrueba),
+                'id_cliente_informe' => (int)($osAuto['id_cliente_informe'] ?? $this->idClientePrueba),
+                'notas_condiciones' => (string)($osAuto['notas_condiciones'] ?? ''),
+                'es_multimes' => '1',
+                'duracion_meses' => '3',
+                'fecha_inicio' => '2026-12-01',
+                'fecha_fin' => '2027-03-01',
+                'periodicidad' => 'Mensual',
+                'ensayos_edit_presente' => '1',
+                'ensayos_permitidos' => [(int)$p0['id'], (int)$p1['id'], (int)$p2['id']],
+                'ensayos_cantidad' => [
+                    (int)$p0['id'] => '99',
+                    (int)$p1['id'] => '99',
+                    (int)$p2['id'] => '99',
+                ],
+                'productos_agregar_json' => json_encode([[
+                    'id_producto' => (int)$prods[3]['id'],
+                    'descripcion_ensayo' => (string)$prods[3]['nombre_comercial'],
+                    'unidad_medida' => (string)$prods[3]['unidad_medida'],
+                    'cantidad' => 5,
+                    'cantidad_ilimitada' => 0,
+                ]], JSON_UNESCAPED_UNICODE),
+            ];
+
+            $ctrl = new OrdenesServicioControlador();
+            ob_start();
+            $ctrl->actualizar(new Peticion(), new Respuesta());
+            ob_end_clean();
+
+            $osPost = $this->osModelo->obtenerPorId($idOsAuto);
+            $this->assertSame('Aprobada', (string)($osPost['estado'] ?? ''));
+            $postByProd = [];
+            foreach (($osPost['ensayos'] ?? []) as $ePost) {
+                $postByProd[(int)($ePost['id_producto'] ?? 0)] = $ePost;
+            }
+            $this->assertSame(12.0, (float)($postByProd[(int)$prods[0]['id']]['cantidad'] ?? 0), 'No debe permitir aumentar cantidad de P0 desde Editar O/S.');
+            $this->assertSame(16.0, (float)($postByProd[(int)$prods[1]['id']]['cantidad'] ?? 0), 'No debe permitir aumentar cantidad de P1 desde Editar O/S.');
+            $this->assertTrue(esDetalleCantidadIlimitada($postByProd[(int)$prods[2]['id']], true), 'P2 debe mantenerse ilimitado (∞).');
+            $this->assertArrayNotHasKey((int)$prods[3]['id'], $postByProd, 'No debe permitir agregar productos nuevos desde Editar O/S.');
+        } finally {
+            if ($idOsAuto > 0) {
+                $this->db->prepare("DELETE FROM ordenes_servicio_ampliaciones WHERE id_os = ?")->execute([$idOsAuto]);
+                $this->db->prepare("DELETE FROM orden_servicio_ensayos_permitidos WHERE id_os = ?")->execute([$idOsAuto]);
+                $this->db->prepare("DELETE FROM ordenes_servicio WHERE id = ?")->execute([$idOsAuto]);
+            }
+            if ($idCotNueva > 0) {
+                $this->db->prepare("DELETE FROM cuentas_por_cobrar WHERE factura_numero = ?")->execute(['FAC-' . $codCotMens]);
+                $this->db->prepare("DELETE FROM cotizacion_detalles WHERE id_cotizacion = ?")->execute([$idCotNueva]);
+                $this->db->prepare("DELETE FROM cotizaciones WHERE id = ?")->execute([$idCotNueva]);
+            }
+        }
     }
 }

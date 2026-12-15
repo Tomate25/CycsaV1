@@ -66,7 +66,7 @@ $tituloBannerHeader = $cotEsMensualForm
     : 'ANEXO TÉCNICO – ALCANCE DEL SERVICIO PUNTUAL';
 $subtituloBannerHeader = $cotEsMensualForm
     ? 'Se adjunta automáticamente en la vista oficial y en el PDF de la cotización mensual.'
-    : 'Agrega o quita productos del Catálogo directamente en el anexo. Se incluye en la cotización, PDF y O/S.';
+    : 'Opcional en cotizaciones normales (desactivado por defecto). Solo se incluye si marcas "Incluir Anexo".';
 ?>
 <!-- ANEXO TÉCNICO – ALCANCE DEL SERVICIO (Disponible en Modalidad Puntual y Mensual) -->
 <div id="cot_anexo_mensual_bloque" style="display: block; margin-top: 16px; background: #ffffff; border: 1.5px solid #1F3864; border-radius: 10px; overflow: hidden;">
@@ -120,7 +120,7 @@ $subtituloBannerHeader = $cotEsMensualForm
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
                 <div>
                     <label class="form-label" style="margin: 0; color: #1F3864; font-weight: 700;">3. Productos y ensayos incluidos en el anexo (Catálogo de Productos)</label>
-                    <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">Agrega productos directamente desde el Catálogo de Productos/Ensayos o quita los que no apliquen.</div>
+                    <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">Agrega productos directamente desde el Catálogo o quita los que no apliquen. En <strong>Cantidad</strong>, deja vacío para <strong>&infin; (ilimitado)</strong> o escribe el número específico.</div>
                 </div>
                 <div style="display: inline-flex; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="btn btn-primary btn-sm" onclick="abrirModalCatalogoAnexo()">
@@ -156,15 +156,16 @@ $subtituloBannerHeader = $cotEsMensualForm
                     <thead>
                         <tr>
                             <th style="width: 52px; text-align: center;">Incl.</th>
-                            <th style="width: 22%;">Categoría</th>
+                            <th style="width: 20%;">Categoría</th>
                             <th>Producto / Ensayo incluido</th>
+                            <th style="width: 165px; text-align: center;" title="Dejar vacío para cantidad ilimitada (∞) o escribir una cantidad específica con su unidad de medida">Cantidad / Unidad <span style="font-weight:400; color:#64748b;">(Vacío=&infin;)</span></th>
                             <th style="width: 66px; text-align: center;">Quitar</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if (empty($ensayosLista)): ?>
                             <tr class="anx-empty-row">
-                                <td colspan="4" style="text-align: center; padding: 16px; color: #64748b; font-size: 12.5px;">
+                                <td colspan="5" style="text-align: center; padding: 16px; color: #64748b; font-size: 12.5px;">
                                     Aún no hay productos agregados en este anexo. Usa <strong>"Buscar en Catálogo"</strong> o el selector superior para agregar productos.
                                 </td>
                             </tr>
@@ -174,6 +175,12 @@ $subtituloBannerHeader = $cotEsMensualForm
                                 $idProdE = !empty($ens['id_producto']) ? (int)$ens['id_producto'] : 0;
                                 $codE = trim((string)($ens['codigo_servicio'] ?? ''));
                                 $norE = trim((string)($ens['norma_astm'] ?? ''));
+                                $cantE = (isset($ens['cantidad']) && $ens['cantidad'] !== '' && $ens['cantidad'] !== null && is_numeric($ens['cantidad']) && (float)$ens['cantidad'] > 0)
+                                    ? ((abs((float)$ens['cantidad'] - round((float)$ens['cantidad'])) < 0.0001)
+                                        ? (string)(int)round((float)$ens['cantidad'])
+                                        : rtrim(rtrim(number_format((float)$ens['cantidad'], 2, '.', ''), '0'), '.'))
+                                    : '';
+                                $uniE = trim((string)($ens['unidad_medida'] ?? '')) ?: 'Unidad';
                             ?>
                             <tr data-anx-prod-id="<?= $idProdE > 0 ? $idProdE : '' ?>">
                                 <td style="text-align: center; vertical-align: middle;">
@@ -198,6 +205,12 @@ $subtituloBannerHeader = $cotEsMensualForm
                                                 <i class="fa-solid fa-pen-fancy"></i> Texto personalizado
                                             </span>
                                         <?php endif; ?>
+                                    </div>
+                                </td>
+                                <td style="text-align: center; vertical-align: middle;">
+                                    <div style="display: flex; align-items: center; gap: 4px; justify-content: center;">
+                                        <input type="number" name="anexo_mensual[ensayo_cantidad][<?= (int)$idxE ?>]" class="form-control anx-cant-input" min="1" step="any" value="<?= htmlspecialchars($cantE, ENT_QUOTES, 'UTF-8') ?>" placeholder="∞" title="Dejar vacío para cantidad ilimitada (∞) o escribir el número" oninput="toggleUnidadCantidadAnexo(this)" onchange="marcarAnexoEditado(); toggleUnidadCantidadAnexo(this);" style="width: 68px; text-align: center; font-weight: 700; padding: 5px 5px;">
+                                        <input type="text" name="anexo_mensual[ensayo_unidad][<?= (int)$idxE ?>]" class="form-control anx-uni-input" value="<?= htmlspecialchars($uniE, ENT_QUOTES, 'UTF-8') ?>" placeholder="Unidad" title="Unidad de medida" onchange="marcarAnexoEditado()" style="display: <?= $cantE !== '' ? 'block' : 'none' ?>; width: 82px; font-size: 11.5px; padding: 5px 6px;">
                                     </div>
                                 </td>
                                 <td style="text-align: center; vertical-align: middle;">
@@ -334,6 +347,15 @@ $subtituloBannerHeader = $cotEsMensualForm
         _anxUsuarioEdito = true;
     }
 
+    function toggleUnidadCantidadAnexo(inpCant) {
+        if (!inpCant) return;
+        const wrap = inpCant.parentElement;
+        const inpUni = wrap ? wrap.querySelector('.anx-uni-input') : null;
+        if (!inpUni) return;
+        const tieneCant = String(inpCant.value || '').trim() !== '' && parseFloat(inpCant.value) > 0;
+        inpUni.style.display = tieneCant ? 'block' : 'none';
+    }
+
     function escAnxHtml(str) {
         return String(str || '')
             .replace(/&/g, '&amp;')
@@ -466,7 +488,7 @@ $subtituloBannerHeader = $cotEsMensualForm
         if (filasReales.length === 0 && !emptyRow) {
             const tr = document.createElement('tr');
             tr.className = 'anx-empty-row';
-            tr.innerHTML = `<td colspan="4" style="text-align: center; padding: 16px; color: #64748b; font-size: 12.5px;">Aún no hay productos agregados en este anexo. Usa <strong>"Buscar en Catálogo"</strong> o el selector superior para agregar productos.</td>`;
+            tr.innerHTML = `<td colspan="5" style="text-align: center; padding: 16px; color: #64748b; font-size: 12.5px;">Aún no hay productos agregados en este anexo. Usa <strong>"Buscar en Catálogo"</strong> o el selector superior para agregar productos.</td>`;
             tbody.appendChild(tr);
         } else if (filasReales.length > 0 && emptyRow) {
             emptyRow.remove();
@@ -505,6 +527,11 @@ $subtituloBannerHeader = $cotEsMensualForm
         const nombre = (item?.ensayo || item?.nombre || '').trim();
         const codigo = (item?.codigo_servicio || item?.codigo || '').trim();
         const norma = (item?.norma_astm || item?.norma || '').trim();
+        const unidad = (item?.unidad_medida || item?.unidad || 'Unidad').trim() || 'Unidad';
+        const cantRaw = item?.cantidad;
+        const cantVal = (cantRaw !== undefined && cantRaw !== null && String(cantRaw).trim() !== '' && parseFloat(cantRaw) > 0)
+            ? String(cantRaw).trim()
+            : '';
         const incluido = (item && Object.prototype.hasOwnProperty.call(item, 'incluido')) ? !!item.incluido : true;
         const evitarDuplicado = opciones.evitarDuplicado !== false;
 
@@ -528,6 +555,15 @@ $subtituloBannerHeader = $cotEsMensualForm
                 if (chkExist && !chkExist.checked) {
                     chkExist.checked = true;
                     actualizarContadoresAnexoMensual();
+                }
+                if (cantVal !== '') {
+                    const inpCantEx = yaExiste.querySelector('.anx-cant-input');
+                    if (inpCantEx && inpCantEx.value.trim() === '') {
+                        inpCantEx.value = cantVal;
+                        if (typeof toggleUnidadCantidadAnexo === 'function') {
+                            toggleUnidadCantidadAnexo(inpCantEx);
+                        }
+                    }
                 }
                 if (opciones.notificarSiExiste) {
                     yaExiste.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -564,6 +600,12 @@ $subtituloBannerHeader = $cotEsMensualForm
                 <input type="hidden" name="anexo_mensual[ensayo_norma][${idx}]" value="${escAnxHtml(norma)}">
                 <input type="text" name="anexo_mensual[ensayo_nombre][${idx}]" class="form-control" value="${escAnxHtml(nombre)}" placeholder="Nombre del ensayo y norma ASTM..." onchange="marcarAnexoEditado(); renderizarChipsResumenAnexo();">
                 <div style="margin-top: 3px; font-size: 10.5px;">${badgeHtml}</div>
+            </td>
+            <td style="text-align: center; vertical-align: middle;">
+                <div style="display: flex; align-items: center; gap: 4px; justify-content: center;">
+                    <input type="number" name="anexo_mensual[ensayo_cantidad][${idx}]" class="form-control anx-cant-input" min="1" step="any" value="${escAnxHtml(cantVal)}" placeholder="∞" title="Dejar vacío para cantidad ilimitada (∞) o escribir el número" oninput="toggleUnidadCantidadAnexo(this)" onchange="marcarAnexoEditado(); toggleUnidadCantidadAnexo(this);" style="width: 68px; text-align: center; font-weight: 700; padding: 5px 5px;">
+                    <input type="text" name="anexo_mensual[ensayo_unidad][${idx}]" class="form-control anx-uni-input" value="${escAnxHtml(unidad)}" placeholder="Unidad" title="Unidad de medida" onchange="marcarAnexoEditado()" style="display: ${cantVal !== '' ? 'block' : 'none'}; width: 82px; font-size: 11.5px; padding: 5px 6px;">
+                </div>
             </td>
             <td style="text-align: center; vertical-align: middle;">
                 <button type="button" class="btn-remover" onclick="quitarFilaEnsayoAnexo(this)" title="Quitar del anexo"><i class="fa-solid fa-xmark"></i></button>
@@ -604,16 +646,24 @@ $subtituloBannerHeader = $cotEsMensualForm
             ? (prod.nombre + (prod.norma && !normAnxTxt(prod.nombre).includes(normAnxTxt(prod.norma)) ? ` – ${prod.norma}` : ''))
             : desc;
 
+        const cantTablaNum = parseFloat(info.cantidad || '');
+        const cantTablaVal = (!isNaN(cantTablaNum) && cantTablaNum > 0)
+            ? (Number.isInteger(cantTablaNum) ? String(cantTablaNum) : cantTablaNum.toFixed(2).replace(/\.?0+$/, ''))
+            : '';
+
         const agregado = agregarFilaEnsayoAnexo({
             id_producto: prod ? prod.id : pidRaw,
             categoria: prod ? (prod.categoria || 'General') : 'General',
             ensayo: nombreFinal,
             codigo_servicio: prod ? prod.codigo : String(info.codigo || ''),
             norma_astm: prod ? prod.norma : String(info.norma || ''),
+            unidad_medida: prod ? (prod.unidad || 'Unidad') : String(info.unidad || 'Unidad'),
+            cantidad: cantTablaVal,
             incluido: true
-        }, { evitarDuplicado: true, autoActivar: true, origenTabla: true, scroll: false });
+        }, { evitarDuplicado: true, autoActivar: false, origenTabla: true, scroll: false, resaltar: false });
 
-        if (agregado) {
+        const chkAnx = document.getElementById('chk_incluir_anexo_mensual');
+        if (agregado && chkAnx && chkAnx.checked) {
             mostrarFeedbackAnexo(`<i class="fa-solid fa-circle-check"></i> Servicio agregado automáticamente al anexo: <strong>${escAnxHtml(nombreFinal)}</strong>`);
         }
         return agregado;
@@ -711,6 +761,7 @@ $subtituloBannerHeader = $cotEsMensualForm
             ensayo: nombreFinal,
             codigo_servicio: prod.codigo,
             norma_astm: prod.norma,
+            unidad_medida: prod.unidad || 'Unidad',
             incluido: true
         }, { evitarDuplicado: true, autoActivar: true, notificarSiExiste: true });
         if (ok) {
@@ -852,6 +903,7 @@ $subtituloBannerHeader = $cotEsMensualForm
                 ensayo: prod.nombre + (prod.norma && !normAnxTxt(prod.nombre).includes(normAnxTxt(prod.norma)) ? ` – ${prod.norma}` : ''),
                 codigo_servicio: prod.codigo,
                 norma_astm: prod.norma,
+                unidad_medida: prod.unidad || 'Unidad',
                 incluido: true
             }, { evitarDuplicado: true, autoActivar: true });
             if (ok) agregadosCount++;
@@ -879,6 +931,7 @@ $subtituloBannerHeader = $cotEsMensualForm
                     : desc,
                 codigo_servicio: prod ? prod.codigo : (tr.querySelector('.spec-codigo')?.value || ''),
                 norma_astm: prod ? prod.norma : (tr.querySelector('.spec-norma')?.value || ''),
+                unidad_medida: prod ? (prod.unidad || 'Unidad') : (tr.querySelector('.spec-unidad')?.value || 'Unidad'),
                 incluido: true
             }, { evitarDuplicado: true, autoActivar: true });
             if (ok) agregados++;
@@ -906,7 +959,7 @@ $subtituloBannerHeader = $cotEsMensualForm
         if (bannerSub) {
             bannerSub.textContent = esMensual
                 ? 'Se adjunta automáticamente en la vista oficial y en el PDF de la cotización mensual.'
-                : 'Agrega o quita productos del Catálogo directamente en el anexo. Se incluye en la cotización, PDF y O/S.';
+                : 'Opcional en cotizaciones normales (desactivado por defecto). Solo se incluye si marcas "Incluir Anexo".';
         }
         if (modInp) modInp.value = esMensual ? 'mensual' : 'puntual';
         if (titInp) titInp.value = plantilla.titulo;

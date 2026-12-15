@@ -2,7 +2,7 @@
   "compactacion_densimetro_nuclear.md": {
     "docx_source": "Compactación Densimetro Nuclear.docx",
     "codigo_formato": "CYCSA-RT-FM-22 B V1-R2",
-    "ensayo_titulo": "CYCSA-PE-25 Método estándar para la determinación de densidad insitu y contenido de agua ( Densímetro nuclear). CYCSA-PE-13 Determinación del Contenido de Humedad en muestras de Suelo. CYCSA-PE-18 Determinación de las características de Compactación del Suelo por el Método de Proctor Estándar",
+    "ensayo_titulo": "Densidad y Humedad In Situ (Densímetro Nuclear) – ASTM D6938-23. (Proctor Estándar) – ASTM D698-12 (Reapproved 2021) Procedimiento A (TD)",
     "metodo_muestreo": "DE-ASTM D6938-23",
     "tipo_muestra": "Suelo ( Material del sitio Colector ZZZ)",
     "norma": "DE-ASTM D6938-23",
@@ -26,25 +26,27 @@
       "Capa (N°)": "",
       "Espesor (cm)": "",
       "Profundidad (cm)": "",
-      "P.V.S Max (kg/m³)": "CYCSA-PE-18",
-      "Humedad Óptima ((% )(P/P))": "CYCSA-PE-13",
-      "P.V.S.Sitio (kg/m³)": "CYCSA-PE-25",
-      "Humedad Sitio ((%) (P/P))": "CYCSA PE-25",
-      "Humedad Sitio (kg/m³)": "CYCSA PE-25",
-      "Compactación ((%) (P/P))": "CYCSA-PE-25",
+      "P.V.S Max (kg/m³)": "ASTM D698-12 (Reapproved 2021)",
+      "Humedad Óptima ((% )(P/P))": "ASTM D2216-19",
+      "P.V.S.Sitio (kg/m³)": "ASTM D6938-23",
+      "Humedad Sitio ((%) (P/P))": "ASTM D6938-23",
+      "Humedad Sitio (kg/m³)": "ASTM D6938-23",
+      "Compactación ((%) (P/P))": "ASTM D6938-23",
       "Fecha de muestreo": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente y está fuera del alcance de la acreditación.",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Notas: Ensayos realizados in Situ: CYCSA-PE-25.\" CYCSA-PE-13\",\"CYCSA-PE-18\""
+      "Nota: Ensayos realizados in Situ: Densidad y Humedad In Situ (Densímetro Nuclear) – ASTM D6938-23. (Proctor Estándar) – ASTM D698-12 (Reapproved 2021).",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "compactación_densimetro_nuclear.md": {
     "docx_source": "Compactación Densimetro Nuclear.docx",
     "codigo_formato": "CYCSA-RT-FM-22 B V1-R2",
-    "ensayo_titulo": "CYCSA-PE-25 Método estándar para la determinación de densidad insitu y contenido de agua ( Densímetro nuclear). CYCSA-PE-13 Determinación del Contenido de Humedad en muestras de Suelo. CYCSA-PE-18 Determinación de las características de Compactación del Suelo por el Método de Proctor Estándar",
+    "ensayo_titulo": "Densidad y Humedad In Situ (Densímetro Nuclear) – ASTM D6938-23. (Proctor Estándar) – ASTM D698-12 (Reapproved 2021) Procedimiento A (TD)",
     "metodo_muestreo": "DE-ASTM D6938-23",
     "tipo_muestra": "Suelo ( Material del sitio Colector ZZZ)",
     "norma": "DE-ASTM D6938-23",
@@ -68,20 +70,22 @@
       "Capa (N°)": "",
       "Espesor (cm)": "",
       "Profundidad (cm)": "",
-      "P.V.S Max (kg/m³)": "CYCSA-PE-18",
-      "Humedad Óptima ((% )(P/P))": "CYCSA-PE-13",
-      "P.V.S.Sitio (kg/m³)": "CYCSA-PE-25",
-      "Humedad Sitio ((%) (P/P))": "CYCSA PE-25",
-      "Humedad Sitio (kg/m³)": "CYCSA PE-25",
-      "Compactación ((%) (P/P))": "CYCSA-PE-25",
+      "P.V.S Max (kg/m³)": "ASTM D698-12 (Reapproved 2021)",
+      "Humedad Óptima ((% )(P/P))": "ASTM D2216-19",
+      "P.V.S.Sitio (kg/m³)": "ASTM D6938-23",
+      "Humedad Sitio ((%) (P/P))": "ASTM D6938-23",
+      "Humedad Sitio (kg/m³)": "ASTM D6938-23",
+      "Compactación ((%) (P/P))": "ASTM D6938-23",
       "Fecha de muestreo": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente y está fuera del alcance de la acreditación.",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Notas: Ensayos realizados in Situ: CYCSA-PE-25.\" CYCSA-PE-13\",\"CYCSA-PE-18\""
+      "Nota: Ensayos realizados in Situ: Densidad y Humedad In Situ (Densímetro Nuclear) – ASTM D6938-23. (Proctor Estándar) – ASTM D698-12 (Reapproved 2021).",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "ensayos_varios.md": {
     "docx_source": "Ensayos Varios.docx",
@@ -318,7 +322,7 @@
   "formato_de_granulometria_de_suelo.md": {
     "docx_source": "Formato de Granulometria de Suelo.docx",
     "codigo_formato": "CYCSA-RT-FM-22 F V1-R2",
-    "ensayo_titulo": "CYCSA-PE-16 Determinación de análisis Granulométrico de",
+    "ensayo_titulo": "Granulometría de Suelos – ASTM D6913/D6913M-17 (2025), Límites de Atterberg de Suelos – ASTM D4318-26, Clasificación de Suelos (SUCS) – ASTM D2487-17 (2025).",
     "metodo_muestreo": "DE-ASTM4220/4220M-14",
     "tipo_muestra": "Suelo\tFecha de emisión\t2026-03-24",
     "norma": "DE-ASTM4220/4220M-14",
@@ -445,12 +449,13 @@
         "Resultado": ""
       }
     ],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayos realizados en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: CYCSA-PE-16; CYCSA-PE-17,CYCSA-PE-23",
-      "Nota 1: 120 litro al tubo se le agrego de agua ."
+      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: Granulometría de Suelos – ASTM D6913/D6913M-17 (2025), Límites de Atterberg de Suelos – ASTM D4318-26, Clasificación de Suelos (SUCS) – ASTM D2487-17 (2025).",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "vertical"
   },
   "formato_de_lodo_concreto.md": {
     "docx_source": "Formato de Lodo Concreto.docx",
@@ -517,7 +522,7 @@
   "formato_de_resistencia_de_a_la_flexion.md": {
     "docx_source": "Formato de Resistencia de a la Flexión.docx",
     "codigo_formato": "CYCSA-RT-FM-22 E V1R2",
-    "ensayo_titulo": "CYCSA-PE-30 Método de ensayo estándar para determinar el esfuerzo de flexión del concreto (utilizando una viga simple con carga en el tercer punto. CYCSA-PE-09 Determinación del Revenimiento del concreto. CYCSA-PE-27 Procedimiento para la Determinación de Temperatura en el concreto fresco.",
+    "ensayo_titulo": "Resistencia a Flexión del Concreto (Tercer Punto) – ASTM C78/C78M-22 - Revenimiento del Concreto – ASTM C143/C143M-26b - Temperatura del Concreto Fresco – ASTM C1064/C1064M-23",
     "metodo_muestreo": "DE-ASTM C172",
     "tipo_muestra": "Vigueta",
     "norma": "DE-ASTM C172",
@@ -541,31 +546,34 @@
     "column_methods": {
       "Código laboratorio": "",
       "Nombre muestra": "",
-      "Ancho Promedio (in)": "CYCSA-PE-30",
-      "Espesor Promedio (in)": "CYCSA-PE-30",
-      "Longitud de Apoyo (in)": "CYCSA-PE-30",
-      "Reven. (in)": "CYCSA-PE-09",
-      "Reven. (cm)": "CYCSA-PE-09",
-      "Temp. (°C)": "CYCSA-PE-27",
-      "Carga (lb)": "CYCSA-PE-30",
-      "Peso volumétrico (kg/m³)": "CYCSA-PE-30",
+      "Ancho Promedio (in)": "ASTM C78/C78M-22",
+      "Espesor Promedio (in)": "ASTM C78/C78M-22",
+      "Longitud de Apoyo (in)": "ASTM C78/C78M-22",
+      "Reven. (in)": "ASTM C143/C143M-26b",
+      "Reven. (cm)": "ASTM C143/C143M-26b",
+      "Temp. (°C)": "ASTM C1064/C1064M-23",
+      "Carga (lb)": "ASTM C78/C78M-22",
+      "Peso volumétrico (kg/m³)": "ASTM C78/C78M-22",
       "Diseño MR (kg/cm²)": "",
-      "Resistencia a la flexión. (kg/cm²)": "CYCSA-PE-30",
+      "Resistencia a la flexión. (kg/cm²)": "ASTM C78/C78M-22",
+      "Resistencia a la flexión. (kgf/cm²)": "ASTM C78/C78M-22",
       "Fecha de Fabricación": "",
       "Fecha de Ensayo": "",
       "Edad (Días)": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente y está fuera del alcance de la acreditación.",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Ensayos realizados in Situ: Ensayo \"CYCSA-PE-09\" \"CYCSA-PE-27\". Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: \"CYCSA-PE-30\"."
+      "Nota: Ensayos realizados in Situ: Revenimiento del Concreto – ASTM C143/C143M-26b. Temperatura del Concreto Fresco – ASTM C1064/C1064M-23. Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: Resistencia a Flexión del Concreto (Tercer Punto) – ASTM C78/C78M-22.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "formato_de_resistencia_de_a_la_flexión.md": {
     "docx_source": "Formato de Resistencia de a la Flexión.docx",
     "codigo_formato": "CYCSA-RT-FM-22 E V1R2",
-    "ensayo_titulo": "CYCSA-PE-30 Método de ensayo estándar para determinar el esfuerzo de flexión del concreto (utilizando una viga simple con carga en el tercer punto. CYCSA-PE-09 Determinación del Revenimiento del concreto. CYCSA-PE-27 Procedimiento para la Determinación de Temperatura en el concreto fresco.",
+    "ensayo_titulo": "Resistencia a Flexión del Concreto (Tercer Punto) – ASTM C78/C78M-22 - Revenimiento del Concreto – ASTM C143/C143M-26b - Temperatura del Concreto Fresco – ASTM C1064/C1064M-23",
     "metodo_muestreo": "DE-ASTM C172",
     "tipo_muestra": "Vigueta",
     "norma": "DE-ASTM C172",
@@ -589,26 +597,29 @@
     "column_methods": {
       "Código laboratorio": "",
       "Nombre muestra": "",
-      "Ancho Promedio (in)": "CYCSA-PE-30",
-      "Espesor Promedio (in)": "CYCSA-PE-30",
-      "Longitud de Apoyo (in)": "CYCSA-PE-30",
-      "Reven. (in)": "CYCSA-PE-09",
-      "Reven. (cm)": "CYCSA-PE-09",
-      "Temp. (°C)": "CYCSA-PE-27",
-      "Carga (lb)": "CYCSA-PE-30",
-      "Peso volumétrico (kg/m³)": "CYCSA-PE-30",
+      "Ancho Promedio (in)": "ASTM C78/C78M-22",
+      "Espesor Promedio (in)": "ASTM C78/C78M-22",
+      "Longitud de Apoyo (in)": "ASTM C78/C78M-22",
+      "Reven. (in)": "ASTM C143/C143M-26b",
+      "Reven. (cm)": "ASTM C143/C143M-26b",
+      "Temp. (°C)": "ASTM C1064/C1064M-23",
+      "Carga (lb)": "ASTM C78/C78M-22",
+      "Peso volumétrico (kg/m³)": "ASTM C78/C78M-22",
       "Diseño MR (kg/cm²)": "",
-      "Resistencia a la flexión. (kg/cm²)": "CYCSA-PE-30",
+      "Resistencia a la flexión. (kg/cm²)": "ASTM C78/C78M-22",
+      "Resistencia a la flexión. (kgf/cm²)": "ASTM C78/C78M-22",
       "Fecha de Fabricación": "",
       "Fecha de Ensayo": "",
       "Edad (Días)": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente y está fuera del alcance de la acreditación.",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Ensayos realizados in Situ: Ensayo \"CYCSA-PE-09\" \"CYCSA-PE-27\". Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: \"CYCSA-PE-30\"."
+      "Nota: Ensayos realizados in Situ: Revenimiento del Concreto – ASTM C143/C143M-26b. Temperatura del Concreto Fresco – ASTM C1064/C1064M-23. Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: Resistencia a Flexión del Concreto (Tercer Punto) – ASTM C78/C78M-22.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "formato_de_suelo_cemento.md": {
     "docx_source": "Formato de Suelo Cemento.docx",
@@ -796,7 +807,7 @@
   "formato_de_reveniemiento_y_temperatura.md": {
     "docx_source": "Formato de reveniemiento y Temperatura.docx",
     "codigo_formato": "CYCSA-RT-FM-22 A V1R2",
-    "ensayo_titulo": "CYCSA-PE-09 Determinación del Revenimiento del concreto.",
+    "ensayo_titulo": "Revenimiento del Concreto – ASTM C143/C143M-26b. Temperatura del Concreto Fresco – ASTM C1064/C1064M-23",
     "metodo_muestreo": "DE-ASTM C172M-17",
     "tipo_muestra": "Cilindros de Concreto",
     "norma": "DE-ASTM C172M-17",
@@ -813,24 +824,26 @@
     "column_methods": {
       "Código laboratorio": "",
       "Nombre muestra": "",
-      "Reven. (in)": "CYCSA-PE-09",
-      "Reven. (cm)": "CYCSA-PE-09",
-      "Temp. (°C)": "CYCSA-PE-27",
+      "Reven. (in)": "ASTM C143/C143M-26b",
+      "Reven. (cm)": "ASTM C143/C143M-26b",
+      "Temp. (°C)": "ASTM C1064/C1064M-23",
       "Diseño de concreto (lb/in²)": "",
       "Fecha de Fabricación": "",
       "Fecha de Finalización": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Ensayos realizados in Situ: Ensayo \"CYCSA-PE-09\" \"CYCSA-PE-27\""
+      "Nota: Ensayos realizados in Situ: Revenimiento del Concreto – ASTM C143/C143M-26b. Temperatura del Concreto Fresco – ASTM C1064/C1064M-23.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "granulomnetria_de_agregados.md": {
     "docx_source": "Granulomnetria de Agregados.docx",
     "codigo_formato": "CYCSA-RT-FM-22 F V1R2",
-    "ensayo_titulo": "CYCSA-PE-06 Determinación del Análisis Granulométrico de los Agregados Gruesos.",
+    "ensayo_titulo": "Granulometría de Agregados – ASTM C136/C136M-25",
     "metodo_muestreo": "No Aplica",
     "tipo_muestra": "Agregados 3/4\"",
     "norma": "No Aplica",
@@ -844,12 +857,14 @@
     ],
     "column_methods": [],
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota : Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente.Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: \"CYCSA-PE-06\"",
-      "Nota1: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.”"
+      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: \"ASTM C136/C136M-25\".",
+      "Nota 1: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "vertical"
   },
   "pesos_volumetricos.md": {
     "docx_source": "Pesos Volumetricos.docx",
@@ -880,7 +895,7 @@
   "proctor_estandar.md": {
     "docx_source": "Proctor Estandar.docx",
     "codigo_formato": "CYCSA-RT-FM-22 C V1R2",
-    "ensayo_titulo": "CYCSA-PE-18 Determinación de las características de",
+    "ensayo_titulo": "(Proctor Estándar) – ASTM D698-12 (Reapproved 2021), Contenido de Humedad en Suelos – ASTM D2216-19",
     "metodo_muestreo": "No Aplica",
     "tipo_muestra": "Suelo",
     "norma": "No Aplica",
@@ -894,22 +909,28 @@
       "Fecha de Ensayo"
     ],
     "column_methods": {
-      "P.Vol.Seco Máximo (kg/m³)": "CYCSA-PE-18",
-      "Cont. Humedad Óptima ((%)(P/P))": "CYCSA-PE-13"
+      "Código laboratorio": "",
+      "Nombre muestra": "",
+      "P.Vol.Seco Máximo (kg/m³)": "ASTM D698-12 (Reapproved 2021)",
+      "Cont. Humedad Óptima ((%)(P/P))": "ASTM D2216-19",
+      "Método Ensayo": "",
+      "Tipo de Material": "",
+      "Fecha de Ensayo": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota : Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente.Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: CYCSA-PE-18, CYCSA-PE-13.",
-      "Nota 1:Descripción de la muestra utilizada Arena mal graduada con grava SP; color: gris , método de preparación: Seco ,Tipo de apisonador: Manual.",
-      "Nota 2: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.”"
+      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: ASTM D698-12 (Reapproved 2021), ASTM D2216-19.",
+      "Nota 2: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "vertical"
   },
   "resistencia_de_adoquines.md": {
     "docx_source": "Resistencia de Adoquines.docx",
     "codigo_formato": "CYCSA-RT-FM-22 A V1R2",
-    "ensayo_titulo": "CYCSA-PE-32 Procedimiento para la determinación de la resistencia del bloque y Adoquin.",
+    "ensayo_titulo": "Resistencia de Adoquines – ASTM C140/C140M-26a",
     "metodo_muestreo": "NTON 12008 16/ASTM C-140",
     "tipo_muestra": "Adoquines",
     "norma": "NTON 12008 16/ASTM C-140",
@@ -930,28 +951,31 @@
     "column_methods": {
       "Código laboratorio": "",
       "Nombre muestra": "",
-      "Área (in²)": "CYCSA-PE-32",
-      "Carga (lb)": "CYCSA-PE-32",
-      "Peso Volumétrico (kg/m³)": "CYCSA-PE-32",
+      "Área (in²)": "ASTM C140/C140M-26a",
+      "Carga (lb)": "ASTM C140/C140M-26a",
+      "Peso Volumétrico (kg/m³)": "ASTM C140/C140M-26a",
       "Diseño (lb/in²)": "",
-      "R. Compresión (lb/in²)": "CYCSA-PE-32",
-      "R. Compresión. (kg/cm²)": "CYCSA-PE-32",
-      "Absorción ((%)(P/P))": "CYCSA-PE-32",
+      "R. Compresión (lb/in²)": "ASTM C140/C140M-26a",
+      "R. Compresión. (kg/cm²)": "ASTM C140/C140M-26a",
+      "R. Compresión. (kgf/cm²)": "ASTM C140/C140M-26a",
+      "Absorción ((%)(P/P))": "ASTM C140/C140M-26a",
       "Fecha de Fabricación": "",
       "Fecha de Ensayo": "",
       "Edad (Días)": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA. \"CYCSA-PE-32\""
+      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: ASTM C140/C140M-26a.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "resistencia_de_concreto.md": {
     "docx_source": "Resistencia de Concreto.docx",
     "codigo_formato": "CYCSA-RT-FM-22 A V1R2",
-    "ensayo_titulo": "CYCSA-PE-07 Determinación de la Resistencia del Concreto, CYCSA-PE-09 Determinación del Revenimiento del concreto. CYCSA-PE-27 Procedimiento para la Determinación de Temperatura en el concreto fresco.",
+    "ensayo_titulo": "Resistencia a Compresión del Concreto – ASTM C39/C39M-26 - Revenimiento del Concreto – ASTM C143/C143M-26b - Temperatura del Concreto Fresco – ASTM C1064/C1064M-23",
     "metodo_muestreo": "DE-ASTM C31/ASTM C172M-17",
     "tipo_muestra": "Cilindros de Concreto",
     "norma": "DE-ASTM C31/ASTM C172M-17",
@@ -974,25 +998,28 @@
     "column_methods": {
       "Código laboratorio": "",
       "Nombre muestra": "",
-      "Área (in²)": "CYCSA-PE-07",
-      "Reven. (in)": "CYCSA-PE-09",
-      "Reven. (cm)": "CYCSA-PE-09",
-      "Temp. (°C)": "CYCSA-PE-27",
-      "Carga (lb)": "CYCSA-PE-07",
-      "Peso Volumétrico (kg/m³)": "CYCSA-PE-07",
+      "Área (in²)": "ASTM C39/C39M-26",
+      "Reven. (in)": "ASTM C143/C143M-26b",
+      "Reven. (cm)": "ASTM C143/C143M-26b",
+      "Temp. (°C)": "ASTM C1064/C1064M-23",
+      "Carga (lb)": "ASTM C39/C39M-26",
+      "Peso Volumétrico (kg/m³)": "ASTM C39/C39M-26",
       "Diseño de concreto (lb/in²)": "",
-      "R. Compresión (lb/in²)": "CYCSA-PE-07",
-      "R. Compresión (kg/cm²)": "CYCSA-PE-07",
+      "R. Compresión (lb/in²)": "ASTM C39/C39M-26",
+      "R. Compresión (kg/cm²)": "ASTM C39/C39M-26",
+      "R. Compresión (kgf/cm²)": "ASTM C39/C39M-26",
       "Fecha de Fabricación": "",
       "Fecha de Ensayo": "",
       "Edad (Días)": ""
     },
     "fixed_rows": [],
-    "disclaimer": "Consultoría y Construcción SA.CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente",
+    "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: \"CYCSA-PE-07\", \"CYCSA-PE-09\" \"CYCSA-PE-27\"."
+      "Nota: Ensayos realizados in Situ: Ensayo Temperatura del Concreto Fresco – ASTM C1064/C1064M-23, Revenimiento del Concreto – ASTM C143/C143M-26b. Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: Resistencia a Compresión del Concreto – ASTM C39/C39M-26.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ],
-    "es_acreditado": true
+    "es_acreditado": true,
+    "orientacion": "horizontal"
   },
   "resistencia_de_ladrillo.md": {
     "docx_source": "Resistencia de Ladrillo.docx",
@@ -1385,7 +1412,8 @@
     "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
       "Nota: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados. En estos casos, CYCSA no asume responsabilidad por la representatividad de la muestra ni por la información suministrada por el cliente o terceros relacionada con su identificación, procedencia o condiciones de muestreo.",
-      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA - Gravedad Específica y Absorción Agregado Fino - ASTM C128-25."
+      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: Gravedad Específica y Absorción de Agregado Fino – ASTM C128-25.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ]
   },
   "formato_ge_absorcion_agregado_grueso.md": {
@@ -1420,7 +1448,8 @@
     "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
       "Nota: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados. En estos casos, CYCSA no asume responsabilidad por la representatividad de la muestra ni por la información suministrada por el cliente o terceros relacionada con su identificación, procedencia o condiciones de muestreo.",
-      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA - Gravedad Específica y Absorción Agregado Grueso - ASTM C127-25."
+      "Nota: Ensayo realizado en las instalaciones fijas de Consultoría y Construcción SA. CYCSA: Gravedad Específica y Absorción de Agregado Grueso – ASTM C127-25.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ]
   },
   "proctor_modificado.md": {
@@ -1456,9 +1485,10 @@
     "fixed_rows": [],
     "disclaimer": "Consultoría y Construcción SA. CYCSA es responsable únicamente de la exactitud de los resultados realizados en las muestras recibidas y tomadas en campo. No se debe de reproducir este informe de ensayo sin la aprobación formal de Consultoría y Construcción SA. CYCSA. ** Información Proporcionada por el cliente.",
     "notas": [
-      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: Proctor Modificado - ASTM D1557-12, Contenido de Humedad en Suelos – ASTM D2216-19.",
+      "Nota: Estos resultados son responsabilidad del laboratorio, pero, sin embargo, no es responsabilidad de la interpretación de resultados que realice el cliente. Ensayo realizado en instalaciones fijas de Consultoría y Construcción SA. CYCSA: Proctor Modificado – ASTM D1557-12, Contenido de Humedad en Suelos – ASTM D2216-19.",
       "Nota 2: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.",
-      "Nota 3: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados."
+      "Nota: Cuando CYCSA no realice el muestreo, los resultados corresponden exclusivamente a las muestras o especímenes recibidos y ensayados. En estos casos, CYCSA no asume responsabilidad por la representatividad de la muestra ni por la información suministrada por el cliente o terceros relacionada con su identificación, procedencia o condiciones de muestreo.",
+      "Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación"
     ]
   }
 }

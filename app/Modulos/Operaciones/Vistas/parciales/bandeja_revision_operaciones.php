@@ -1,35 +1,55 @@
 <?php
 /**
- * Partial: Centro Unificado de Revisión y Aprobación LIMS (Módulo Operaciones)
+ * Partial: Centro de Revisión y Aprobación de Informes LIMS (Módulo Operaciones)
+ * Flujo actualizado:
+ *  - Operaciones revisa únicamente cuando Laboratorio emite un informe Individual/Selección o Consolidado
+ *    (además de hojas de Recepción RT-FM-13 pendientes de revisión).
+ *  - Al devolver a Laboratorio, la(s) muestra(s) seleccionada(s) se reabren para re-ensayo obligatorio.
  * Pestañas:
- *  - recepcion_revision : Datos de Recepción (RT-FM-13) enviados por Recepción
- *  - captura_revision   : Resultados técnicos enviados desde Captura Técnica
- *  - devueltas          : Solicitudes devueltas con observaciones (Recepción y Captura Técnica)
- *  - aprobadas          : Aprobadas y listas para Laboratorio (ensayos e informes)
- *  - todas              : Vista general de todas las Órdenes de Servicio
+ *  - revisiones : Informes de Laboratorio (Individual / Consolidado) + Recepción RT-FM-13 por revisar
+ *  - devueltas  : Devoluciones activas hacia Laboratorio (Re-ensayo) y Recepción
+ *  - aprobadas  : Informes aprobados listos para entrega
+ *  - todas      : Vista general de todas las Órdenes de Servicio
  */
 $vistaActiva = $vistaActiva ?? 'revisiones';
-$lotesProximosEnsayo = $lotesProximosEnsayo ?? [];
-$conteosPeriodosProximos = $conteosPeriodosProximos ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
-$muestrasPorPeriodoProximos = $muestrasPorPeriodoProximos ?? ['vencidas' => 0, '7' => 0, '14' => 0, '28' => 0, '56' => 0, 'todos' => 0];
-$periodoProximosActivo = $periodoProximosActivo ?? '7';
 $solicitudesRecepcionRevision = $solicitudesRecepcionRevision ?? [];
-$solicitudesCapturaRevision = $solicitudesCapturaRevision ?? [];
 $solicitudesDevueltas = $solicitudesDevueltas ?? [];
 $solicitudesAprobadas = $solicitudesAprobadas ?? [];
+$informesLabRevision = $informesLabRevision ?? [];
+$informesLabDevueltos = $informesLabDevueltos ?? [];
+$informesLabAprobados = $informesLabAprobados ?? [];
 $csrfTokenRev = (string)($csrfToken ?? ($_SESSION['csrf_token'] ?? ''));
 $puedeAprobarOp = !empty($esSupervisor) || tienePermiso('operaciones', 'aprobar') || tienePermiso('recepcion', 'aprobar');
 
-$cntProximosTotal = (int)($conteosPeriodosProximos['todos'] ?? count($lotesProximosEnsayo));
-$cntProximosActivo = count($lotesProximosEnsayo);
+$solicitudesRecDevueltas = array_values(array_filter($solicitudesDevueltas, static fn($x) => (($x['tipo'] ?? '') === 'recepcion')));
+$cntInfLabRev = count($informesLabRevision);
 $cntRecRev = count($solicitudesRecepcionRevision);
-$cntCapRev = count($solicitudesCapturaRevision);
-$cntRevTotal = $cntRecRev + $cntCapRev;
-$cntDev = count($solicitudesDevueltas);
-$cntApr = count($solicitudesAprobadas);
+$cntRevTotal = $cntInfLabRev + $cntRecRev;
+$cntInfLabDev = count($informesLabDevueltos);
+$cntRecDev = count($solicitudesRecDevueltas);
+$cntDev = $cntInfLabDev + $cntRecDev;
+$cntInfLabApr = count($informesLabAprobados);
 $cntTodasOS = (int)($conteoBandejas['todas'] ?? count($ordenes ?? []));
-$esVistaRevisionUnificada = in_array($vistaActiva, ['revisiones', 'recepcion_revision', 'captura_revision'], true);
-$filtroAreaRevInicial = ($vistaActiva === 'recepcion_revision') ? 'recepcion' : (($vistaActiva === 'captura_revision') ? 'captura' : 'todos');
+$esVistaRevisionUnificada = in_array($vistaActiva, ['revisiones', 'recepcion_revision'], true);
+$filtroAreaRevInicial = ($vistaActiva === 'recepcion_revision') ? 'recepcion' : 'todos';
+
+// Mapa JS de informes emitidos para poblar checkboxes de muestras en el modal de devolución
+$mapaInformesRevJs = [];
+foreach ($informesLabRevision as $infJs) {
+    $mapaInformesRevJs[(int)$infJs['id']] = [
+        'id' => (int)$infJs['id'],
+        'id_hoja' => (int)($infJs['id_hoja'] ?? 0),
+        'numero' => (string)($infJs['numero'] ?? ''),
+        'codigo_os' => (string)($infJs['codigo_os'] ?? ''),
+        'numero_registro' => (string)($infJs['numero_registro'] ?? '--'),
+        'etiqueta_tipo' => (string)($infJs['etiqueta_tipo'] ?? 'Individual'),
+        'descripcion_ensayo' => (string)($infJs['descripcion_ensayo'] ?? ''),
+        'muestras' => array_values(array_map(static fn($m) => [
+            'id' => (int)($m['id'] ?? 0),
+            'codigo' => (string)($m['codigo_muestra'] ?? ''),
+        ], $infJs['muestras_detalle'] ?? [])),
+    ];
+}
 ?>
 
 <style>
@@ -43,7 +63,7 @@ $filtroAreaRevInicial = ($vistaActiva === 'recepcion_revision') ? 'recepcion' : 
     }
     .cy-rev-kpis {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 12px;
         margin-bottom: 18px;
     }
@@ -292,38 +312,28 @@ $mapaGruposVentanaOp = [];
 
 <div class="cy-rev-header">
     <div>
-        <h1 class="cy-page-title" style="margin-bottom:4px;">Operaciones · Visualizaciones, Próximos y Aprobación Final</h1>
+        <h1 class="cy-page-title" style="margin-bottom:4px;">Operaciones · Revisión y Aprobación de Informes</h1>
         <p style="margin:0; font-size:13px; color:#64748B;">
-            Paso final de visualización y aprobación: seguimiento de <strong>lotes próximos a ensayar</strong> (según los días de Recepción con <strong>RT-FM-60 individual</strong>) y revisión unificada de <strong>Recepción</strong> y <strong>Captura Técnica</strong>.
+            Revisión final de <strong>Informes Individuales y Consolidados</strong> emitidos por Laboratorio. Al devolver una muestra a <strong>Laboratorio</strong>, se reabre automáticamente para volver a ensayarse.
         </p>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <a href="/Cycsa/publico/laboratorio" class="cy-rev-btn">
+        <a href="/Cycsa/publico/laboratorio?tab=programadas" class="cy-rev-btn">
             <i class="fa-solid fa-flask-vial" style="color:#1F3864;"></i> Ir a Laboratorio
         </a>
         <a href="/Cycsa/publico/operaciones/calendario" class="cy-rev-btn">
-            <i class="fa-solid fa-calendar-days" style="color:#1F3864;"></i> Calendario de ensayos
+            <i class="fa-solid fa-calendar-days" style="color:#1F3864;"></i> Calendario
         </a>
     </div>
 </div>
 
-<!-- Tarjetas KPI de la bandeja de visualizaciones y revisión -->
+<!-- Tarjetas KPI de Operaciones -->
 <div class="cy-rev-kpis">
-    <a href="/Cycsa/publico/operaciones?vista=proximos&periodo=<?= urlencode((string)$periodoProximosActivo) ?>" class="cy-rev-kpi <?= $vistaActiva === 'proximos' ? 'is-active' : '' ?>">
-        <div>
-            <div class="cy-rev-kpi-lbl">Próximos a ensayar</div>
-            <div class="cy-rev-kpi-val"><?= $cntProximosTotal ?></div>
-            <div style="font-size:11px; color:#64748B; margin-top:2px;">7d: <?= (int)($conteosPeriodosProximos['7'] ?? 0) ?> · 14d: <?= (int)($conteosPeriodosProximos['14'] ?? 0) ?> · 28d: <?= (int)($conteosPeriodosProximos['28'] ?? 0) ?> · 56d: <?= (int)($conteosPeriodosProximos['56'] ?? 0) ?></div>
-        </div>
-        <div class="cy-rev-kpi-icon" style="background:#FEF3C7; color:#B45309;">
-            <i class="fa-solid fa-calendar-check"></i>
-        </div>
-    </a>
     <a href="/Cycsa/publico/operaciones?vista=revisiones" class="cy-rev-kpi <?= $esVistaRevisionUnificada ? 'is-active' : '' ?>">
         <div>
-            <div class="cy-rev-kpi-lbl">Pendientes de revisión</div>
+            <div class="cy-rev-kpi-lbl">Informes por revisar</div>
             <div class="cy-rev-kpi-val"><?= $cntRevTotal ?></div>
-            <div style="font-size:11px; color:#64748B; margin-top:2px;"><?= $cntRecRev ?> Recepción · <?= $cntCapRev ?> Captura</div>
+            <div style="font-size:11px; color:#64748B; margin-top:2px;"><?= $cntInfLabRev ?> Lab (Ind/Cons) · <?= $cntRecRev ?> Recepción</div>
         </div>
         <div class="cy-rev-kpi-icon" style="background:#EEF2F9; color:#1F3864;">
             <i class="fa-solid fa-clipboard-check"></i>
@@ -331,8 +341,9 @@ $mapaGruposVentanaOp = [];
     </a>
     <a href="/Cycsa/publico/operaciones?vista=devueltas" class="cy-rev-kpi <?= $vistaActiva === 'devueltas' ? 'is-active' : '' ?>">
         <div>
-            <div class="cy-rev-kpi-lbl">Devueltas / Observadas</div>
+            <div class="cy-rev-kpi-lbl">Devueltas</div>
             <div class="cy-rev-kpi-val"><?= $cntDev ?></div>
+            <div style="font-size:11px; color:#64748B; margin-top:2px;"><?= $cntInfLabDev ?> Lab (Re-ensayo) · <?= $cntRecDev ?> Recepción</div>
         </div>
         <div class="cy-rev-kpi-icon" style="background:#FEE2E2; color:#B91C1C;">
             <i class="fa-solid fa-rotate-left"></i>
@@ -340,8 +351,9 @@ $mapaGruposVentanaOp = [];
     </a>
     <a href="/Cycsa/publico/operaciones?vista=aprobadas" class="cy-rev-kpi <?= $vistaActiva === 'aprobadas' ? 'is-active' : '' ?>">
         <div>
-            <div class="cy-rev-kpi-lbl">Aprobadas · Lab e Informes</div>
-            <div class="cy-rev-kpi-val"><?= $cntApr ?></div>
+            <div class="cy-rev-kpi-lbl">Informes Aprobados</div>
+            <div class="cy-rev-kpi-val"><?= $cntInfLabApr ?></div>
+            <div style="font-size:11px; color:#64748B; margin-top:2px;">Listos para entrega</div>
         </div>
         <div class="cy-rev-kpi-icon" style="background:#DCFCE7; color:#15803D;">
             <i class="fa-solid fa-circle-check"></i>
@@ -351,6 +363,7 @@ $mapaGruposVentanaOp = [];
         <div>
             <div class="cy-rev-kpi-lbl">Todas las O/S</div>
             <div class="cy-rev-kpi-val"><?= $cntTodasOS ?></div>
+            <div style="font-size:11px; color:#64748B; margin-top:2px;">Expedientes activos</div>
         </div>
         <div class="cy-rev-kpi-icon" style="background:#F1F5F9; color:#334155;">
             <i class="fa-solid fa-list"></i>
@@ -359,22 +372,18 @@ $mapaGruposVentanaOp = [];
 </div>
 
 <!-- Pestañas principales del módulo Operaciones -->
-<nav class="cy-rev-tabs" aria-label="Bandejas de visualizaciones, revisión y aprobación">
-    <a href="/Cycsa/publico/operaciones?vista=proximos&periodo=<?= urlencode((string)$periodoProximosActivo) ?>" class="cy-rev-tab <?= $vistaActiva === 'proximos' ? 'is-active' : '' ?>">
-        <i class="fa-solid fa-calendar-check"></i> Próximos a Ensayar (Lotes FM-60)
-        <span class="cy-rev-badge"><?= $cntProximosTotal ?></span>
-    </a>
+<nav class="cy-rev-tabs" aria-label="Bandejas de revisión y aprobación">
     <a href="/Cycsa/publico/operaciones?vista=revisiones" class="cy-rev-tab <?= $esVistaRevisionUnificada ? 'is-active' : '' ?>">
-        <i class="fa-solid fa-clipboard-check"></i> Pendientes de Revisión (Recepción y Captura)
+        <i class="fa-solid fa-clipboard-check"></i> Informes por Revisar
         <span class="cy-rev-badge"><?= $cntRevTotal ?></span>
     </a>
     <a href="/Cycsa/publico/operaciones?vista=devueltas" class="cy-rev-tab <?= $vistaActiva === 'devueltas' ? 'is-active' : '' ?>">
-        <i class="fa-solid fa-triangle-exclamation"></i> Devueltas
+        <i class="fa-solid fa-rotate-left"></i> Devueltas (Laboratorio / Recepción)
         <span class="cy-rev-badge"><?= $cntDev ?></span>
     </a>
     <a href="/Cycsa/publico/operaciones?vista=aprobadas" class="cy-rev-tab <?= $vistaActiva === 'aprobadas' ? 'is-active' : '' ?>">
-        <i class="fa-solid fa-shield-check"></i> Aprobadas / Laboratorio e Informes
-        <span class="cy-rev-badge"><?= $cntApr ?></span>
+        <i class="fa-solid fa-shield-check"></i> Informes Aprobados
+        <span class="cy-rev-badge"><?= $cntInfLabApr ?></span>
     </a>
     <a href="/Cycsa/publico/operaciones?vista=todas" class="cy-rev-tab <?= $vistaActiva === 'todas' ? 'is-active' : '' ?>">
         <i class="fa-solid fa-list"></i> Todas las O/S
@@ -382,189 +391,122 @@ $mapaGruposVentanaOp = [];
     </a>
 </nav>
 
-<?php if ($vistaActiva === 'proximos'): ?>
-<div class="cy-rev-card">
-    <div style="padding:12px 16px; border-bottom:1px solid #E2E8F0; background:#F8FAFC; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <?php
-            $periodosUi = [
-                '7' => '7 días',
-                '14' => '14 días',
-                '28' => '28 días',
-                '56' => '56 días',
-                'vencidas' => 'Vencidas / Hoy',
-                'todos' => 'Todas',
-            ];
-            foreach ($periodosUi as $pVal => $pLabel):
-                $esPAct = ((string)$periodoProximosActivo === (string)$pVal);
-                $cntPLote = (int)($conteosPeriodosProximos[$pVal] ?? 0);
-                $cntPMuestra = (int)($muestrasPorPeriodoProximos[$pVal] ?? 0);
-            ?>
-                <a href="/Cycsa/publico/operaciones?vista=proximos&periodo=<?= urlencode($pVal) ?>"
-                   class="cy-rev-btn <?= $esPAct ? 'cy-rev-btn-primary' : '' ?>"
-                   title="<?= $cntPLote ?> lote(s) · <?= $cntPMuestra ?> muestra(s)">
-                    <?= htmlspecialchars($pLabel, ENT_QUOTES, 'UTF-8') ?>
-                    <span style="font-size:11px; opacity:0.85;">(<?= $cntPLote ?>)</span>
-                </a>
-            <?php endforeach; ?>
-        </div>
-        <input type="text" id="prox_op_buscar" oninput="filtrarTablaProximosOperaciones()" placeholder="Buscar por O/S, Reg., código de muestra o ensayo..." style="height:34px; padding:5px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:12.5px; min-width:250px; max-width:340px; width:100%;">
-    </div>
-
-    <?php if (empty($lotesProximosEnsayo)): ?>
-        <div class="cy-rev-empty">
-            <i class="fa-solid fa-calendar-check" style="font-size:28px; color:#64748B; display:block; margin-bottom:8px;"></i>
-            <strong>No hay lotes próximos a ensayar en el período seleccionado (<?= htmlspecialchars($periodosUi[$periodoProximosActivo] ?? ($periodoProximosActivo . ' días'), ENT_QUOTES, 'UTF-8') ?>).</strong>
-            <div style="margin-top:4px;">Las muestras aparecerán aquí automáticamente al ingresar sus días (7, 14, 28, 56 días) en Datos de Recepción. Pruebe otro período superior arriba.</div>
-        </div>
-    <?php else: ?>
-        <div class="table-responsive">
-            <table class="cy-rev-table" id="tabla-proximos-operaciones">
-                <thead>
-                    <tr>
-                        <th>Fecha / Edad (Recepción)</th>
-                        <th>O/S · Hoja RT-FM-13</th>
-                        <th>Ensayo y Lote FM-60</th>
-                        <th>Muestras Próximas del Lote</th>
-                        <th>Estado Final</th>
-                        <th style="text-align:right;">Acciones</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($lotesProximosEnsayo as $lt):
-                        $urg = (string)($lt['urgencia'] ?? 'programada');
-                        $claseUrgPill = $urg === 'vencida' ? 'cy-pill-danger' : ($urg === 'hoy' ? 'cy-pill-warn' : ($urg === 'proxima' ? 'cy-pill-pend' : 'cy-pill-ok'));
-                        $busqLt = mb_strtolower(
-                            ($lt['codigo_os'] ?? '') . ' ' . ($lt['numero_registro'] ?? '') . ' ' . ($lt['cliente_nombre'] ?? '')
-                            . ' ' . ($lt['nombre_proyecto'] ?? '') . ' ' . ($lt['nombre_ensayo'] ?? '')
-                            . ' ' . implode(' ', $lt['codigos_muestras'] ?? []),
-                            'UTF-8'
-                        );
-                        $estRecLt = (string)($lt['estado_recepcion'] ?? 'borrador');
-                        $estCapLt = (string)($lt['estado_captura'] ?? 'pendiente');
-                    ?>
-                        <tr data-prox-busq="<?= htmlspecialchars($busqLt, ENT_QUOTES, 'UTF-8') ?>">
-                            <td style="white-space:nowrap;">
-                                <div style="font-weight:700; color:#0F172A; font-size:13.5px;">
-                                    <?= htmlspecialchars(date('d/m/Y', strtotime((string)$lt['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?>
-                                </div>
-                                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:3px;">
-                                    <span class="cy-pill <?= $claseUrgPill ?>" style="font-size:10.5px;">
-                                        <?= htmlspecialchars((string)$lt['etiqueta_urgencia'], ENT_QUOTES, 'UTF-8') ?>
-                                    </span>
-                                    <?php if (!empty($lt['edad_dias'])): ?>
-                                        <span class="cy-pill-multi" style="font-size:10.5px;"><?= (int)$lt['edad_dias'] ?> días</span>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars((string)$lt['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars((string)$lt['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars((string)$lt['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A;"><?= htmlspecialchars((string)$lt['nombre_ensayo'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-                                    <span class="cy-pill-multi">
-                                        <i class="fa-solid fa-layer-group"></i>
-                                        Lote <?= (int)$lt['lote_indice_hoja'] ?>/<?= (int)$lt['total_lotes_hoja'] ?>
-                                        <?php if ((int)($lt['total_partes'] ?? 1) > 1): ?>
-                                            · Parte <?= (int)$lt['lote_parte'] ?>/<?= (int)$lt['total_partes'] ?>
-                                        <?php endif; ?>
-                                    </span>
-                                    <?php if (!empty($lt['fecha_fabricacion'])): ?>
-                                        <span style="font-size:11px; color:#64748B;">Fab: <?= htmlspecialchars(date('d/m/Y', strtotime((string)$lt['fecha_fabricacion'])), ENT_QUOTES, 'UTF-8') ?></span>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                            <td>
-                                <div style="font-weight:700; font-family:monospace; color:#0369A1; font-size:12.5px;">
-                                    <?= (int)$lt['cantidad_muestras'] ?> muestra(s)
-                                    <?php if ((int)$lt['total_muestras_hoja'] > (int)$lt['cantidad_muestras']): ?>
-                                        <span style="font-weight:500; color:#64748B; font-family:inherit;">de <?= (int)$lt['total_muestras_hoja'] ?></span>
-                                    <?php endif; ?>
-                                    · <?= htmlspecialchars((string)$lt['codigo_rango'], ENT_QUOTES, 'UTF-8') ?>
-                                </div>
-                                <div style="font-size:11px; color:#475569; font-family:monospace; margin-top:2px;">
-                                    <?= htmlspecialchars(implode(', ', array_slice($lt['codigos_muestras'] ?? [], 0, 8)), ENT_QUOTES, 'UTF-8') ?><?= count($lt['codigos_muestras'] ?? []) > 8 ? ' (+' . (count($lt['codigos_muestras']) - 8) . ')' : '' ?>
-                                </div>
-                            </td>
-                            <td style="white-space:nowrap;">
-                                <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
-                                    <span class="cy-pill <?= $estRecLt === 'aprobada' ? 'cy-pill-ok' : ($estRecLt === 'devuelta' ? 'cy-pill-danger' : 'cy-pill-pend') ?>" style="font-size:10.5px;">
-                                        Rec: <?= htmlspecialchars(ucfirst(str_replace('_', ' ', $estRecLt)), ENT_QUOTES, 'UTF-8') ?>
-                                    </span>
-                                    <span class="cy-pill <?= $estCapLt === 'aprobada' ? 'cy-pill-ok' : ($estCapLt === 'devuelta' ? 'cy-pill-danger' : 'cy-pill-warn') ?>" style="font-size:10.5px;">
-                                        Cap: <?= htmlspecialchars(ucfirst(str_replace('_', ' ', $estCapLt)), ENT_QUOTES, 'UTF-8') ?>
-                                    </span>
-                                </div>
-                            </td>
-                            <td style="text-align:right; white-space:nowrap;">
-                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <?php if ((int)($lt['id_detalle_cotizacion'] ?? 0) > 0): ?>
-                                        <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= (int)$lt['id_detalle_cotizacion'] ?><?= (int)$lt['id_hoja'] > 0 ? '&id_hoja=' . (int)$lt['id_hoja'] : '' ?>" class="cy-rev-btn cy-rev-btn-primary" title="Revisar todas las muestras en el documento oficial del ensayo y dictaminar">
-                                            <i class="fa-solid fa-file-lines"></i> Ver documento
-                                        </a>
-                                    <?php endif; ?>
-                                    <a href="<?= htmlspecialchars((string)$lt['url_fm60'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="cy-rev-btn" title="Imprimir Hoja RT-FM-60 individual de este lote próximo">
-                                        <i class="fa-solid fa-file-pdf"></i> RT-FM-60 Lote
-                                    </a>
-                                    <button type="button" class="cy-rev-btn" onclick="abrirDetalleRecepcionRevision(<?= (int)$lt['id_hoja'] ?>, <?= htmlspecialchars(json_encode((string)$lt['codigo_os']), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode((string)$lt['numero_registro']), ENT_QUOTES, 'UTF-8') ?>)">
-                                        <i class="fa-solid fa-eye"></i> Revisar datos
-                                    </button>
-                                    <a href="<?= htmlspecialchars((string)$lt['url_laboratorio'], ENT_QUOTES, 'UTF-8') ?>" class="cy-rev-btn" title="Abrir lote en Laboratorio">
-                                        <i class="fa-solid fa-flask"></i> Lab
-                                    </a>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-    <?php endif; ?>
-</div>
-<?php elseif ($esVistaRevisionUnificada): ?>
-<?php $gruposCapturaRev = $agruparSolicitudesMultiEnsayo($solicitudesCapturaRevision); ?>
+<?php if ($esVistaRevisionUnificada): ?>
 <div class="cy-rev-card">
     <div style="padding:12px 16px; border-bottom:1px solid #E2E8F0; background:#F8FAFC; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="rev-unif-filtros">
             <button type="button" class="cy-rev-btn <?= $filtroAreaRevInicial === 'todos' ? 'cy-rev-btn-primary' : '' ?>" data-rev-area="todos" onclick="filtrarTablaRevisionUnificada('todos', this)">
                 Todos (<?= $cntRevTotal ?>)
             </button>
+            <button type="button" class="cy-rev-btn" data-rev-area="laboratorio" onclick="filtrarTablaRevisionUnificada('laboratorio', this)">
+                <i class="fa-solid fa-flask-vial"></i> Informes de Laboratorio (<?= $cntInfLabRev ?>)
+            </button>
+            <?php if ($cntRecRev > 0): ?>
             <button type="button" class="cy-rev-btn <?= $filtroAreaRevInicial === 'recepcion' ? 'cy-rev-btn-primary' : '' ?>" data-rev-area="recepcion" onclick="filtrarTablaRevisionUnificada('recepcion', this)">
-                <i class="fa-solid fa-inbox"></i> Recepción (<?= $cntRecRev ?>)
+                <i class="fa-solid fa-inbox"></i> Recepción RT-FM-13 (<?= $cntRecRev ?>)
             </button>
-            <button type="button" class="cy-rev-btn <?= $filtroAreaRevInicial === 'captura' ? 'cy-rev-btn-primary' : '' ?>" data-rev-area="captura" onclick="filtrarTablaRevisionUnificada('captura', this)">
-                <i class="fa-solid fa-microscope"></i> Captura Técnica (<?= $cntCapRev ?>)
-            </button>
+            <?php endif; ?>
         </div>
-        <input type="text" id="rev_unif_buscar" oninput="filtrarTablaRevisionUnificada()" placeholder="Buscar por O/S, Reg., cliente o ensayo..." style="height:34px; padding:5px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:12.5px; min-width:240px; max-width:340px; width:100%;">
+        <input type="text" id="rev_unif_buscar" oninput="filtrarTablaRevisionUnificada()" placeholder="Buscar por informe, O/S, Reg., cliente o muestra..." style="height:34px; padding:5px 12px; border:1px solid #CBD5E1; border-radius:8px; font-size:12.5px; min-width:240px; max-width:340px; width:100%;">
     </div>
 
-    <?php if (empty($solicitudesRecepcionRevision) && empty($gruposCapturaRev)): ?>
+    <?php if (empty($informesLabRevision) && empty($solicitudesRecepcionRevision)): ?>
         <div class="cy-rev-empty">
             <i class="fa-solid fa-circle-check" style="font-size:28px; color:#15803D; display:block; margin-bottom:8px;"></i>
-            <strong>No hay revisiones pendientes de Recepción ni de Captura Técnica.</strong>
-            <div style="margin-top:4px;">Cuando Recepción envíe una hoja RT-FM-13 o un técnico remita resultados desde Captura Técnica, aparecerán aquí en esta misma tabla para revisar, aprobar o devolver.</div>
+            <strong>No hay informes de Laboratorio pendientes de revisión.</strong>
+            <div style="margin-top:4px;">Un expediente aparecerá aquí automáticamente cuando el personal de <strong>Laboratorio</strong> emita un <strong>Informe Individual/Selección</strong> o un <strong>Informe Consolidado</strong>.</div>
         </div>
     <?php else: ?>
         <div class="table-responsive">
             <table class="cy-rev-table" id="tabla-revisiones-unificada">
                 <thead>
                     <tr>
-                        <th>Origen</th>
-                        <th>O/S · Hoja</th>
-                        <th>Ensayo / Detalle</th>
-                        <th>Enviado por / Estado</th>
+                        <th>Origen / Tipo</th>
+                        <th>Informe · O/S · Hoja</th>
+                        <th>Ensayo y Muestras Incluidas</th>
+                        <th>Emitido</th>
                         <th style="text-align:right;">Acciones de Revisión</th>
                     </tr>
                 </thead>
                 <tbody>
+                    <?php foreach ($informesLabRevision as $infRev):
+                        $esConsRev = (($infRev['tipo'] ?? '') === 'consolidado');
+                        $codsRev = is_array($infRev['codigos_muestras'] ?? null) ? $infRev['codigos_muestras'] : [];
+                        $busqInfRow = mb_strtolower(trim(
+                            ($infRev['numero'] ?? '') . ' ' . ($infRev['codigo_os'] ?? '') . ' ' . ($infRev['numero_registro'] ?? '')
+                            . ' ' . ($infRev['cliente_nombre'] ?? '') . ' ' . ($infRev['nombre_proyecto'] ?? '')
+                            . ' ' . ($infRev['descripcion_ensayo'] ?? '') . ' ' . implode(' ', $codsRev)
+                        ), 'UTF-8');
+                        $urlVerInfLab = '/Cycsa/publico/laboratorio/ver-informe?id=' . (int)$infRev['id'];
+                        $urlVerDocInf = ((int)($infRev['id_detalle'] ?? 0) > 0)
+                            ? ('/Cycsa/publico/operaciones/documento?id_detalle=' . (int)$infRev['id_detalle'] . ((int)($infRev['id_hoja'] ?? 0) > 0 ? '&id_hoja=' . (int)$infRev['id_hoja'] : '') . '&informe_id=' . (int)$infRev['id'])
+                            : '';
+                    ?>
+                        <tr data-rev-area="laboratorio" data-rev-busq="<?= htmlspecialchars($busqInfRow, ENT_QUOTES, 'UTF-8') ?>" <?= $filtroAreaRevInicial === 'recepcion' ? 'style="display:none;"' : '' ?>>
+                            <td style="white-space:nowrap;">
+                                <?php if ($esConsRev): ?>
+                                    <span class="cy-pill" style="background:#E0E7FF; color:#3730A3; border:1px solid #C7D2FE;">
+                                        <i class="fa-solid fa-award"></i> Consolidado
+                                    </span>
+                                <?php else: ?>
+                                    <span class="cy-pill" style="background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">
+                                        <i class="fa-solid fa-file-lines"></i> <?= htmlspecialchars((string)$infRev['etiqueta_tipo'], ENT_QUOTES, 'UTF-8') ?>
+                                    </span>
+                                <?php endif; ?>
+                                <div style="font-size:11px; color:#64748B; margin-top:3px;">Versión v<?= (int)($infRev['version'] ?? 1) ?></div>
+                            </td>
+                            <td>
+                                <div style="font-family:monospace; font-weight:800; color:#0F172A; font-size:13px;"><?= htmlspecialchars((string)$infRev['numero'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-family:monospace; font-size:12px; font-weight:700; color:#1F3864;">
+                                    <?= htmlspecialchars((string)($infRev['codigo_os'] ?: '--'), ENT_QUOTES, 'UTF-8') ?> · Reg: <?= htmlspecialchars((string)($infRev['numero_registro'] ?: '--'), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars((string)($infRev['cliente_nombre'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
+                            </td>
+                            <td>
+                                <div style="font-weight:600; color:#0F172A;"><?= htmlspecialchars((string)($infRev['descripcion_ensayo'] ?? 'Ensayo de Laboratorio'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-size:11.5px; color:#475569; font-family:monospace; margin-top:3px;">
+                                    <strong><?= count($codsRev) ?> muestra(s):</strong>
+                                    <?= htmlspecialchars(implode(', ', array_slice($codsRev, 0, 6)), ENT_QUOTES, 'UTF-8') ?><?= count($codsRev) > 6 ? (' (+' . (count($codsRev) - 6) . ' más)') : '' ?>
+                                </div>
+                            </td>
+                            <td style="white-space:nowrap;">
+                                <div style="font-size:12px; font-weight:600; color:#334155;">
+                                    <?= !empty($infRev['created_at']) ? htmlspecialchars(date('d/m/Y H:i', strtotime((string)$infRev['created_at'])), ENT_QUOTES, 'UTF-8') : '--' ?>
+                                </div>
+                                <div style="margin-top:3px;"><span class="cy-pill cy-pill-warn" style="font-size:10.5px;">En revisión</span></div>
+                            </td>
+                            <td style="text-align:right; white-space:nowrap;">
+                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                                    <a href="<?= htmlspecialchars($urlVerInfLab, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="cy-rev-btn cy-rev-btn-primary" title="Ver/Imprimir el informe emitido por Laboratorio">
+                                        <i class="fa-solid fa-eye"></i> Ver Informe
+                                    </a>
+                                    <?php if ($urlVerDocInf !== ''): ?>
+                                        <a href="<?= htmlspecialchars($urlVerDocInf, ENT_QUOTES, 'UTF-8') ?>" class="cy-rev-btn" title="Ver documento oficial completo con datos de Recepción y Laboratorio">
+                                            <i class="fa-solid fa-file-lines"></i> Documento
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ($puedeAprobarOp): ?>
+                                        <form method="POST" action="/Cycsa/publico/operaciones/aprobar-informe-laboratorio" style="display:inline;" onsubmit="return confirm('¿Confirmar aprobación oficial del informe <?= htmlspecialchars(addslashes((string)$infRev['numero']), ENT_QUOTES, 'UTF-8') ?>?');">
+                                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfTokenRev, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="informe_id" value="<?= (int)$infRev['id'] ?>">
+                                            <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones?vista=revisiones">
+                                            <button type="submit" class="cy-rev-btn cy-rev-btn-approve">
+                                                <i class="fa-solid fa-check"></i> Aprobar
+                                            </button>
+                                        </form>
+                                        <button type="button" class="cy-rev-btn cy-rev-btn-return" onclick="abrirModalDevolverInformeOp(<?= (int)$infRev['id'] ?>)">
+                                            <i class="fa-solid fa-rotate-left"></i> Devolver
+                                        </button>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+
                     <?php foreach ($solicitudesRecepcionRevision as $sr):
                         $busqRecRow = mb_strtolower(trim($sr['codigo_os'] . ' ' . $sr['numero_registro'] . ' ' . $sr['cliente_nombre'] . ' ' . $sr['nombre_proyecto'] . ' ' . $sr['descripcion']), 'UTF-8');
                     ?>
-                        <tr data-rev-area="recepcion" data-rev-busq="<?= htmlspecialchars($busqRecRow, ENT_QUOTES, 'UTF-8') ?>" <?= $filtroAreaRevInicial === 'captura' ? 'style="display:none;"' : '' ?>>
+                        <tr data-rev-area="recepcion" data-rev-busq="<?= htmlspecialchars($busqRecRow, ENT_QUOTES, 'UTF-8') ?>">
                             <td>
                                 <span class="cy-pill" style="background:#EEF2F9; color:#1F3864; border:1px solid #C7D4EA;">
                                     <i class="fa-solid fa-inbox"></i> Recepción
@@ -580,26 +522,14 @@ $mapaGruposVentanaOp = [];
                                     <span><?= htmlspecialchars($sr['nombre_proyecto'] ?: $sr['descripcion'], ENT_QUOTES, 'UTF-8') ?></span>
                                     <span class="cy-pill cy-pill-pend" style="font-size:10.5px;"><?= (int)$sr['total_muestras'] ?> muestra(s)</span>
                                 </div>
-                                <div style="font-size:11.5px; color:#64748B; margin-top:2px;">
-                                    <?php if (!empty($sr['ensayos_nombres']) && count($sr['ensayos_nombres']) > 1): ?>
-                                        <?= htmlspecialchars(implode(' · ', array_slice($sr['ensayos_nombres'], 0, 3)), ENT_QUOTES, 'UTF-8') ?><?= count($sr['ensayos_nombres']) > 3 ? ' (+' . (count($sr['ensayos_nombres']) - 3) . ')' : '' ?>
-                                    <?php else: ?>
-                                        <?= htmlspecialchars($sr['descripcion'], ENT_QUOTES, 'UTF-8') ?>
-                                    <?php endif; ?>
-                                </div>
+                                <div style="font-size:11.5px; color:#64748B; margin-top:2px;"><?= htmlspecialchars($sr['descripcion'], ENT_QUOTES, 'UTF-8') ?></div>
                             </td>
                             <td>
                                 <div style="font-size:12.5px; font-weight:600;"><?= htmlspecialchars($sr['enviado_por'], ENT_QUOTES, 'UTF-8') ?></div>
                                 <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($sr['fecha_envio'] ?: '--', ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="margin-top:3px;"><span class="cy-pill cy-pill-warn" style="font-size:10.5px;">Recepción en revisión</span></div>
                             </td>
-                            <td style="text-align:right;">
+                            <td style="text-align:right; white-space:nowrap;">
                                 <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <?php if ((int)($sr['id_detalle_principal'] ?? 0) > 0): ?>
-                                        <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= (int)$sr['id_detalle_principal'] ?>&id_hoja=<?= (int)$sr['id_hoja'] ?>" class="cy-rev-btn cy-rev-btn-primary" title="Abrir documento oficial del ensayo con todas las muestras para revisar, aprobar o devolver">
-                                            <i class="fa-solid fa-file-lines"></i> Ver documento
-                                        </a>
-                                    <?php endif; ?>
                                     <button type="button" class="cy-rev-btn" onclick="abrirInspectorRecepcionOp(<?= (int)$sr['id_hoja'] ?>)">
                                         <i class="fa-solid fa-eye"></i> Revisar datos
                                     </button>
@@ -620,161 +550,6 @@ $mapaGruposVentanaOp = [];
                             </td>
                         </tr>
                     <?php endforeach; ?>
-
-                    <?php
-                    foreach ($gruposCapturaRev as $grpCap):
-                        $cntItemsCap = count($grpCap['items']);
-                        $esGrupoMultiCap = ($cntItemsCap > 1);
-                        $grpIdCap = 'cap_' . (int)$grpCap['id_os'] . '_' . (int)$grpCap['id_hoja'];
-                        $recAprGrp = ($grpCap['estado_recepcion'] === 'aprobada');
-                        if ($esGrupoMultiCap):
-                            $mapaGruposVentanaOp[$grpIdCap] = [
-                                'vista' => 'captura_revision',
-                                'codigo_os' => $grpCap['codigo_os'],
-                                'numero_registro' => $grpCap['numero_registro'],
-                                'cliente_nombre' => $grpCap['cliente_nombre'],
-                                'nombre_proyecto' => $grpCap['nombre_proyecto'],
-                                'estado_recepcion' => $grpCap['estado_recepcion'],
-                                'total_ensayos_hoja' => (int)$grpCap['total_ensayos_hoja'],
-                                'aprobados_hoja' => (int)$grpCap['aprobados_hoja'],
-                                'items' => $grpCap['items'],
-                            ];
-                            $primerCap = $grpCap['items'][0];
-                            $nombresCapPreview = array_map(static fn($it) => (string)($it['descripcion'] ?? 'Ensayo'), array_slice($grpCap['items'], 0, 2));
-                            $textoPreviewCap = implode(', ', $nombresCapPreview) . ($cntItemsCap > 2 ? (' +' . ($cntItemsCap - 2) . ' más') : '');
-                            $busqCapGrp = mb_strtolower(trim($grpCap['codigo_os'] . ' ' . $grpCap['numero_registro'] . ' ' . $grpCap['cliente_nombre'] . ' ' . implode(' ', array_map(static fn($it) => (string)($it['descripcion'] ?? ''), $grpCap['items']))), 'UTF-8');
-                            $hayCcPendCap = false;
-                            $hayCcConfCap = false;
-                            foreach ($grpCap['items'] as $itCc) {
-                                if ((int)($itCc['cc_total_replicas'] ?? 0) > 0) {
-                                    if (empty($itCc['cc_puede_aprobar'])) {
-                                        $hayCcPendCap = true;
-                                    } else {
-                                        $hayCcConfCap = true;
-                                    }
-                                }
-                            }
-                    ?>
-                        <tr class="cy-rev-group-row" data-rev-area="captura" data-rev-busq="<?= htmlspecialchars($busqCapGrp, ENT_QUOTES, 'UTF-8') ?>" <?= $filtroAreaRevInicial === 'recepcion' ? 'style="display:none;"' : '' ?> onclick="if(!event.target.closest('button,a,form')) abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdCap, ENT_QUOTES, 'UTF-8') ?>')">
-                            <td>
-                                <span class="cy-pill" style="background:#E0E7FF; color:#3730A3; border:1px solid #C7D2FE;">
-                                    <i class="fa-solid fa-microscope"></i> Captura Técnica
-                                </span>
-                            </td>
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($grpCap['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($grpCap['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($grpCap['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <span><?= $cntItemsCap ?> ensayos por revisar</span>
-                                    <span style="font-size:11.5px; font-weight:600; color:#64748B;">(<?= (int)$grpCap['total_ensayos_hoja'] ?> total · <?= (int)$grpCap['aprobados_hoja'] ?> aprob.)</span>
-                                </div>
-                                <div style="font-size:11.5px; color:#64748B; margin-top:2px;"><?= htmlspecialchars($textoPreviewCap, ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <div style="font-size:12.5px; font-weight:600;"><?= htmlspecialchars((string)($primerCap['enviado_por'] ?? '--'), ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars((string)($primerCap['fecha_envio'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="margin-top:3px; display:flex; gap:4px; flex-wrap:wrap;">
-                                    <?php if ($recAprGrp): ?>
-                                        <span class="cy-pill cy-pill-ok" style="font-size:10.5px;">Recepción aprobada</span>
-                                    <?php elseif ($grpCap['estado_recepcion'] === 'en_revision'): ?>
-                                        <span class="cy-pill cy-pill-warn" style="font-size:10.5px;">Recepción en revisión</span>
-                                    <?php else: ?>
-                                        <span class="cy-pill cy-pill-pend" style="font-size:10.5px;">Recepción pendiente</span>
-                                    <?php endif; ?>
-                                    <?php if ($hayCcPendCap): ?>
-                                        <span class="cy-pill cy-pill-danger" style="font-size:10.5px;">CC -CR pendiente</span>
-                                    <?php elseif ($hayCcConfCap): ?>
-                                        <span class="cy-pill cy-pill-ok" style="font-size:10.5px;">CC -CR conforme</span>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                            <td style="text-align:right;">
-                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <button type="button" class="cy-rev-btn cy-rev-btn-primary" onclick="abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdCap, ENT_QUOTES, 'UTF-8') ?>')">
-                                        <i class="fa-solid fa-layer-group"></i> Ver ensayos (<?= $cntItemsCap ?>)
-                                    </button>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php else:
-                        $sc = $grpCap['items'][0];
-                        $recApr = ($sc['estado_recepcion'] === 'aprobada');
-                        $urlMat = '/Cycsa/publico/operaciones/captura-matriz?id_detalle=' . (int)$sc['id_detalle'] . ((int)$sc['id_hoja'] > 0 ? '&id_hoja=' . (int)$sc['id_hoja'] : '');
-                        $urlDocCap = '/Cycsa/publico/operaciones/documento?id_detalle=' . (int)$sc['id_detalle'] . ((int)$sc['id_hoja'] > 0 ? '&id_hoja=' . (int)$sc['id_hoja'] : '');
-                        $busqCapRow = mb_strtolower(trim($sc['codigo_os'] . ' ' . $sc['numero_registro'] . ' ' . $sc['cliente_nombre'] . ' ' . $sc['descripcion'] . ' ' . $sc['codigo_servicio']), 'UTF-8');
-                    ?>
-                        <tr data-rev-area="captura" data-rev-busq="<?= htmlspecialchars($busqCapRow, ENT_QUOTES, 'UTF-8') ?>" <?= $filtroAreaRevInicial === 'recepcion' ? 'style="display:none;"' : '' ?>>
-                            <td>
-                                <span class="cy-pill" style="background:#E0E7FF; color:#3730A3; border:1px solid #C7D2FE;">
-                                    <i class="fa-solid fa-microscope"></i> Captura Técnica
-                                </span>
-                            </td>
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($sc['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($sc['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($sc['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <span><?= htmlspecialchars($sc['descripcion'], ENT_QUOTES, 'UTF-8') ?></span>
-                                    <?php if (!empty($sc['es_compactacion'])): ?>
-                                        <span class="cy-pill-comp">Compactación</span>
-                                    <?php endif; ?>
-                                </div>
-                                <?php if ($sc['codigo_servicio'] !== ''): ?>
-                                    <span style="font-size:11px; font-family:monospace; color:#1F3864; font-weight:700;"><?= htmlspecialchars($sc['codigo_servicio'], ENT_QUOTES, 'UTF-8') ?></span>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <div style="font-size:12.5px; font-weight:600;"><?= htmlspecialchars($sc['enviado_por'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($sc['fecha_envio'] ?: '--', ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="margin-top:3px; display:flex; gap:4px; flex-wrap:wrap;">
-                                    <?php if ($recApr): ?>
-                                        <span class="cy-pill cy-pill-ok" style="font-size:10.5px;">Recepción aprobada</span>
-                                    <?php elseif ($sc['estado_recepcion'] === 'en_revision'): ?>
-                                        <span class="cy-pill cy-pill-warn" style="font-size:10.5px;">Recepción en revisión</span>
-                                    <?php else: ?>
-                                        <span class="cy-pill cy-pill-pend" style="font-size:10.5px;">Recepción pendiente</span>
-                                    <?php endif; ?>
-                                    <?php if ((int)$sc['cc_total_replicas'] > 0): ?>
-                                        <?php if ($sc['cc_puede_aprobar']): ?>
-                                            <span class="cy-pill cy-pill-ok" style="font-size:10.5px;">CC -CR conforme</span>
-                                        <?php else: ?>
-                                            <span class="cy-pill cy-pill-danger" style="font-size:10.5px;" title="<?= htmlspecialchars($sc['cc_motivo_bloqueo'], ENT_QUOTES, 'UTF-8') ?>">CC -CR pendiente</span>
-                                        <?php endif; ?>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                            <td style="text-align:right;">
-                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <a href="<?= $urlDocCap ?>" class="cy-rev-btn cy-rev-btn-primary" title="Ver documento oficial del ensayo con todas las muestras para aprobar o devolver al responsable">
-                                        <i class="fa-solid fa-file-lines"></i> Ver documento
-                                    </a>
-                                    <a href="<?= $urlMat ?>" class="cy-rev-btn">
-                                        <i class="fa-solid fa-table-cells"></i> Revisar matriz
-                                    </a>
-                                    <?php if ($puedeAprobarOp): ?>
-                                        <form method="POST" action="/Cycsa/publico/operaciones/aprobar-matriz-producto" style="display:inline;" onsubmit="return confirm('¿Confirmar aprobación técnica de estos resultados?');">
-                                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfTokenRev, ENT_QUOTES, 'UTF-8') ?>">
-                                            <input type="hidden" name="id_detalle" value="<?= (int)$sc['id_detalle'] ?>">
-                                            <input type="hidden" name="id_hoja" value="<?= (int)$sc['id_hoja'] ?>">
-                                            <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones?vista=revisiones">
-                                            <button type="submit" class="cy-rev-btn cy-rev-btn-approve" <?= !$sc['cc_puede_aprobar'] ? 'disabled title="' . htmlspecialchars($sc['cc_motivo_bloqueo'], ENT_QUOTES, 'UTF-8') . '" style="opacity:0.5;cursor:not-allowed;"' : '' ?>>
-                                                <i class="fa-solid fa-check"></i> Aprobar
-                                            </button>
-                                        </form>
-                                        <button type="button" class="cy-rev-btn cy-rev-btn-return" onclick="abrirModalDevolverMatrizOp(<?= (int)$sc['id_detalle'] ?>, <?= (int)$sc['id_hoja'] ?>, '<?= htmlspecialchars(addslashes($sc['codigo_os'] . ' · ' . $sc['descripcion']), ENT_QUOTES, 'UTF-8') ?>')">
-                                            <i class="fa-solid fa-rotate-left"></i> Devolver
-                                        </button>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endif; ?>
-                    <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
@@ -782,120 +557,87 @@ $mapaGruposVentanaOp = [];
 </div>
 <?php elseif ($vistaActiva === 'devueltas'): ?>
 <div class="cy-rev-card">
-    <?php if (empty($solicitudesDevueltas)): ?>
+    <?php if (empty($informesLabDevueltos) && empty($solicitudesRecDevueltas)): ?>
         <div class="cy-rev-empty">
             <i class="fa-solid fa-check-double" style="font-size:26px; color:#15803D; display:block; margin-bottom:8px;"></i>
-            <strong>Sin solicitudes devueltas u observadas actualmente.</strong>
+            <strong>Sin devoluciones activas hacia Laboratorio o Recepción.</strong>
         </div>
     <?php else: ?>
         <div class="table-responsive">
             <table class="cy-rev-table">
                 <thead>
                     <tr>
-                        <th>Origen</th>
-                        <th>O/S · Hoja</th>
-                        <th>Detalle / Ensayo</th>
-                        <th>Motivo de Devolución</th>
+                        <th>Área Destino</th>
+                        <th>Informe / O/S · Hoja</th>
+                        <th>Ensayo y Muestras Devueltas</th>
+                        <th>Observación / Motivo</th>
                         <th style="text-align:right;">Seguimiento</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php
-                    $gruposDevueltas = $agruparSolicitudesMultiEnsayo($solicitudesDevueltas);
-                    foreach ($gruposDevueltas as $grpDev):
-                        $cntItemsDev = count($grpDev['items']);
-                        $esGrupoMultiDev = ($cntItemsDev > 1);
-                        $grpIdDev = 'dev_' . (int)$grpDev['id_os'] . '_' . (int)$grpDev['id_hoja'];
-                        if ($esGrupoMultiDev):
-                            $mapaGruposVentanaOp[$grpIdDev] = [
-                                'vista' => 'devueltas',
-                                'codigo_os' => $grpDev['codigo_os'],
-                                'numero_registro' => $grpDev['numero_registro'],
-                                'cliente_nombre' => $grpDev['cliente_nombre'],
-                                'nombre_proyecto' => $grpDev['nombre_proyecto'],
-                                'estado_recepcion' => $grpDev['estado_recepcion'],
-                                'total_ensayos_hoja' => (int)$grpDev['total_ensayos_hoja'],
-                                'aprobados_hoja' => (int)$grpDev['aprobados_hoja'],
-                                'items' => $grpDev['items'],
-                            ];
-                            $tieneRecDev = false;
-                            $tieneCapDev = false;
-                            foreach ($grpDev['items'] as $itD) {
-                                if (($itD['tipo'] ?? '') === 'recepcion') $tieneRecDev = true;
-                                else $tieneCapDev = true;
-                            }
-                            $primerDev = $grpDev['items'][0];
-                            $lblOrigenDev = ($tieneRecDev && $tieneCapDev) ? 'Recepción / Captura' : ($tieneRecDev ? 'Recepción' : 'Captura Técnica');
-                            $clsOrigenDev = ($tieneRecDev && !$tieneCapDev) ? 'cy-pill-warn' : 'cy-pill-danger';
-                    ?>
-                        <tr class="cy-rev-group-row" onclick="if(!event.target.closest('button,a,form')) abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdDev, ENT_QUOTES, 'UTF-8') ?>')">
-                            <td>
-                                <span class="cy-pill <?= $clsOrigenDev ?>"><?= $lblOrigenDev ?></span>
-                            </td>
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($grpDev['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($grpDev['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A;"><?= $cntItemsDev ?> ensayos devueltos</div>
-                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($grpDev['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td style="max-width:340px; font-size:12.5px; color:#991B1B;">
-                                <?= htmlspecialchars((string)($primerDev['motivo_devolucion'] ?: 'Devuelta para corrección.'), ENT_QUOTES, 'UTF-8') ?>
-                                <?php if ($cntItemsDev > 1): ?>
-                                    <span style="color:#64748B; font-size:11.5px;">(+<?= ($cntItemsDev - 1) ?> más)</span>
-                                <?php endif; ?>
-                            </td>
-                            <td style="text-align:right;">
-                                <button type="button" class="cy-rev-btn cy-rev-btn-primary" onclick="abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdDev, ENT_QUOTES, 'UTF-8') ?>')">
-                                    <i class="fa-solid fa-layer-group"></i> Ver ensayos (<?= $cntItemsDev ?>)
-                                </button>
-                            </td>
-                        </tr>
-                    <?php else:
-                        $sd = $grpDev['items'][0];
-                        $esRecDev = ($sd['tipo'] === 'recepcion');
+                    <?php foreach ($informesLabDevueltos as $infDev):
+                        $codsDevOp = is_array($infDev['codigos_devueltos'] ?? null) ? $infDev['codigos_devueltos'] : [];
+                        $idHojaDevOp = (int)($infDev['id_hoja'] ?? 0);
+                        $idDetDevOp = (int)($infDev['id_detalle'] ?? 0);
                     ?>
                         <tr>
-                            <td>
-                                <span class="cy-pill <?= $esRecDev ? 'cy-pill-warn' : 'cy-pill-danger' ?>">
-                                    <?= $esRecDev ? 'Recepción' : 'Captura Técnica' ?>
+                            <td style="white-space:nowrap;">
+                                <span class="cy-pill cy-pill-danger">
+                                    <i class="fa-solid fa-flask-vial"></i> Laboratorio · Re-ensayo
                                 </span>
+                                <div style="font-size:11px; color:#64748B; margin-top:3px;"><?= htmlspecialchars((string)($infDev['etiqueta_tipo'] ?? 'Individual'), ENT_QUOTES, 'UTF-8') ?></div>
+                            </td>
+                            <td>
+                                <div style="font-family:monospace; font-weight:800; color:#991B1B;"><?= htmlspecialchars((string)$infDev['numero'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-family:monospace; font-size:12px; font-weight:700; color:#1F3864;">
+                                    <?= htmlspecialchars((string)($infDev['codigo_os'] ?: '--'), ENT_QUOTES, 'UTF-8') ?> · Reg: <?= htmlspecialchars((string)($infDev['numero_registro'] ?: '--'), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                                <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars((string)($infDev['cliente_nombre'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
+                            </td>
+                            <td>
+                                <div style="font-weight:600; color:#0F172A;"><?= htmlspecialchars((string)($infDev['descripcion_ensayo'] ?? 'Ensayo'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-size:11.5px; color:#991B1B; font-family:monospace; font-weight:700; margin-top:3px;">
+                                    Muestras a re-ensayar: <?= htmlspecialchars(implode(', ', $codsDevOp), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            </td>
+                            <td style="max-width:340px; font-size:12.5px; color:#991B1B;">
+                                <?= htmlspecialchars((string)($infDev['motivo_devolucion'] ?: 'Devuelto a Laboratorio para re-ensayo.'), ENT_QUOTES, 'UTF-8') ?>
+                                <?php if (!empty($infDev['fecha_revision'])): ?>
+                                    <div style="font-size:11px; color:#64748B; margin-top:2px;"><?= htmlspecialchars(date('d/m/Y H:i', strtotime((string)$infDev['fecha_revision'])), ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td style="text-align:right; white-space:nowrap;">
+                                <?php if ($idHojaDevOp > 0): ?>
+                                    <a href="/Cycsa/publico/laboratorio/detalle-lote?id_hoja=<?= $idHojaDevOp ?><?= $idDetDevOp > 0 ? '&id_detalle=' . $idDetDevOp : '' ?>&todos=1" class="cy-rev-btn cy-rev-btn-primary">
+                                        <i class="fa-solid fa-flask-vial"></i> Ver en Laboratorio
+                                    </a>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+
+                    <?php foreach ($solicitudesRecDevueltas as $sd): ?>
+                        <tr>
+                            <td style="white-space:nowrap;">
+                                <span class="cy-pill cy-pill-warn"><i class="fa-solid fa-inbox"></i> Recepción</span>
                             </td>
                             <td>
                                 <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($sd['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
                                 <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($sd['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
                             </td>
                             <td>
-                                <div style="font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <span><?= htmlspecialchars($sd['descripcion'], ENT_QUOTES, 'UTF-8') ?></span>
-                                    <?php if (!empty($sd['es_compactacion'])): ?>
-                                        <span class="cy-pill-comp">Compactación</span>
-                                    <?php endif; ?>
-                                </div>
+                                <div style="font-weight:600;"><?= htmlspecialchars($sd['descripcion'], ENT_QUOTES, 'UTF-8') ?></div>
                                 <div style="font-size:11.5px; color:#64748B;"><?= htmlspecialchars($sd['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
                             </td>
                             <td style="max-width:340px; font-size:12.5px; color:#991B1B;">
-                                <?= htmlspecialchars($sd['motivo_devolucion'] ?: 'Devuelta para corrección.', ENT_QUOTES, 'UTF-8') ?>
+                                <?= htmlspecialchars($sd['motivo_devolucion'] ?: 'Devuelta para corrección en Recepción.', ENT_QUOTES, 'UTF-8') ?>
                             </td>
-                            <td style="text-align:right;">
-                                <?php if ($esRecDev): ?>
-                                    <a href="/Cycsa/publico/ordenes-servicio?id_os=<?= (int)$sd['id_os'] ?>&recepcion_hoja=<?= (int)$sd['id_hoja'] ?>" class="cy-rev-btn">
-                                        <i class="fa-solid fa-pen-to-square"></i> Corregir en Recepción
-                                    </a>
-                                <?php else: ?>
-                                    <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                        <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= (int)$sd['id_detalle'] ?><?= (int)$sd['id_hoja'] > 0 ? '&id_hoja=' . (int)$sd['id_hoja'] : '' ?>" class="cy-rev-btn cy-rev-btn-primary">
-                                            <i class="fa-solid fa-file-lines"></i> Ver documento
-                                        </a>
-                                        <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= (int)$sd['id_detalle'] ?><?= (int)$sd['id_hoja'] > 0 ? '&id_hoja=' . (int)$sd['id_hoja'] : '' ?>" class="cy-rev-btn">
-                                            <i class="fa-solid fa-flask"></i> Ver matriz
-                                        </a>
-                                    </div>
-                                <?php endif; ?>
+                            <td style="text-align:right; white-space:nowrap;">
+                                <a href="/Cycsa/publico/ordenes-servicio?id_os=<?= (int)$sd['id_os'] ?>&recepcion_hoja=<?= (int)$sd['id_hoja'] ?>" class="cy-rev-btn">
+                                    <i class="fa-solid fa-pen-to-square"></i> Corregir en Recepción
+                                </a>
                             </td>
                         </tr>
-                    <?php endif; ?>
                     <?php endforeach; ?>
                 </tbody>
             </table>
@@ -904,140 +646,82 @@ $mapaGruposVentanaOp = [];
 </div>
 <?php elseif ($vistaActiva === 'aprobadas'): ?>
 <div class="cy-rev-card">
-    <?php if (empty($solicitudesAprobadas)): ?>
+    <?php if (empty($informesLabAprobados)): ?>
         <div class="cy-rev-empty">
             <i class="fa-solid fa-folder-open" style="font-size:26px; color:#64748B; display:block; margin-bottom:8px;"></i>
-            <strong>Aún no hay solicitudes aprobadas en esta vista.</strong>
-            <div style="margin-top:4px;">Apruebe los datos en las pestañas <em>Recepción por revisar</em> y <em>Captura Técnica por revisar</em> para habilitar Laboratorio e informes oficiales.</div>
+            <strong>Aún no hay informes de Laboratorio aprobados.</strong>
+            <div style="margin-top:4px;">Cuando apruebe un informe individual o consolidado emitido por Laboratorio, aparecerá aquí listo para impresión y entrega al cliente.</div>
         </div>
     <?php else: ?>
         <div class="table-responsive">
             <table class="cy-rev-table">
                 <thead>
                     <tr>
-                        <th>O/S · Hoja</th>
-                        <th>Cliente y Ensayo</th>
-                        <th>Recepción</th>
-                        <th>Captura Técnica</th>
-                        <th style="text-align:right;">Laboratorio e Informes</th>
+                        <th>Tipo</th>
+                        <th>Informe · O/S · Hoja</th>
+                        <th>Cliente y Muestras</th>
+                        <th>Aprobación</th>
+                        <th style="text-align:right;">Documentos</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php
-                    $gruposAprobadas = $agruparSolicitudesMultiEnsayo($solicitudesAprobadas);
-                    foreach ($gruposAprobadas as $grpApr):
-                        $cntItemsApr = count($grpApr['items']);
-                        $esGrupoMultiApr = ($cntItemsApr > 1);
-                        $grpIdApr = 'apr_' . (int)$grpApr['id_os'] . '_' . (int)$grpApr['id_hoja'];
-                        if ($esGrupoMultiApr):
-                            $mapaGruposVentanaOp[$grpIdApr] = [
-                                'vista' => 'aprobadas',
-                                'codigo_os' => $grpApr['codigo_os'],
-                                'numero_registro' => $grpApr['numero_registro'],
-                                'cliente_nombre' => $grpApr['cliente_nombre'],
-                                'nombre_proyecto' => $grpApr['nombre_proyecto'],
-                                'estado_recepcion' => $grpApr['estado_recepcion'],
-                                'total_ensayos_hoja' => (int)$grpApr['total_ensayos_hoja'],
-                                'aprobados_hoja' => (int)$grpApr['aprobados_hoja'],
-                                'items' => $grpApr['items'],
-                            ];
-                            $recOkGrp = ($grpApr['estado_recepcion'] === 'aprobada');
-                            $totEnsAprGrp = max($cntItemsApr, (int)$grpApr['total_ensayos_hoja']);
-                            $cntAprGrp = (int)$grpApr['aprobados_hoja'];
-                            $todasCapOkGrp = ($cntAprGrp >= $totEnsAprGrp && $totEnsAprGrp > 0);
-                            $nombresAprPreview = array_map(static fn($it) => (string)($it['descripcion'] ?? 'Ensayo'), array_slice($grpApr['items'], 0, 2));
-                            $textoPreviewApr = implode(', ', $nombresAprPreview) . ($cntItemsApr > 2 ? (' +' . ($cntItemsApr - 2) . ' más') : '');
-                    ?>
-                        <tr class="cy-rev-group-row" onclick="if(!event.target.closest('button,a,form')) abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdApr, ENT_QUOTES, 'UTF-8') ?>')">
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($grpApr['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($grpApr['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A;"><?= $cntItemsApr ?> ensayos en esta hoja</div>
-                                <div style="font-size:12px; color:#64748B;"><?= htmlspecialchars($grpApr['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($grpApr['nombre_proyecto'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:11.5px; color:#64748B; margin-top:2px;"><?= htmlspecialchars($textoPreviewApr, ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <span class="cy-pill <?= $recOkGrp ? 'cy-pill-ok' : 'cy-pill-warn' ?>">
-                                    <?= $recOkGrp ? 'Aprobada' : 'Pendiente' ?>
-                                </span>
-                            </td>
-                            <td>
-                                <span class="cy-pill <?= $todasCapOkGrp ? 'cy-pill-ok' : 'cy-pill-pend' ?>">
-                                    <?= $todasCapOkGrp ? 'Aprobada' : ($cntAprGrp . '/' . $totEnsAprGrp . ' aprob.') ?>
-                                </span>
-                            </td>
-                            <td style="text-align:right;">
-                                <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <button type="button" class="cy-rev-btn cy-rev-btn-primary" onclick="abrirSelectorEnsayosOp('<?= htmlspecialchars($grpIdApr, ENT_QUOTES, 'UTF-8') ?>')">
-                                        <i class="fa-solid fa-layer-group"></i> Ver ensayos (<?= $cntItemsApr ?>)
-                                    </button>
-                                    <a href="/Cycsa/publico/operaciones/ver?id_os=<?= (int)$grpApr['id_os'] ?>" class="cy-rev-btn">
-                                        Detalle O/S
-                                    </a>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php else:
-                        $sa = $grpApr['items'][0];
-                        $recOk = ($sa['estado_recepcion'] === 'aprobada');
-                        $capOk = ($sa['estado_matriz'] === 'aprobada');
-                        $ambosOk = ($recOk && $capOk);
-                        $idH = (int)$sa['id_hoja'];
-                        $idD = (int)$sa['id_detalle'];
+                    <?php foreach ($informesLabAprobados as $infApr):
+                        $esConsApr = (($infApr['tipo'] ?? '') === 'consolidado');
+                        $codsApr = is_array($infApr['codigos_muestras'] ?? null) ? $infApr['codigos_muestras'] : [];
+                        $idDetApr = (int)($infApr['id_detalle'] ?? 0);
+                        $idHojaApr = (int)($infApr['id_hoja'] ?? 0);
                     ?>
                         <tr>
-                            <td>
-                                <div style="font-family:monospace; font-weight:700; color:#1F3864;"><?= htmlspecialchars($sa['codigo_os'], ENT_QUOTES, 'UTF-8') ?></div>
-                                <div style="font-size:12px; color:#475569;">Reg: <strong><?= htmlspecialchars($sa['numero_registro'], ENT_QUOTES, 'UTF-8') ?></strong></div>
-                            </td>
-                            <td>
-                                <div style="font-weight:600; color:#0F172A; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <span><?= htmlspecialchars($sa['descripcion'], ENT_QUOTES, 'UTF-8') ?></span>
-                                    <?php if (!empty($sa['es_compactacion'])): ?>
-                                        <span class="cy-pill-comp">Compactación</span>
-                                    <?php endif; ?>
-                                </div>
-                                <div style="font-size:12px; color:#64748B;"><?= htmlspecialchars($sa['cliente_nombre'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($sa['nombre_proyecto'], ENT_QUOTES, 'UTF-8') ?></div>
-                            </td>
-                            <td>
-                                <span class="cy-pill <?= $recOk ? 'cy-pill-ok' : 'cy-pill-warn' ?>">
-                                    <?= $recOk ? 'Aprobada' : 'Pendiente' ?>
-                                </span>
-                            </td>
-                            <td>
-                                <?php if (!empty($sa['es_compactacion'])): ?>
-                                    <span class="cy-pill cy-pill-ok">No aplica (Compactación)</span>
+                            <td style="white-space:nowrap;">
+                                <?php if ($esConsApr): ?>
+                                    <span class="cy-pill" style="background:#E0E7FF; color:#3730A3; border:1px solid #C7D2FE;">
+                                        <i class="fa-solid fa-award"></i> Consolidado
+                                    </span>
                                 <?php else: ?>
-                                    <span class="cy-pill <?= $capOk ? 'cy-pill-ok' : 'cy-pill-pend' ?>">
-                                        <?= $capOk ? 'Aprobada' : 'En proceso' ?>
+                                    <span class="cy-pill" style="background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">
+                                        <i class="fa-solid fa-file-lines"></i> <?= htmlspecialchars((string)$infApr['etiqueta_tipo'], ENT_QUOTES, 'UTF-8') ?>
                                     </span>
                                 <?php endif; ?>
+                                <div style="font-size:11px; color:#64748B; margin-top:3px;">v<?= (int)($infApr['version'] ?? 1) ?></div>
                             </td>
-                            <td style="text-align:right;">
+                            <td>
+                                <div style="font-family:monospace; font-weight:800; color:#15803D;"><?= htmlspecialchars((string)$infApr['numero'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-family:monospace; font-size:12px; font-weight:700; color:#1F3864;">
+                                    <?= htmlspecialchars((string)($infApr['codigo_os'] ?: '--'), ENT_QUOTES, 'UTF-8') ?> · Reg: <?= htmlspecialchars((string)($infApr['numero_registro'] ?: '--'), ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="font-weight:600; color:#0F172A;"><?= htmlspecialchars((string)($infApr['descripcion_ensayo'] ?? 'Ensayo'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-size:12px; color:#64748B;"><?= htmlspecialchars((string)($infApr['cliente_nombre'] ?: '--'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <div style="font-size:11px; color:#475569; font-family:monospace; margin-top:2px;">
+                                    <?= htmlspecialchars(implode(', ', array_slice($codsApr, 0, 6)), ENT_QUOTES, 'UTF-8') ?><?= count($codsApr) > 6 ? (' (+' . (count($codsApr) - 6) . ')') : '' ?>
+                                </div>
+                            </td>
+                            <td style="white-space:nowrap;">
+                                <span class="cy-pill cy-pill-ok"><i class="fa-solid fa-check"></i> Aprobado</span>
+                                <div style="font-size:11.5px; color:#475569; margin-top:3px;"><?= htmlspecialchars((string)($infApr['aprobado_por_nombre'] ?: 'Calidad / Operaciones'), ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php if (!empty($infApr['fecha_aprobacion'])): ?>
+                                    <div style="font-size:11px; color:#64748B;"><?= htmlspecialchars(date('d/m/Y H:i', strtotime((string)$infApr['fecha_aprobacion'])), ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td style="text-align:right; white-space:nowrap;">
                                 <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-                                    <?php if (!empty($sa['es_compactacion']) && $idD > 0): ?>
-                                        <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $idD ?><?= $idH > 0 ? '&id_hoja=' . $idH : '' ?>" class="cy-rev-btn <?= $recOk ? 'cy-rev-btn-primary' : '' ?>">
-                                            <i class="fa-solid fa-eye"></i> Visualizar matriz
-                                        </a>
-                                    <?php elseif ($idH > 0): ?>
-                                        <a href="/Cycsa/publico/laboratorio/detalle-lote?id_hoja=<?= $idH ?><?= $idD > 0 ? '&id_detalle=' . $idD : '' ?>" class="cy-rev-btn <?= $ambosOk ? 'cy-rev-btn-primary' : '' ?>">
-                                            <i class="fa-solid fa-flask-vial"></i> Laboratorio (Ensayar / Informes)
-                                        </a>
-                                    <?php endif; ?>
-                                    <?php if (($ambosOk || (!empty($sa['es_compactacion']) && $recOk)) && $idD > 0): ?>
-                                        <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idD ?><?= $idH > 0 ? '&id_hoja=' . $idH : '' ?>" class="cy-rev-btn">
-                                            <i class="fa-solid fa-file-pdf" style="color:#DC2626;"></i> Documento
-                                        </a>
-                                    <?php endif; ?>
-                                    <a href="/Cycsa/publico/operaciones/ver?id_os=<?= (int)$sa['id_os'] ?>" class="cy-rev-btn">
-                                        Detalle O/S
+                                    <a href="/Cycsa/publico/laboratorio/ver-informe?id=<?= (int)$infApr['id'] ?>" target="_blank" class="cy-rev-btn cy-rev-btn-primary">
+                                        <i class="fa-solid fa-file-pdf"></i> Ver / Imprimir Informe
                                     </a>
+                                    <?php if ($idDetApr > 0): ?>
+                                        <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetApr ?><?= $idHojaApr > 0 ? '&id_hoja=' . $idHojaApr : '' ?>&informe_id=<?= (int)$infApr['id'] ?>" class="cy-rev-btn">
+                                            <i class="fa-solid fa-file-lines"></i> Documento
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if (!empty($infApr['id_os'])): ?>
+                                        <a href="/Cycsa/publico/operaciones/ver?id_os=<?= (int)$infApr['id_os'] ?>" class="cy-rev-btn">
+                                            Detalle O/S
+                                        </a>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
-                    <?php endif; ?>
                     <?php endforeach; ?>
                 </tbody>
             </table>
@@ -1045,6 +729,71 @@ $mapaGruposVentanaOp = [];
     <?php endif; ?>
 </div>
 <?php endif; ?>
+
+<!-- MODAL DEVOLVER INFORME DE LABORATORIO (RECEPCIÓN vs LABORATORIO CON RE-ENSAYO OBLIGATORIO) -->
+<div id="modalDevolverInformeOp" style="display:none; position:fixed; inset:0; z-index:10006; background:rgba(15,23,42,0.62); backdrop-filter:blur(2px); align-items:center; justify-content:center; padding:18px;" onclick="if(event.target===this)this.style.display='none'">
+    <div style="background:#FFFFFF; width:100%; max-width:560px; border-radius:12px; overflow:hidden; box-shadow:0 20px 45px rgba(15,23,42,0.28);">
+        <form method="POST" action="/Cycsa/publico/operaciones/devolver-informe-laboratorio" id="formDevolverInformeOp">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfTokenRev, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="informe_id" id="dev_inf_id" value="0">
+            <input type="hidden" name="id_hoja" id="dev_inf_id_hoja" value="0">
+            <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones?vista=devueltas">
+
+            <div style="padding:14px 20px; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <h5 style="margin:0; font-size:15.5px; font-weight:700; color:#991B1B;">Devolver Informe con Observaciones</h5>
+                    <div id="dev_inf_subtitulo" style="font-size:12px; color:#64748B; margin-top:2px;"></div>
+                </div>
+                <button type="button" onclick="document.getElementById('modalDevolverInformeOp').style.display='none'" style="background:none; border:none; font-size:20px; color:#64748B; cursor:pointer;">&times;</button>
+            </div>
+
+            <div style="padding:16px 20px;">
+                <div style="font-size:12.5px; font-weight:700; color:#1F3864; margin-bottom:8px;">¿A qué área se devuelve?</div>
+
+                <label style="display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1.5px solid #FED7AA; background:#FFF7ED; border-radius:8px; cursor:pointer; margin-bottom:8px;">
+                    <input type="radio" name="destino_devolucion" value="recepcion" onchange="toggleMuestrasDevolverInformeOp()" style="margin-top:3px; accent-color:#C2410C;">
+                    <div>
+                        <div style="font-size:13px; font-weight:700; color:#9A3412;">Recepción (Datos de O/S · RT-FM-13)</div>
+                        <div style="font-size:11.5px; color:#64748B;">Corrige datos de ingreso/recepción (fechas, diseño f'c, ubicación, nombres) sin borrar los ensayos.</div>
+                    </div>
+                </label>
+
+                <label style="display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1.5px solid #BFDBFE; background:#EFF6FF; border-radius:8px; cursor:pointer; margin-bottom:8px;">
+                    <input type="radio" name="destino_devolucion" value="laboratorio" checked onchange="toggleMuestrasDevolverInformeOp()" style="margin-top:3px; accent-color:#1F3864;">
+                    <div>
+                        <div style="font-size:13px; font-weight:700; color:#1E40AF;">Laboratorio (Re-ensayo obligatorio de muestra)</div>
+                        <div style="font-size:11.5px; color:#64748B;">Devuelve la(s) muestra(s) seleccionada(s) a Laboratorio: se reabren para volver a ensayar y emitir un nuevo informe.</div>
+                    </div>
+                </label>
+
+                <label style="display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1.5px solid #FECACA; background:#FEF2F2; border-radius:8px; cursor:pointer; margin-bottom:12px;">
+                    <input type="radio" name="destino_devolucion" value="ambas" onchange="toggleMuestrasDevolverInformeOp()" style="margin-top:3px; accent-color:#B91C1C;">
+                    <div>
+                        <div style="font-size:13px; font-weight:700; color:#B91C1C;">Ambas áreas (Recepción y Laboratorio)</div>
+                        <div style="font-size:11.5px; color:#64748B;">Devuelve Recepción y reabre las muestra(s) en Laboratorio para re-ensayo.</div>
+                    </div>
+                </label>
+
+                <div id="dev_inf_muestras_wrap" style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+                    <div style="font-size:12px; font-weight:700; color:#1F3864; margin-bottom:6px;">
+                        <i class="fa-solid fa-vials me-1"></i> Muestras a devolver para re-ensayo en Laboratorio:
+                    </div>
+                    <div id="dev_inf_muestras_lista" style="display:flex; flex-wrap:wrap; gap:7px; max-height:130px; overflow-y:auto;"></div>
+                </div>
+
+                <label for="dev_inf_motivo" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">Observación / Motivo de devolución (obligatorio):</label>
+                <textarea name="motivo_devolucion" id="dev_inf_motivo" required minlength="5" rows="3" class="form-control" placeholder="Indique exactamente qué cambio o corrección requiere la muestra..."></textarea>
+            </div>
+
+            <div style="padding:12px 20px; border-top:1px solid #E2E8F0; display:flex; justify-content:flex-end; gap:8px;">
+                <button type="button" onclick="document.getElementById('modalDevolverInformeOp').style.display='none'" class="cy-rev-btn">Cancelar</button>
+                <button type="submit" class="cy-rev-btn cy-rev-btn-return" style="background:#DC2626; border-color:#DC2626; color:#FFFFFF;">
+                    <i class="fa-solid fa-rotate-left"></i> Confirmar Devolución
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <!-- MODAL INSPECTOR DE DATOS DE RECEPCIÓN PARA REVISIÓN EN OPERACIONES -->
 <div id="modalInspectorRecepcionOp" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.62); backdrop-filter:blur(3px); align-items:center; justify-content:center; padding:18px;" onclick="if(event.target===this)cerrarInspectorRecepcionOp()">
@@ -1157,6 +906,7 @@ $mapaGruposVentanaOp = [];
 <script>
 (function() {
     const MAPA_GRUPOS_ENSAYOS_OP = <?= json_encode($mapaGruposVentanaOp, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const MAPA_INFORMES_REV_OP = <?= json_encode($mapaInformesRevJs, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const CSRF_REV_OP = <?= json_encode($csrfTokenRev, JSON_UNESCAPED_UNICODE) ?>;
     const PUEDE_APROBAR_OP = <?= $puedeAprobarOp ? 'true' : 'false' ?>;
     let grupoSelectorActivo = null;
@@ -1332,6 +1082,46 @@ $mapaGruposVentanaOp = [];
             const okQ = (q === '' || txt.includes(q));
             tr.style.display = (okArea && okQ) ? '' : 'none';
         });
+    };
+
+    window.toggleMuestrasDevolverInformeOp = function() {
+        const sel = document.querySelector('#formDevolverInformeOp input[name="destino_devolucion"]:checked');
+        const wrap = document.getElementById('dev_inf_muestras_wrap');
+        if (!wrap || !sel) return;
+        wrap.style.display = (sel.value === 'laboratorio' || sel.value === 'ambas') ? 'block' : 'none';
+    };
+
+    window.abrirModalDevolverInformeOp = function(informeId) {
+        const inf = MAPA_INFORMES_REV_OP[informeId];
+        const modal = document.getElementById('modalDevolverInformeOp');
+        if (!inf || !modal) return;
+        document.getElementById('dev_inf_id').value = String(inf.id || 0);
+        document.getElementById('dev_inf_id_hoja').value = String(inf.id_hoja || 0);
+        const sub = document.getElementById('dev_inf_subtitulo');
+        if (sub) {
+            sub.textContent = (inf.numero || '') + ' (' + (inf.etiqueta_tipo || 'Individual') + ') · ' + (inf.codigo_os || '--') + ' · Reg ' + (inf.numero_registro || '--');
+        }
+        const mot = document.getElementById('dev_inf_motivo');
+        if (mot) mot.value = '';
+
+        const radLab = document.querySelector('#formDevolverInformeOp input[name="destino_devolucion"][value="laboratorio"]');
+        if (radLab) radLab.checked = true;
+
+        const lista = document.getElementById('dev_inf_muestras_lista');
+        if (lista) {
+            const muestras = Array.isArray(inf.muestras) ? inf.muestras : [];
+            if (muestras.length === 0) {
+                lista.innerHTML = '<span style="font-size:12px; color:#64748B;">Se reabrirán las muestras asociadas a este informe.</span>';
+            } else {
+                lista.innerHTML = muestras.map(m =>
+                    '<label style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; font-size:12px; font-family:monospace; font-weight:700; cursor:pointer; color:#0F172A;">'
+                    + '<input type="checkbox" name="muestra_ids[]" value="' + Number(m.id || 0) + '" checked style="accent-color:#1F3864;">'
+                    + '<span>' + escOp(m.codigo || ('#' + m.id)) + '</span></label>'
+                ).join('');
+            }
+        }
+        window.toggleMuestrasDevolverInformeOp();
+        modal.style.display = 'flex';
     };
 
     window.abrirModalDevolverRecepcionOp = function(idHoja, titulo) {

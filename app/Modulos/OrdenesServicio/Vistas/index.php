@@ -1754,16 +1754,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                         </div>
                         <div class="rtfm13-form-group">
                             <label>Persona quien tomó la muestra:</label>
-                            <input type="text" name="nombre_persona_toma_muestra" id="hs_persona_toma" list="lista_tecnicos_hs_os" required class="rtfm13-input" placeholder="Nombre (Ej: Juan / Cliente)">
-                            <datalist id="lista_tecnicos_hs_os">
-                                <option value="Cliente / Entregada por Cliente"></option>
-                                <?php if (!empty($tecnicos)): ?>
-                                    <?php foreach ($tecnicos as $t): ?>
-                                        <?php $nomTec = htmlspecialchars($t['nombre'] ?? $t['nombre_tecnico'] ?? ''); ?>
-                                        <option value="<?= $nomTec ?>"></option>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </datalist>
+                            <?php $claseSelectPersonaToma = 'rtfm13-input'; $estiloSelectPersonaToma = ''; include dirname(__DIR__, 2) . '/HojasServicio/Vistas/partials/persona_toma_selector_rtfm13.php'; ?>
                         </div>
                         <div class="rtfm13-form-group">
                             <label>1.2 Fecha y hora en que se tomó:</label>
@@ -1830,11 +1821,11 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                                     <th style="width:36px; text-align:center;">
                                         <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas las muestras para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                                     </th>
-                                    <th style="width:18%;"><i class="fa-solid fa-barcode me-1"></i> # Muestra / Código</th>
-                                    <th style="width:24%;"><i class="fa-solid fa-location-dot me-1"></i> Ubicación / Identificación</th>
-                                    <th style="width:16%;"><i class="fa-solid fa-calendar-days me-1"></i> Observaciones / Edad</th>
-                                    <th style="width:25%;"><i class="fa-solid fa-flask-vial me-1"></i> Producto / Ensayo Destino</th>
-                                    <th style="width:86px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
+                                    <th style="width:16%;"><i class="fa-solid fa-barcode me-1"></i> # Muestra / Código</th>
+                                    <th style="width:20%;"><i class="fa-solid fa-location-dot me-1"></i> Ubicación / Identificación</th>
+                                    <th style="width:13%;"><i class="fa-solid fa-calendar-days me-1"></i> Observaciones / Edad</th>
+                                    <th style="width:27%;"><i class="fa-solid fa-flask-vial me-1"></i> Producto / Ensayo Destino</th>
+                                    <th style="width:82px; text-align:center;" title="Marcar las muestras que llevarán réplica interna de Control de Calidad (-CR)"><i class="fa-solid fa-clone me-1" style="color:#0f766e;"></i> Réplica CR</th>
                                     <th style="width:5%; text-align:center;"><i class="fa-solid fa-trash me-1"></i></th>
                                 </tr>
                             </thead>
@@ -2608,8 +2599,8 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                             </select>
                         </div>
                         <div>
-                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Cant.</label>
-                            <input type="number" id="pc_nueva_cant" min="0.01" step="any" value="1" style="width:100%; padding:6px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; text-align:center; font-weight:700; box-sizing:border-box;">
+                            <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;" title="En servicio mensual, dejar vacío para ∞ o escribir cantidad">Cant.</label>
+                            <input type="number" id="pc_nueva_cant" min="0.01" step="any" value="" placeholder="∞" style="width:100%; padding:6px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; text-align:center; font-weight:700; box-sizing:border-box;">
                         </div>
                         <div>
                             <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px;">Precio Unit.</label>
@@ -3532,6 +3523,10 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         window.esCompactacionHojaActual = typeof data.es_compactacion_hoja !== 'undefined' ? !!data.es_compactacion_hoja : false;
         window.plantillaSugeridaHojaActual = data.plantilla_sugerida_hoja || null;
         window.productosPermitidosActuales = data.productos_permitidos_os || data.productos_permitidos || [];
+        window.hojasCampoDisponiblesRTFM13 = Array.isArray(data.hojas_campo_disponibles) ? data.hojas_campo_disponibles : [];
+        if (typeof window.poblarSelectorLoteHojaCampoRTFM13 === 'function') {
+            window.poblarSelectorLoteHojaCampoRTFM13();
+        }
 
         const alertaAlcEl = document.getElementById('hs_alerta_alcance_mensual');
         if (typeof actualizarPanelPeriodoSidebarHS === 'function') {
@@ -3651,9 +3646,13 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                     const cond = ens.condiciones_muestra || 'Estándar / Muestra sin alteración';
                     const proc = ens.procedimiento || 'CYCSA-PE-01';
                     const um = ens.unidad_medida || 'Unidad';
-                    const cantHtml = (esMensRefOs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                    const esIlimRefOs = (esMensRefOs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                        && (ens.cantidad_ilimitada === null || ens.cantidad_ilimitada === undefined || ens.cantidad_ilimitada === '' || parseInt(ens.cantidad_ilimitada, 10) === 1);
+                    const cantNumRefOs = parseFloat(ens.cantidad || 1);
+                    const cantTxtRefOs = Number.isInteger(cantNumRefOs) ? String(cantNumRefOs) : cantNumRefOs.toFixed(2).replace(/\.?0+$/, '');
+                    const cantHtml = esIlimRefOs
                         ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:16px; font-weight:700; color:#1F3864;">&infin;</span>'
-                        : parseFloat(ens.cantidad || 1).toFixed(2);
+                        : cantTxtRefOs;
 
                     tr.innerHTML = `
                         <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
@@ -3703,8 +3702,12 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         if (elEntrega) elEntrega.value = h.nombre_persona_entrega_muestra || '';
         const elProcedencia = document.getElementById('hs_procedencia');
         if (elProcedencia) elProcedencia.value = h.procedencia_punto_muestreo || '';
-        const elPersonaToma = document.getElementById('hs_persona_toma');
-        if (elPersonaToma) elPersonaToma.value = h.nombre_persona_toma_muestra || '';
+        if (typeof window.seleccionarPersonaTomaRTFM13 === 'function') {
+            window.seleccionarPersonaTomaRTFM13(h.nombre_persona_toma_muestra || '');
+        } else {
+            const elPersonaToma = document.getElementById('hs_persona_toma');
+            if (elPersonaToma) elPersonaToma.value = h.nombre_persona_toma_muestra || '';
+        }
         const elFechaToma = document.getElementById('hs_fecha_toma');
         if (elFechaToma) elFechaToma.value = h.fecha_hora_toma_muestra ? h.fecha_hora_toma_muestra.replace(' ', 'T').substring(0, 16) : '';
 
@@ -3742,7 +3745,8 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
                     parseInt(det.bloqueado_recepcion || 0),
                     det.plantilla_codigo || '',
                     det.plantilla_nombre || '',
-                    parseInt(det.id_detalle_cotizacion || h.id_detalle_cotizacion || 0, 10) || 0
+                    parseInt(det.id_detalle_cotizacion || h.id_detalle_cotizacion || 0, 10) || 0,
+                    det
                 );
             });
         } else if (Array.isArray(muestrasArr) && muestrasArr.length > 0) {
@@ -4015,7 +4019,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         if (!tbody) return;
         tbody.innerHTML = `
             <tr id="fila-sin-muestras">
-                <td colspan="7" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
+                <td colspan="8" style="text-align:center; padding:36px 16px; color:#64748b; background:#f8fafc; border-radius:8px;">
                     <div style="font-size:32px; color:#94a3b8; margin-bottom:8px;"><i class="fa-solid fa-vial-circle-check"></i></div>
                     <div style="font-size:14px; font-weight:700; color:#1e293b;">No hay especímenes registrados en esta hoja</div>
                     <div style="font-size:12px; color:#64748b; margin-top:4px;">Haga clic en el botón azul <strong>"+ Agregar Muestra"</strong> para ingresar los especímenes recibidos o recolectados en campo.</div>
@@ -4025,7 +4029,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         actualizarContadorEspecimenes();
     }
 
-    function agregarFilaMuestraModal(tipo = null, nom = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, codigoPlantillaPrevia = '', nombrePlantillaPrevia = '', idDetalleCot = 0) {
+    function agregarFilaMuestraModal(tipo = null, nom = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, codigoPlantillaPrevia = '', nombrePlantillaPrevia = '', idDetalleCot = 0, hojaCampoInfo = null) {
         const tbody = document.getElementById('hs-tbody-muestras');
         if (!tbody) return;
 
@@ -6497,9 +6501,13 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
             const badgeHist = d.tiene_historial
                 ? ' <span style="display:inline-block; margin-top:2px; font-size:10px; color:#475569; background:#e2e8f0; border-radius:4px; padding:1px 5px;" title="Tiene muestras/resultados previos registrados">Con muestras</span>'
                 : '';
+            const esIlimPc = esMensModalPc
+                && (d.cantidad_ilimitada === null || d.cantidad_ilimitada === undefined || d.cantidad_ilimitada === '' || parseInt(d.cantidad_ilimitada, 10) === 1);
+            const cantNumPc = parseFloat(d.cantidad || 1);
+            const cantCleanPc = Number.isInteger(cantNumPc) ? String(cantNumPc) : cantNumPc.toFixed(2).replace(/\.?0+$/, '');
             const cantCellPc = esMensModalPc
-                ? `<input type="hidden" class="pc-ex-cant" value="${parseFloat(d.cantidad || 1)}"><span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; font-weight:700; color:#1F3864;">&infin;</span>`
-                : `<input type="number" class="pc-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">`;
+                ? `<input type="number" class="pc-ex-cant" min="0.01" step="any" value="${esIlimPc ? '' : cantCleanPc}" placeholder="∞" title="Dejar vacío para cantidad ilimitada (∞) o escribir el número" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">`
+                : `<input type="number" class="pc-ex-cant" min="0.01" step="any" value="${cantCleanPc}" ${!estaActivo || soloLectura ? 'disabled' : ''} style="width:74px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center; font-weight:700;">`;
 
             let accionesHtml = '—';
             if (!soloLectura) {
@@ -6600,13 +6608,17 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         }
         const prod = pcCatalogoProductos.find(p => parseInt(p.id, 10) === idProd);
         if (!prod) return;
-        const cant = Math.max(0.01, parseFloat(cantEl?.value || '1') || 1);
+        const esMensAddPc = !!(pcEsServicioMensual || document.getElementById('pc_es_multimes')?.checked);
+        const cantRawStr = String(cantEl?.value ?? '').trim();
+        const esIlimNuevo = esMensAddPc && (cantRawStr === '' || parseFloat(cantRawStr) <= 0 || isNaN(parseFloat(cantRawStr)));
+        const cant = esIlimNuevo ? 1 : Math.max(0.01, parseFloat(cantRawStr || '1') || 1);
         const precio = Math.max(0, parseFloat(precioEl?.value || '0') || 0);
         pcProductosNuevos.push({
             id_producto: idProd,
             descripcion_ensayo: (prod.nombre_comercial || prod.ensayo_servicio || 'Ensayo').trim(),
             unidad_medida: prod.unidad_medida || 'Unidad',
             cantidad: cant,
+            cantidad_ilimitada: esIlimNuevo ? 1 : 0,
             precio_unitario: precio
         });
         if (sel) sel.value = '';
@@ -6615,7 +6627,7 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
             filtEl.value = '';
             filtrarCatalogoPeriodoOS('');
         }
-        if (cantEl) cantEl.value = '1';
+        if (cantEl) cantEl.value = esMensAddPc ? '' : '1';
         if (precioEl) precioEl.value = '0';
         renderProductosNuevosPeriodoOS();
         renderProductosExistentesPeriodoOS(false);
@@ -6638,17 +6650,22 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
         }
         wrap.style.display = 'block';
         const esMensNuevosPc = !!(pcEsServicioMensual || document.getElementById('pc_es_multimes')?.checked);
-        tbody.innerHTML = pcProductosNuevos.map((p, idx) => `
+        tbody.innerHTML = pcProductosNuevos.map((p, idx) => {
+            const esIlimP = esMensNuevosPc && (parseInt(p.cantidad_ilimitada || 0, 10) === 1);
+            const cantNumP = parseFloat(p.cantidad || 1);
+            const cantTxtP = Number.isInteger(cantNumP) ? String(cantNumP) : cantNumP.toFixed(2).replace(/\.?0+$/, '');
+            return `
             <tr>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; font-weight:600; color:#0f172a;">${escapeHtml(p.descripcion_ensayo)}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; color:#475569;">${escapeHtml(p.unidad_medida)}</td>
-                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${esMensNuevosPc ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; color:#1F3864;">&infin;</span>' : p.cantidad}</td>
+                <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${esIlimP ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; color:#1F3864;">&infin;</span>' : cantTxtP}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:right; font-family:monospace;">${parseFloat(p.precio_unitario || 0).toFixed(2)}</td>
                 <td style="padding:5px 8px; border-top:1px solid #dcfce7; text-align:center;">
                     <button type="button" onclick="quitarProductoTemporalPeriodoOS(${idx})" style="background:#fee2e2; color:#991b1b; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:700;">&times;</button>
                 </td>
             </tr>
-        `).join('');
+        `;
+        }).join('');
     }
 
     function cerrarModalPeriodoContrato() {
@@ -6786,16 +6803,22 @@ $modoVistaUnicaOS = !empty($modoVistaUnicaOS);
             if (esActivoAhora) {
                 const orig = mapaInicialDets[idDet] || {};
                 const desc = tr.querySelector('.pc-ex-desc')?.value?.trim() || '';
-                const cant = parseFloat(tr.querySelector('.pc-ex-cant')?.value || '1');
+                const esMensGuardarPc = !!(pcEsServicioMensual || document.getElementById('pc_es_multimes')?.checked);
+                const cantRawVal = String(tr.querySelector('.pc-ex-cant')?.value ?? '').trim();
+                const esIlimAhora = esMensGuardarPc && cantRawVal === '';
+                const eraIlimOrig = esMensGuardarPc && (orig.cantidad_ilimitada === null || orig.cantidad_ilimitada === undefined || orig.cantidad_ilimitada === '' || parseInt(orig.cantidad_ilimitada, 10) === 1);
+                const cant = esIlimAhora ? 1 : parseFloat(cantRawVal || '1');
                 const precio = parseFloat(tr.querySelector('.pc-ex-precio')?.value || '0');
                 const cambioDesc = desc !== '' && desc !== String(orig.descripcion_ensayo || '').trim();
-                const cambioCant = !isNaN(cant) && Math.abs(cant - parseFloat(orig.cantidad || 1)) > 0.0001;
+                const cambioIlim = esMensGuardarPc && (esIlimAhora !== eraIlimOrig);
+                const cambioCant = !esIlimAhora && !isNaN(cant) && Math.abs(cant - parseFloat(orig.cantidad || 1)) > 0.0001;
                 const cambioPrecio = !isNaN(precio) && Math.abs(precio - parseFloat(orig.precio_unitario || 0)) > 0.0001;
-                if (!isNaN(cant) && cant > 0 && (cambioDesc || cambioCant || cambioPrecio)) {
+                if ((esIlimAhora || (!isNaN(cant) && cant > 0)) && (cambioDesc || cambioCant || cambioIlim || cambioPrecio)) {
                     productosModificar.push({
                         id_detalle: idDet,
                         descripcion_ensayo: desc,
                         cantidad: cant,
+                        cantidad_ilimitada: esIlimAhora ? 1 : 0,
                         precio_unitario: isNaN(precio) ? 0 : Math.max(0, precio)
                     });
                 }

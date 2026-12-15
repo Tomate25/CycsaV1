@@ -22,7 +22,8 @@ class PdfHelper
     {
         $options = new Options();
         $options->set('defaultFont', 'Helvetica');
-        $options->set('isRemoteEnabled', true);
+        $options->set('isRemoteEnabled', false);
+        $options->setChroot(dirname(__DIR__, 2));
         
         $dompdf = new Dompdf($options);
         $dompdf->loadHtml($html);
@@ -54,7 +55,8 @@ class PdfHelper
     {
         $options = new Options();
         $options->set('defaultFont', 'Helvetica');
-        $options->set('isRemoteEnabled', true);
+        $options->set('isRemoteEnabled', false);
+        $options->setChroot(dirname(__DIR__, 2));
         
         $dompdf = new Dompdf($options);
         $dompdf->loadHtml($html);

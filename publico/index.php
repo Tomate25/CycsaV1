@@ -64,7 +64,6 @@ try {
     $mostrarDetalle = (
         ($_ENV['APP_ENV'] ?? 'produccion') === 'local' ||
         ($_ENV['APP_DEBUG'] ?? '0') === '1' ||
-        (isset($_GET['debug']) && $_GET['debug'] === 'cycsa') ||
         (!empty($_SESSION['usuario_rol']) && (int)$_SESSION['usuario_rol'] === 1) ||
         (!empty($_SESSION['usuario_id']) && (int)$_SESSION['usuario_id'] === 1)
     );
@@ -83,7 +82,7 @@ try {
         $footerPath = __DIR__ . '/../app/Views/footer.php';
 
         if (file_exists($headerPath)) require_once $headerPath;
-        echo '<div style="text-align:center;padding:60px 20px"><h2>Error interno</h2><p>Ha ocurrido un error inesperado. Intente de nuevo mas tarde.</p><p style="color:#64748b;font-size:13px;margin-top:10px;"><code>' . htmlspecialchars($e->getMessage()) . '</code></p><p><a href="/">Volver al inicio</a></p></div>';
+        echo '<div style="text-align:center;padding:60px 20px"><h2>Error interno</h2><p>Ha ocurrido un error inesperado. Intente de nuevo mas tarde.</p><p><a href="/">Volver al inicio</a></p></div>';
         if (file_exists($footerPath)) require_once $footerPath;
     }
 }

@@ -84,7 +84,7 @@ $pillCotDetClase = match ($estCotDet) {
                 <h1 class="cy-page-title">Cotización <?= htmlspecialchars($cotizacion['codigo'], ENT_QUOTES, 'UTF-8') ?></h1>
                 <span class="cy-pill <?= $pillCotDetClase ?>"><?= htmlspecialchars($estCotDet, ENT_QUOTES, 'UTF-8') ?></span>
             </div>
-            <div class="cy-meta">Cód. Doc CYCSA-RG-FM-31 V2R1 · Versión <?= max(1, (int)($cotizacion['version'] ?? 1)) ?> · Generada el <?= date('d/m/Y', strtotime($cotizacion['fecha_creacion'])) ?></div>
+            <div class="cy-meta">Cód. Doc CYCSA-RG-FM-31 V2R2 · Versión <?= max(1, (int)($cotizacion['version'] ?? 1)) ?> · Generada el <?= date('d/m/Y', strtotime($cotizacion['fecha_creacion'])) ?></div>
         </div>
         <div class="cy-cot-header-actions">
             <?php if (tienePermiso('cotizaciones', 'crear_editar')): ?>
@@ -140,7 +140,7 @@ $pillCotDetClase = match ($estCotDet) {
         </div>
     <?php endif; ?>
 
-    <!-- DOCUMENTO OFICIAL UNIFICADO CYCSA-RG-FM-31 V2R1 (IDÉNTICO AL PDF) -->
+    <!-- DOCUMENTO OFICIAL UNIFICADO CYCSA-RG-FM-31 V2R2 (IDÉNTICO AL PDF) -->
     <style>
         <?= \Cycsa\Modulos\Cotizaciones\Servicios\DocumentoCotizacionRgFm31Servicio::renderEstilos(false) ?>
         .rgfm31-screen-card {
@@ -493,7 +493,7 @@ $pillCotDetClase = match ($estCotDet) {
                                                 <?php endif; ?>
                                             </td>
                                             <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; color: #334155; text-align: center; font-weight: 600;">
-                                                <?= number_format($det['cantidad'], 2) ?>
+                                                <?= htmlspecialchars(function_exists('formatearCantidadDetalleLimpia') ? formatearCantidadDetalleLimpia($det['cantidad'] ?? 1) : rtrim(rtrim(number_format((float)($det['cantidad'] ?? 1), 2, '.', ''), '0'), '.'), ENT_QUOTES, 'UTF-8') ?>
                                             </td>
                                             <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #334155;">
                                                 <?= $simboloMonedaCot ?> <?= number_format($det['precio_unitario'], 2, '.', ',') ?>
@@ -629,7 +629,7 @@ $pillCotDetClase = match ($estCotDet) {
                                                         <?php endif; ?>
                                                     </td>
                                                     <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; color: #334155; text-align: center; font-weight: 600;">
-                                                        <?= number_format($det['cantidad'], 2) ?>
+                                                        <?= htmlspecialchars(function_exists('formatearCantidadDetalleLimpia') ? formatearCantidadDetalleLimpia($det['cantidad'] ?? 1) : rtrim(rtrim(number_format((float)($det['cantidad'] ?? 1), 2, '.', ''), '0'), '.'), ENT_QUOTES, 'UTF-8') ?>
                                                     </td>
                                                     <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #334155;">
                                                         <?= $vMoneda ?> <?= number_format($det['precio_unitario'], 2, '.', ',') ?>

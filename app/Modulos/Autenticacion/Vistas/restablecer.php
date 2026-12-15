@@ -295,6 +295,7 @@
 
             <!-- Formulario -->
             <form action="" method="POST">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                 <div class="grupo-input">
                     <label for="email">Correo Electrónico</label>
                     <div class="input-wrapper">

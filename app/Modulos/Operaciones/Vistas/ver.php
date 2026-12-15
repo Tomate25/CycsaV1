@@ -655,7 +655,7 @@ if ($esTecnicoCiego) {
                         <?php if ($esTecnicoCiego && $esCompactacion): ?>
                             <span class="cy-meta" style="font-size:12px;">No aplica captura (Compactación)</span>
                         <?php elseif ($esTecnicoCiego): ?>
-                            <a href="/Cycsa/publico/captura-tecnica/llenar?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm"><?= $estadoRevIt === 'aprobada' ? 'Ver captura' : 'Llenar datos' ?></a>
+                            <a href="<?= $idHojaIt > 0 ? ('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . (int)$idHojaIt . '&id_detalle=' . $idDet) : '/Cycsa/publico/laboratorio' ?>" class="btn btn-outline-secondary btn-sm">Ir a Laboratorio</a>
                         <?php elseif ($esCompactacion): ?>
                             <a href="/Cycsa/publico/operaciones/captura-matriz?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm">Visualizar matriz</a>
                         <?php elseif ($estadoRevIt === 'aprobada'): ?>

@@ -243,9 +243,9 @@ class AnulacionFormatoVersionadoMuestrasTest extends TestCase {
         $this->assertStringContainsString(".td-left {\n            text-align: center !important;", $htmlPrint);
         $this->assertStringNotContainsString('text-align: right !important;', $htmlPrint);
 
-        // Aprovechamiento de hoja (menos espacio arriba y márgenes 8mm)
-        $this->assertStringContainsString('top: 3mm;', $htmlPrint);
-        $this->assertStringContainsString('top: 25mm;', $htmlPrint);
+        // Posicionamiento equilibrado debajo del membrete/logo superior y márgenes laterales 8mm
+        $this->assertStringContainsString('top: 8mm;', $htmlPrint);
+        $this->assertStringContainsString('top: 42mm;', $htmlPrint);
         $this->assertStringContainsString('left: 8mm;', $htmlPrint);
         $this->assertStringContainsString('right: 8mm;', $htmlPrint);
 

@@ -231,4 +231,67 @@ class CotizacionPdfAdjuntoTest extends TestCase {
         $this->assertStringContainsString('Huella Digital (SHA-256):', $resultado['html']);
         $this->assertStringContainsString('Resguardado y Vinculado en Expediente Digital CYCSA', $resultado['html']);
     }
+
+    public function testProcesarArchivoAdjuntoSeguroAceptaDocumentosDiversosYBloqueaEjecutables(): void {
+        $ctrl = new \Cycsa\Modulos\Cotizaciones\Controladores\CotizacionesControlador();
+        $ref = new \ReflectionMethod($ctrl, 'procesarArchivoAdjuntoSeguro');
+        $ref->setAccessible(true);
+
+        $cacheDir = dirname(__DIR__, 2) . '/storage/cache';
+        $creados = [];
+
+        // 1. Aceptar documento de texto / CSV / ZIP / DWG
+        $tmpTxt = $cacheDir . '/test_adj_' . uniqid() . '.txt';
+        file_put_contents($tmpTxt, "Especificación técnica de prueba CYCSA\n");
+        $errorMsg = null;
+        $rutaRel = $ref->invokeArgs($ctrl, [[
+            'name' => 'especificaciones_proyecto.txt',
+            'tmp_name' => $tmpTxt,
+            'size' => filesize($tmpTxt),
+            'error' => UPLOAD_ERR_OK,
+        ], &$errorMsg]);
+        @unlink($tmpTxt);
+
+        $this->assertNull($errorMsg, 'Un documento .txt válido no debe generar error.');
+        $this->assertNotNull($rutaRel, 'Debe guardar un documento .txt válido.');
+        $this->assertStringStartsWith('uploads/cotizaciones/anexo_', $rutaRel);
+        $this->assertStringEndsWith('.txt', $rutaRel);
+        $creados[] = dirname(__DIR__, 2) . '/publico/' . $rutaRel;
+
+        // 2. Bloquear archivo PHP / script y reportar error claro
+        $tmpPhp = $cacheDir . '/test_evil_' . uniqid() . '.php';
+        file_put_contents($tmpPhp, '<?php echo "nope";');
+        $errorPhp = null;
+        $resPhp = $ref->invokeArgs($ctrl, [[
+            'name' => 'shell.php',
+            'tmp_name' => $tmpPhp,
+            'size' => filesize($tmpPhp),
+            'error' => UPLOAD_ERR_OK,
+        ], &$errorPhp]);
+        @unlink($tmpPhp);
+
+        $this->assertNull($resPhp, 'Un archivo .php debe ser bloqueado.');
+        $this->assertNotNull($errorPhp, 'Un rechazo de seguridad debe informar mensaje al usuario.');
+
+        // 3. Bloquear archivo que supera 25 MB y reportar error
+        $tmpBig = $cacheDir . '/test_big_' . uniqid() . '.pdf';
+        file_put_contents($tmpBig, '%PDF-1.4');
+        $errorBig = null;
+        $resBig = $ref->invokeArgs($ctrl, [[
+            'name' => 'plano_pesado.pdf',
+            'tmp_name' => $tmpBig,
+            'size' => 26 * 1024 * 1024,
+            'error' => UPLOAD_ERR_OK,
+        ], &$errorBig]);
+        @unlink($tmpBig);
+
+        $this->assertNull($resBig, 'Un archivo mayor a 25 MB debe rechazarse.');
+        $this->assertStringContainsString('25 MB', (string)$errorBig);
+
+        foreach ($creados as $f) {
+            if (is_file($f)) {
+                @unlink($f);
+            }
+        }
+    }
 }

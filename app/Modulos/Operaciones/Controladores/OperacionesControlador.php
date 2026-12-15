@@ -38,7 +38,7 @@ class OperacionesControlador extends ControladorBase {
     public function index(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarSesion($respuesta);
         if (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025()) {
-            $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
             return;
         }
         // Acceso al módulo Operaciones protegido por RBAC (técnicos ciegos ya fueron canalizados arriba)
@@ -347,19 +347,25 @@ class OperacionesControlador extends ControladorBase {
             }
         }
 
-        // Vista activa del Centro de Visualizaciones, Revisión y Aprobación (paso final)
+        // Informes emitidos por Laboratorio (Individuales / Selección y Consolidados) — disparador oficial de revisión en Operaciones
+        $roturasModeloOp = new \Cycsa\Modulos\Operaciones\Modelos\RoturasModelo();
+        $informesLabRevision = $roturasModeloOp->obtenerInformesParaRevisionOperaciones('en_revision');
+        $informesLabDevueltos = $roturasModeloOp->obtenerInformesParaRevisionOperaciones('devuelto');
+        $informesLabAprobados = $roturasModeloOp->obtenerInformesParaRevisionOperaciones('aprobado');
+
+        // Vista activa del Centro de Revisión y Aprobación de Operaciones
+        // Operaciones revisa únicamente al emitirse un informe individual o consolidado desde Laboratorio (y Recepción RT-FM-13).
         $vistaActiva = trim((string)($_GET['vista'] ?? ''));
-        if (!in_array($vistaActiva, ['proximos', 'revisiones', 'recepcion_revision', 'captura_revision', 'devueltas', 'aprobadas', 'todas'], true)) {
-            if (!empty($_GET['periodo'])) {
-                $vistaActiva = 'proximos';
-            } elseif (!empty($_GET['bandeja']) || !empty($_GET['tab']) || $busqueda !== '') {
+        if ($vistaActiva === 'proximos' || $vistaActiva === 'captura_revision') {
+            $vistaActiva = 'revisiones';
+        }
+        if (!in_array($vistaActiva, ['revisiones', 'recepcion_revision', 'devueltas', 'aprobadas', 'todas'], true)) {
+            if (!empty($_GET['bandeja']) || !empty($_GET['tab']) || $busqueda !== '') {
                 $vistaActiva = 'todas';
-            } elseif (!empty($solicitudesRecepcionRevision) || !empty($solicitudesCapturaRevision)) {
+            } elseif (!empty($informesLabRevision) || !empty($solicitudesRecepcionRevision)) {
                 $vistaActiva = 'revisiones';
-            } elseif (!empty($solicitudesDevueltas)) {
+            } elseif (!empty($informesLabDevueltos) || !empty($solicitudesDevueltas)) {
                 $vistaActiva = 'devueltas';
-            } elseif (!empty($resProximosOp['lotes'])) {
-                $vistaActiva = 'proximos';
             } else {
                 $vistaActiva = 'revisiones';
             }
@@ -377,7 +383,7 @@ class OperacionesControlador extends ControladorBase {
         $bitacora_logs = obtenerBitacoraModulo('operaciones');
 
         $this->renderizar('operaciones/vistas/index', [
-            'titulo' => 'Operaciones · Visualizaciones, Próximos y Aprobación LIMS - Cycsa',
+            'titulo' => 'Operaciones · Revisión de Informes de Laboratorio y Aprobación - Cycsa',
             'cotizaciones' => $cotizacionesParaOS,
             'ordenes' => $ordenesActivas,
             'vistaActiva' => $vistaActiva,
@@ -389,6 +395,9 @@ class OperacionesControlador extends ControladorBase {
             'solicitudesCapturaRevision' => $solicitudesCapturaRevision,
             'solicitudesDevueltas' => $solicitudesDevueltas,
             'solicitudesAprobadas' => $solicitudesAprobadas,
+            'informesLabRevision' => $informesLabRevision,
+            'informesLabDevueltos' => $informesLabDevueltos,
+            'informesLabAprobados' => $informesLabAprobados,
             'busqueda' => $busqueda,
             'tabActiva' => $tabActiva,
             'bandejaActiva' => $bandejaActiva,
@@ -1832,7 +1841,7 @@ class OperacionesControlador extends ControladorBase {
     public function ver(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarSesion($respuesta);
         if (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025()) {
-            $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
             return;
         }
         if (!$this->verificarPermiso($respuesta, 'ver')) {
@@ -2696,7 +2705,7 @@ class OperacionesControlador extends ControladorBase {
 
             if (empty($muestrasSeteadas)) {
                 $_SESSION['error'] = 'Para ensayos de compactación, la Hoja de Solicitud (CYCSA-RT-FM-13) debe incluir las muestras o puntos de muestreo asignados a este producto antes de capturar la matriz técnica.';
-                $respuesta->redirigir($modoSoloCapturaTecnica ? '/Cycsa/publico/captura-tecnica' : ('/Cycsa/publico/ordenes-servicio?id_os=' . (int)$detalle['id_os']));
+                $respuesta->redirigir($modoSoloCapturaTecnica ? '/Cycsa/publico/laboratorio' : ('/Cycsa/publico/ordenes-servicio?id_os=' . (int)$detalle['id_os']));
                 return;
             }
         } else {
@@ -3405,6 +3414,9 @@ class OperacionesControlador extends ControladorBase {
                     $metadatos['columnas_asterisco'] = array_values(array_filter(array_map(static fn($v) => trim((string)$v), $metadatos['columnas_asterisco']), static fn($v) => $v !== ''));
                 }
             }
+            if (array_key_exists('columnas_asteriscos_mapa', $metadatos) && function_exists('sanitizarMapaAsteriscosColumnas')) {
+                $metadatos['columnas_asteriscos_mapa'] = sanitizarMapaAsteriscosColumnas($metadatos['columnas_asteriscos_mapa']);
+            }
 
             // 2.4 Si no es supervisor/admin o se guarda desde Captura Técnica, restaurar metadatos de cliente/recepción, notas oficiales y equipo densímetro desde BD previa
             if ($protegerRecepcionYMeta) {
@@ -3417,6 +3429,7 @@ class OperacionesControlador extends ControladorBase {
                     'densimetro_marca', 'densimetro_modelo', 'densimetro_serie', 'densimetro_codigo',
                     'muestra_tomada_con_equipo',
                     'disclaimer_personalizado', 'notas_informe', 'notas_informe_personalizadas',
+                    'columnas_asteriscos_mapa',
                 ];
                 foreach ($clavesSoloSupervisor as $ce) {
                     if (array_key_exists($ce, $metaPrev)) {
@@ -4345,10 +4358,21 @@ class OperacionesControlador extends ControladorBase {
             $idDetalle = (int)($datos['id_detalle'] ?? 0);
             $idHojaPost = (int)($datos['id_hoja'] ?? 0);
             $motivo = trim($datos['motivo_devolucion'] ?? '');
-            $destinoDevolucion = strtolower(trim((string)($datos['destino_devolucion'] ?? 'captura')));
-            if (!in_array($destinoDevolucion, ['captura', 'recepcion', 'ambas'], true)) {
-                $destinoDevolucion = 'captura';
+            $destinoDevolucion = strtolower(trim((string)($datos['destino_devolucion'] ?? 'laboratorio')));
+            if ($destinoDevolucion === 'captura') {
+                $destinoDevolucion = 'laboratorio';
             }
+            if (!in_array($destinoDevolucion, ['laboratorio', 'recepcion', 'ambas'], true)) {
+                $destinoDevolucion = 'laboratorio';
+            }
+            $muestraIdsDevPost = $datos['muestra_ids'] ?? [];
+            if (is_string($muestraIdsDevPost)) {
+                $muestraIdsDevPost = preg_split('/[\s,;]+/', $muestraIdsDevPost, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            }
+            $muestraIdsDevLimpias = is_array($muestraIdsDevPost)
+                ? array_values(array_unique(array_filter(array_map('intval', $muestraIdsDevPost), static fn($v) => $v > 0)))
+                : [];
+            $informeIdDevPost = (int)($datos['informe_id'] ?? 0);
 
             // CSRF
             if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
@@ -4503,24 +4527,252 @@ class OperacionesControlador extends ControladorBase {
             } catch (\Throwable $e) {
             }
 
+            // Reabrir muestra(s) en Laboratorio para re-ensayo obligatorio y marcar informe(s) en revisión como devueltos
+            try {
+                $rotModDev = new \Cycsa\Modulos\Operaciones\Modelos\RoturasModelo();
+                if ($informeIdDevPost > 0) {
+                    $rotModDev->devolverInformeALaboratorio($informeIdDevPost, $motivo, $usuarioIdSesion, $rolActual, $muestraIdsDevLimpias);
+                } elseif ($idHojaDev > 0) {
+                    // Buscar informes en revisión de esta hoja para marcarlos devueltos y reabrir sus muestras
+                    $stInfRev = $db->prepare("
+                        SELECT ir.id
+                        FROM informes_rotura ir
+                        JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                        WHERE rm.id_hoja = :hid AND ir.estado = 'en_revision'
+                    ");
+                    $stInfRev->execute(['hid' => $idHojaDev]);
+                    $infRevIds = $stInfRev->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                    if (!empty($infRevIds)) {
+                        foreach ($infRevIds as $irId) {
+                            $rotModDev->devolverInformeALaboratorio((int)$irId, $motivo, $usuarioIdSesion, $rolActual, $muestraIdsDevLimpias);
+                        }
+                    } else {
+                        // Aún sin informe formal en revisión: reabrir directamente especímenes afectados para re-ensayo en Laboratorio
+                        $mIdsReabrir = $muestraIdsDevLimpias;
+                        if (empty($mIdsReabrir)) {
+                            $stRmH = $db->prepare("SELECT id FROM recepcion_muestras WHERE id_hoja = :hid AND COALESCE(estado, '') != 'Anulada'");
+                            $stRmH->execute(['hid' => $idHojaDev]);
+                            $mIdsReabrir = array_map('intval', $stRmH->fetchAll(PDO::FETCH_COLUMN) ?: []);
+                        }
+                        if (!empty($mIdsReabrir)) {
+                            $phRe = implode(',', array_fill(0, count($mIdsReabrir), '?'));
+                            $db->prepare("UPDATE especimenes SET estado = 'programado' WHERE muestra_id IN ({$phRe}) AND estado = 'ensayado'")
+                                ->execute($mIdsReabrir);
+                            $db->prepare("UPDATE plan_rotura_edades pre JOIN planes_rotura pr ON pre.plan_rotura_id = pr.id SET pre.estado = 'pendiente' WHERE pr.muestra_id IN ({$phRe}) AND pre.estado = 'completado'")
+                                ->execute($mIdsReabrir);
+                            $db->prepare("UPDATE planes_rotura SET estado = 'activo' WHERE muestra_id IN ({$phRe}) AND estado = 'cerrado'")
+                                ->execute($mIdsReabrir);
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('OperacionesControlador::devolverMatrizProducto reapertura Lab error: ' . $e->getMessage());
+            }
+
             registrarEventoOS(
                 'operaciones',
                 'devolver_matriz',
-                "Matriz técnica DEVUELTA para '{$detalle['descripcion_ensayo']}' en O/S {$detalle['codigo_os']}. Observación: {$motivo}",
+                "Resultados devueltos a Laboratorio para re-ensayo en '{$detalle['descripcion_ensayo']}' (O/S {$detalle['codigo_os']}). Observación: {$motivo}",
                 (int)$detalle['id_os'],
                 [
                     'entidad_tipo' => 'matriz',
                     'entidad_id' => $idDetalle,
-                    'datos' => ['motivo' => $motivo],
+                    'datos' => ['motivo' => $motivo, 'destino' => $destinoDevolucion, 'muestra_ids' => $muestraIdsDevLimpias],
                 ]
             );
 
             $_SESSION['exito'] = ($destinoDevolucion === 'ambas')
-                ? 'Datos de Recepción y resultados de Captura Técnica devueltos con observaciones. Cada responsable deberá corregir su parte y reenviar a revisión.'
-                : 'Resultados de Captura Técnica devueltos al técnico con las observaciones registradas.';
-            $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones');
+                ? 'Datos de Recepción y muestra(s) de Laboratorio devueltas con observaciones. Laboratorio deberá volver a ensayar las muestras devueltas y emitir un nuevo informe.'
+                : 'Muestra(s) devuelta(s) a Laboratorio con observaciones. Deberán volverse a ensayar en Laboratorio y emitir un nuevo informe para revisión.';
+            $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=devueltas');
             $respuesta->redirigir($redir);
         }
+    }
+
+    /**
+     * Aprueba un informe emitido por Laboratorio (Individual/Selección o Consolidado) desde Operaciones.
+     */
+    public function aprobarInformeLaboratorio(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+
+        $rolActual = (int)($_SESSION['usuario_rol'] ?? 0);
+        if (!in_array($rolActual, [1, 2, 3], true) && !tienePermiso('operaciones', 'aprobar') && !tienePermiso('control_calidad', 'aprobar')) {
+            $_SESSION['error'] = 'No tiene permisos de supervisión para aprobar informes de laboratorio.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones');
+            return;
+        }
+
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=revisiones');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=revisiones');
+            return;
+        }
+
+        $informeId = (int)($datos['informe_id'] ?? 0);
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 0);
+        $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=revisiones');
+
+        if ($informeId <= 0) {
+            $_SESSION['error'] = 'Identificador de informe inválido.';
+            $respuesta->redirigir($redir);
+            return;
+        }
+
+        $roturasModelo = new \Cycsa\Modulos\Operaciones\Modelos\RoturasModelo();
+        $rolEfectivo = in_array($rolActual, [1, 3], true) ? $rolActual : 3;
+        $res = $roturasModelo->procesarRevisionInforme($informeId, 'aprobado', null, $usuarioId, $rolEfectivo);
+
+        if (!empty($res['exito'])) {
+            try {
+                $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+                $stInf = $db->prepare("
+                    SELECT ir.numero, rm.id_hoja, rm.id_os
+                    FROM informes_rotura ir
+                    JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                    WHERE ir.id = :id LIMIT 1
+                ");
+                $stInf->execute(['id' => $informeId]);
+                $infRow = $stInf->fetch(PDO::FETCH_ASSOC);
+                if ($infRow) {
+                    if (!empty($infRow['id_hoja'])) {
+                        $db->prepare("UPDATE hojas_solicitud SET etapa_flujo = 'informe' WHERE id = :hid")
+                            ->execute(['hid' => (int)$infRow['id_hoja']]);
+                    }
+                    if (!empty($infRow['id_os']) && class_exists(\Cycsa\Modulos\OrdenesServicio\Servicios\ValidacionOrdenServicioServicio::class)) {
+                        \Cycsa\Modulos\OrdenesServicio\Servicios\ValidacionOrdenServicioServicio::evaluarYActualizarEjecucionAutomatica($db, (int)$infRow['id_os']);
+                    }
+                    registrarEventoOS(
+                        'operaciones',
+                        'aprobar_informe_laboratorio',
+                        "Informe de Laboratorio {$infRow['numero']} APROBADO en Operaciones.",
+                        (int)($infRow['id_os'] ?? 0),
+                        ['entidad_tipo' => 'informe_rotura', 'entidad_id' => $informeId]
+                    );
+                }
+            } catch (\Throwable $e) {
+            }
+            $_SESSION['exito'] = $res['mensaje'] ?? 'Informe aprobado correctamente.';
+        } else {
+            $_SESSION['error'] = $res['mensaje'] ?? 'No se pudo aprobar el informe.';
+        }
+
+        $respuesta->redirigir($redir);
+    }
+
+    /**
+     * Devuelve un informe emitido por Laboratorio desde Operaciones hacia:
+     * - 'laboratorio': marca el informe como devuelto y reabre la(s) muestra(s) seleccionada(s) para RE-ENSAYO obligatorio.
+     * - 'recepcion': devuelve los datos de Recepción (RT-FM-13) y marca el informe en espera de corrección.
+     * - 'ambas': aplica ambas devoluciones.
+     */
+    public function devolverInformeLaboratorio(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+
+        $rolActual = (int)($_SESSION['usuario_rol'] ?? 0);
+        if (!in_array($rolActual, [1, 2, 3], true) && !tienePermiso('operaciones', 'aprobar') && !tienePermiso('control_calidad', 'aprobar')) {
+            $_SESSION['error'] = 'No tiene permisos de supervisión para devolver informes.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones');
+            return;
+        }
+
+        if (!$peticion->esPost()) {
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=revisiones');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        $redir = $this->resolverRedireccionSegura($datos['redirect_to'] ?? null, '/Cycsa/publico/operaciones?vista=devueltas');
+
+        if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], (string)$datos['csrf_token'])) {
+            $_SESSION['error'] = 'Token CSRF inválido o sesión expirada.';
+            $respuesta->redirigir($redir);
+            return;
+        }
+
+        $informeId = (int)($datos['informe_id'] ?? 0);
+        $idHoja = (int)($datos['id_hoja'] ?? 0);
+        $motivo = trim((string)($datos['motivo_devolucion'] ?? ''));
+        $destino = strtolower(trim((string)($datos['destino_devolucion'] ?? 'laboratorio')));
+        if ($destino === 'captura') {
+            $destino = 'laboratorio';
+        }
+        if (!in_array($destino, ['laboratorio', 'recepcion', 'ambas'], true)) {
+            $destino = 'laboratorio';
+        }
+
+        if (mb_strlen($motivo, 'UTF-8') < 5) {
+            $_SESSION['error'] = 'Debe ingresar una observación o motivo de devolución (mínimo 5 caracteres).';
+            $respuesta->redirigir('/Cycsa/publico/operaciones?vista=revisiones');
+            return;
+        }
+
+        $rawMIds = $datos['muestra_ids'] ?? [];
+        if (is_string($rawMIds)) {
+            $rawMIds = preg_split('/[\s,;]+/', $rawMIds, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+        $muestraIds = is_array($rawMIds)
+            ? array_values(array_unique(array_filter(array_map('intval', $rawMIds), static fn($v) => $v > 0)))
+            : [];
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $usuarioId = (int)($_SESSION['usuario_id'] ?? 1);
+        $roturasModelo = new \Cycsa\Modulos\Operaciones\Modelos\RoturasModelo();
+
+        if ($idHoja <= 0 && $informeId > 0) {
+            try {
+                $stH = $db->prepare("SELECT rm.id_hoja FROM informes_rotura ir JOIN recepcion_muestras rm ON rm.id = ir.muestra_id WHERE ir.id = :id LIMIT 1");
+                $stH->execute(['id' => $informeId]);
+                $idHoja = (int)$stH->fetchColumn();
+            } catch (\Throwable $e) {
+            }
+        }
+
+        if ($destino === 'recepcion') {
+            $resRec = $idHoja > 0
+                ? $this->ejecutarDevolucionRecepcionHoja($db, $idHoja, $usuarioId, $motivo)
+                : ['status' => 'error', 'message' => 'Hoja RT-FM-13 no identificada para devolver a Recepción.'];
+            if ($informeId > 0) {
+                $rolEfectivo = in_array($rolActual, [1, 3], true) ? $rolActual : 3;
+                $roturasModelo->procesarRevisionInforme($informeId, 'devuelto', '[Recepción] ' . $motivo, $usuarioId, $rolEfectivo);
+            }
+            if (($resRec['status'] ?? '') === 'success') {
+                $_SESSION['exito'] = 'Datos de Recepción devueltos con observaciones para corrección (sin reabrir los ensayos de Laboratorio).';
+            } else {
+                $_SESSION['error'] = $resRec['message'] ?? 'No se pudo devolver a Recepción.';
+            }
+            $respuesta->redirigir($redir);
+            return;
+        }
+
+        if ($destino === 'ambas' && $idHoja > 0) {
+            $this->ejecutarDevolucionRecepcionHoja($db, $idHoja, $usuarioId, $motivo);
+        }
+
+        $resLab = $roturasModelo->devolverInformeALaboratorio($informeId, $motivo, $usuarioId, $rolActual, $muestraIds);
+        if (!empty($resLab['exito'])) {
+            if (!empty($resLab['id_os'])) {
+                registrarEventoOS(
+                    'operaciones',
+                    'devolver_informe_laboratorio',
+                    "Informe {$resLab['numero']} devuelto a Laboratorio para re-ensayo de muestra(s): " . implode(', ', $resLab['codigos_devueltos'] ?? []) . ". Motivo: {$motivo}",
+                    (int)$resLab['id_os'],
+                    ['entidad_tipo' => 'informe_rotura', 'entidad_id' => $informeId]
+                );
+            }
+            $_SESSION['exito'] = ($destino === 'ambas')
+                ? ('Devuelto a Recepción y a Laboratorio: ' . ($resLab['mensaje'] ?? ''))
+                : ($resLab['mensaje'] ?? 'Informe devuelto a Laboratorio para re-ensayo.');
+        } else {
+            $_SESSION['error'] = $resLab['mensaje'] ?? 'No se pudo devolver el informe a Laboratorio.';
+        }
+
+        $respuesta->redirigir($redir);
     }
 
     /**
@@ -4836,7 +5088,7 @@ class OperacionesControlador extends ControladorBase {
     public function verDocumentoTerminado(Peticion $peticion, Respuesta $respuesta): void {
         $this->verificarSesion($respuesta);
         if (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025()) {
-            $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
             return;
         }
         $puedeVerDoc = tienePermiso('operaciones', 'ver')
@@ -4981,6 +5233,66 @@ class OperacionesControlador extends ControladorBase {
             }
         }
 
+        // Fusionar resultados técnicos en vivo desde la tabla `roturas` para esta hoja (garantiza que los datos ingresados por el técnico en Laboratorio siempre aparezcan en el botón Documento)
+        if ($idHojaRes > 0 && !empty($filasDoc)) {
+            try {
+                $stRotDoc = $db->prepare("
+                    SELECT rm.codigo_muestra, esp.codigo_lab,
+                           r.carga, r.area, r.peso_volumetrico, r.esfuerzo_psi, r.esfuerzo_kgcm2, r.fecha_real, r.edad_calculada
+                    FROM roturas r
+                    JOIN especimenes esp ON esp.id = r.especimen_id
+                    JOIN recepcion_muestras rm ON rm.id = esp.muestra_id
+                    WHERE rm.id_hoja = :hid AND COALESCE(rm.estado, '') != 'Anulada'
+                    ORDER BY r.id ASC
+                ");
+                $stRotDoc->execute(['hid' => $idHojaRes]);
+                $mapaRotDoc = [];
+                foreach ($stRotDoc->fetchAll(PDO::FETCH_ASSOC) ?: [] as $rrDoc) {
+                    $c1 = strtoupper(trim((string)($rrDoc['codigo_lab'] ?? '')));
+                    $c2 = strtoupper(trim((string)($rrDoc['codigo_muestra'] ?? '')));
+                    if ($c1 !== '') {
+                        $mapaRotDoc[$c1] = $rrDoc;
+                        $mapaRotDoc[preg_replace('/-C\d+$/i', '', $c1)] = $rrDoc;
+                    }
+                    if ($c2 !== '') {
+                        $mapaRotDoc[$c2] = $rrDoc;
+                    }
+                }
+                if (!empty($mapaRotDoc)) {
+                    foreach ($filasDoc as $idxRD => $fRD) {
+                        if (!is_array($fRD)) continue;
+                        $codRD = strtoupper(trim((string)($fRD['Código laboratorio'] ?? ($fRD['Codigo laboratorio'] ?? ($fRD['codigo_lab'] ?? '')))));
+                        $codRDBase = preg_replace('/-C\d+$/i', '', $codRD);
+                        $rotMatch = $mapaRotDoc[$codRD] ?? ($mapaRotDoc[$codRDBase] ?? null);
+                        if (!$rotMatch) continue;
+
+                        if (isset($rotMatch['area']) && (float)$rotMatch['area'] > 0) {
+                            $filasDoc[$idxRD]['Área (in²)'] = round((float)$rotMatch['area'], 2);
+                        }
+                        if (isset($rotMatch['carga']) && (float)$rotMatch['carga'] > 0) {
+                            $filasDoc[$idxRD]['Carga (lb)'] = round((float)$rotMatch['carga'], 0);
+                        }
+                        if (isset($rotMatch['peso_volumetrico']) && (float)$rotMatch['peso_volumetrico'] > 0) {
+                            $filasDoc[$idxRD]['Peso Volumétrico (kg/m³)'] = round((float)$rotMatch['peso_volumetrico'], 0);
+                        }
+                        if (isset($rotMatch['esfuerzo_psi']) && (float)$rotMatch['esfuerzo_psi'] > 0) {
+                            $filasDoc[$idxRD]['R. Compresión (lb/in²)'] = round((float)$rotMatch['esfuerzo_psi'], 0);
+                        }
+                        if (isset($rotMatch['esfuerzo_kgcm2']) && (float)$rotMatch['esfuerzo_kgcm2'] > 0) {
+                            $filasDoc[$idxRD]['R. Compresión (kg/cm²)'] = round((float)$rotMatch['esfuerzo_kgcm2'], 0);
+                        }
+                        if (!empty($rotMatch['fecha_real'])) {
+                            $filasDoc[$idxRD]['Fecha de Ensayo'] = date('Y-m-d', strtotime((string)$rotMatch['fecha_real']));
+                        }
+                        if (isset($rotMatch['edad_calculada']) && $rotMatch['edad_calculada'] !== null && $rotMatch['edad_calculada'] !== '') {
+                            $filasDoc[$idxRD]['Edad (Días)'] = (int)$rotMatch['edad_calculada'];
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         $metadatos = resolverMetadatosEnsayo($detalle, $schemaInfo, $metadatosGuardados);
         $codigoInformeConsecutivo = generarCodigoInformeEnsayo(
             $filasDoc,
@@ -5029,11 +5341,30 @@ class OperacionesControlador extends ControladorBase {
             $ensayosHojaDoc = [];
         }
 
+        // Muestras registradas en Laboratorio para esta hoja (permitir selección puntual en devolución a Laboratorio)
+        $muestrasRecepcionDoc = [];
+        if ($idHojaRes > 0) {
+            try {
+                $stRmDoc = $db->prepare("
+                    SELECT rm.id, rm.codigo_muestra, rm.codigo_campo
+                    FROM recepcion_muestras rm
+                    WHERE rm.id_hoja = :hid AND COALESCE(rm.estado, '') != 'Anulada'
+                    ORDER BY rm.orden_en_lote ASC, rm.id ASC
+                ");
+                $stRmDoc->execute(['hid' => $idHojaRes]);
+                $muestrasRecepcionDoc = $stRmDoc->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            } catch (\Throwable $e) {
+            }
+        }
+        $informeIdDoc = (int)($_GET['informe_id'] ?? 0);
+
         $this->renderizar('operaciones/vistas/documento_terminado', [
             'titulo' => 'Documento Oficial - ' . $detalle['codigo_os'] . ' · ' . $detalle['descripcion_ensayo'],
             'detalle' => $detalle,
             'idDetalle' => $idDetalle,
             'idHoja' => $idHojaRes,
+            'informeIdDoc' => $informeIdDoc,
+            'muestrasRecepcionDoc' => $muestrasRecepcionDoc,
             'schemaInfo' => $schemaInfo,
             'metadatos' => $metadatos,
             'columnasDocumento' => $columnas,
@@ -5059,7 +5390,7 @@ class OperacionesControlador extends ControladorBase {
         $this->verificarSesion($respuesta);
         if (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025()) {
             $_SESSION['error'] = 'Acceso restringido (ISO/IEC 17025): el perfil técnico no puede editar notas del informe oficial.';
-            $respuesta->redirigir('/Cycsa/publico/captura-tecnica');
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
             return;
         }
         $puedeEditarNotas = tienePermiso('operaciones', 'ver')
@@ -5145,6 +5476,131 @@ class OperacionesControlador extends ControladorBase {
         }
 
         $_SESSION['exito'] = 'Notas y cláusula del informe guardadas correctamente.';
+        $respuesta->redirigir($destinoSeguro);
+    }
+
+    /**
+     * Guarda exclusivamente la configuración de asteriscos por columna (* o **) en el Documento
+     * Oficial de Operaciones sin alterar filas de resultados, notas ni estado de revisión.
+     */
+    public function guardarAsteriscosDocumentoPOST(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $esAjax = (
+            strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest'
+            || stripos((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false
+        );
+
+        if (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025()) {
+            if ($esAjax) {
+                $respuesta->json(['ok' => false, 'mensaje' => 'Acceso restringido (ISO/IEC 17025): el perfil técnico no puede modificar asteriscos del informe oficial.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Acceso restringido (ISO/IEC 17025): el perfil técnico no puede modificar asteriscos del informe oficial.';
+            $respuesta->redirigir('/Cycsa/publico/laboratorio');
+            return;
+        }
+
+        $puedeEditar = tienePermiso('operaciones', 'ver')
+            || tienePermiso('operaciones', 'crear_editar')
+            || tienePermiso('ordenes_servicio', 'ver')
+            || tienePermiso('recepcion', 'ver')
+            || tienePermiso('control_calidad', 'ver');
+        if (!$puedeEditar) {
+            if ($esAjax) {
+                $respuesta->json(['ok' => false, 'mensaje' => 'No tiene permiso para editar los asteriscos del documento.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'No tiene permiso para editar los asteriscos del documento.';
+            $respuesta->redirigir('/Cycsa/publico/panel');
+            return;
+        }
+
+        $datos = $peticion->obtenerDatos();
+        $idDetalle = (int)($datos['id_detalle'] ?? 0);
+        $idHojaAst = (int)($datos['id_hoja'] ?? 0);
+        $redirectTo = trim((string)($datos['redirect_to'] ?? ''));
+        $destinoSeguro = ($redirectTo !== '' && strpos($redirectTo, '/Cycsa/publico/') === 0)
+            ? $redirectTo
+            : ($idDetalle > 0 ? '/Cycsa/publico/operaciones/documento?id_detalle=' . $idDetalle . ($idHojaAst > 0 ? '&id_hoja=' . $idHojaAst : '') : '/Cycsa/publico/operaciones');
+
+        $csrfRecibido = (string)($datos['csrf_token'] ?? '');
+        $csrfSesion = (string)($_SESSION['csrf_token'] ?? '');
+        if ($csrfSesion !== '' && !hash_equals($csrfSesion, $csrfRecibido)) {
+            if ($esAjax) {
+                $respuesta->json(['ok' => false, 'mensaje' => 'Token de seguridad inválido. Recargue la página e intente nuevamente.'], 403);
+                return;
+            }
+            $_SESSION['error'] = 'Token de seguridad inválido. Recargue la página e intente nuevamente.';
+            $respuesta->redirigir($destinoSeguro);
+            return;
+        }
+
+        if ($idDetalle <= 0) {
+            if ($esAjax) {
+                $respuesta->json(['ok' => false, 'mensaje' => 'Ensayo no especificado.'], 400);
+                return;
+            }
+            $_SESSION['error'] = 'Ensayo no especificado.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones');
+            return;
+        }
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $stmt = $db->prepare("SELECT cd.id, cd.resultados_json, os.id AS id_os FROM cotizacion_detalles cd LEFT JOIN ordenes_servicio os ON os.id_cotizacion = cd.id_cotizacion WHERE cd.id = :id LIMIT 1");
+        $stmt->execute(['id' => $idDetalle]);
+        $filaDetalle = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$filaDetalle) {
+            if ($esAjax) {
+                $respuesta->json(['ok' => false, 'mensaje' => 'Ensayo no encontrado.'], 404);
+                return;
+            }
+            $_SESSION['error'] = 'Ensayo no encontrado.';
+            $respuesta->redirigir('/Cycsa/publico/operaciones');
+            return;
+        }
+
+        $jsonActual = function_exists('obtenerResultadosJsonMatriz')
+            ? obtenerResultadosJsonMatriz($db, $idDetalle, $idHojaAst, isset($filaDetalle['resultados_json']) ? (string)$filaDetalle['resultados_json'] : null)
+            : (string)($filaDetalle['resultados_json'] ?? '');
+        $dec = json_decode((string)$jsonActual, true);
+        if (!is_array($dec)) {
+            $dec = ['filas' => [], 'metadatos' => []];
+        } elseif (!isset($dec['filas']) && !isset($dec['metadatos'])) {
+            $dec = ['filas' => array_values($dec), 'metadatos' => []];
+        }
+        if (!isset($dec['metadatos']) || !is_array($dec['metadatos'])) {
+            $dec['metadatos'] = [];
+        }
+
+        $mapaNuevo = function_exists('sanitizarMapaAsteriscosColumnas')
+            ? sanitizarMapaAsteriscosColumnas($datos['columnas_asteriscos_json'] ?? ($datos['columnas_asteriscos_mapa'] ?? []))
+            : [];
+
+        $dec['metadatos']['columnas_asteriscos_mapa'] = $mapaNuevo;
+        // Limpiar lista legada de asteriscos para que al quitar una marca en Documento no reaparezca desde el formato anterior
+        $dec['metadatos']['columnas_asterisco'] = [];
+
+        $jsonFinal = json_encode($dec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (function_exists('guardarResultadosJsonMatriz')) {
+            guardarResultadosJsonMatriz($db, (int)($filaDetalle['id_os'] ?? 0), $idDetalle, $idHojaAst, (string)$jsonFinal);
+        } else {
+            $stmtUpd = $db->prepare("UPDATE cotizacion_detalles SET resultados_json = :json WHERE id = :id");
+            $stmtUpd->execute([
+                'json' => $jsonFinal,
+                'id' => $idDetalle,
+            ]);
+        }
+
+        if ($esAjax) {
+            $respuesta->json([
+                'ok' => true,
+                'columnas_asteriscos_mapa' => $mapaNuevo,
+                'mensaje' => 'Asteriscos de columnas guardados correctamente.',
+            ]);
+            return;
+        }
+
+        $_SESSION['exito'] = 'Asteriscos de columnas guardados correctamente.';
         $respuesta->redirigir($destinoSeguro);
     }
 

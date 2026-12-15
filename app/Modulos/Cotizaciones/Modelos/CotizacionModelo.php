@@ -344,14 +344,17 @@ class CotizacionModelo extends ModeloBase {
                     $condComercial = !empty($cotInfo['condicion_comercial']) ? $cotInfo['condicion_comercial'] : determinarCondicionComercial($cotInfo['condicion_pago'] ?? '');
                     $formaPagoOS = !empty($cotInfo['condicion_pago']) ? trim($cotInfo['condicion_pago']) : ($condComercial === 'credito' ? 'Crédito' : 'Pago contra entrega');
 
-                    if (!$stmtCheck->fetch()) {
+                    $osExistRow = $stmtCheck->fetch(PDO::FETCH_ASSOC);
+                    $idOsSyncAnexo = $osExistRow ? (int)($osExistRow['id'] ?? 0) : 0;
+                    $esMensualCot = !empty($cotInfo['es_mensual']) ? 1 : 0;
+
+                    if (!$osExistRow) {
                         $anio = (int)date('Y');
                         $stmtCount = $this->db->prepare("SELECT COUNT(*) FROM ordenes_servicio WHERE YEAR(fecha_emision) = :anio");
                         $stmtCount->execute(['anio' => $anio]);
                         $consecutivo = (int)$stmtCount->fetchColumn() + 1;
                         $codigoOS = sprintf("OS-%d-%04d", $anio, $consecutivo);
 
-                        $esMensualCot = !empty($cotInfo['es_mensual']) ? 1 : 0;
                         $tipoContratoOS = $esMensualCot ? 'Marco' : 'Puntual';
                         $duracionMesesOS = $esMensualCot && !empty($cotInfo['duracion_meses']) ? max(1, (int)$cotInfo['duracion_meses']) : null;
                         $fechaInicioOS = $esMensualCot
@@ -400,13 +403,14 @@ class CotizacionModelo extends ModeloBase {
                             'fecha_fin' => $fechaFinOS,
                             'periodicidad' => $periodicidadOS,
                         ]);
-                        $idOsNueva = (int)$this->db->lastInsertId();
-                        $tieneAnexoEstructuradoCot = !empty($cotInfo['incluir_anexo_tecnico'])
-                            && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
-                            && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotInfo['anexo_tecnico'] ?? null);
-                        if (($esMensualCot === 1 || $tieneAnexoEstructuradoCot) && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
-                            \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion($this->db, $id, $idOsNueva > 0 ? $idOsNueva : null);
-                        }
+                        $idOsSyncAnexo = (int)$this->db->lastInsertId();
+                    }
+
+                    $tieneAnexoEstructuradoCot = !empty($cotInfo['incluir_anexo_tecnico'])
+                        && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
+                        && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotInfo['anexo_tecnico'] ?? null);
+                    if (($esMensualCot === 1 || $tieneAnexoEstructuradoCot) && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+                        \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion($this->db, $id, $idOsSyncAnexo > 0 ? $idOsSyncAnexo : null);
                     }
 
                     // B. Gestionar Factura en Cuentas por Cobrar (cuentas_por_cobrar)
@@ -498,10 +502,19 @@ class CotizacionModelo extends ModeloBase {
             $stmtCabecera->execute($cabecera);
             $idCotizacion = $this->db->lastInsertId();
 
-            $sqlDetalle = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :precio, :subtotal)";
+            $tieneColIlimGuardar = false;
+            try {
+                $chkIlimG = $this->db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'cantidad_ilimitada'");
+                $tieneColIlimGuardar = (bool)($chkIlimG && $chkIlimG->fetch(PDO::FETCH_ASSOC));
+            } catch (\Throwable $e) {
+                $tieneColIlimGuardar = false;
+            }
+            $sqlDetalle = $tieneColIlimGuardar
+                ? "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, cantidad_ilimitada, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :cantidad_ilimitada, :precio, :subtotal)"
+                : "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :precio, :subtotal)";
             $stmtDetalle = $this->db->prepare($sqlDetalle);
             foreach ($detalles as $detalle) {
-                $stmtDetalle->execute([
+                $paramsDetG = [
                     'id_cotizacion' => $idCotizacion,
                     'id_producto' => $detalle['id_producto'],
                     'descripcion' => $detalle['descripcion'] ?? ($detalle['descripcion_ensayo'] ?? ''),
@@ -516,7 +529,16 @@ class CotizacionModelo extends ModeloBase {
                     'cantidad' => $detalle['cantidad'],
                     'precio' => $detalle['precio'] ?? ($detalle['precio_unitario'] ?? 0.0),
                     'subtotal' => $detalle['subtotal']
-                ]);
+                ];
+                if ($tieneColIlimGuardar) {
+                    $esComMensDetG = function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual([
+                        'id_producto' => $paramsDetG['id_producto'],
+                        'descripcion_ensayo' => $paramsDetG['descripcion'],
+                        'observaciones' => $paramsDetG['observaciones'],
+                    ]);
+                    $paramsDetG['cantidad_ilimitada'] = $esComMensDetG ? null : 0;
+                }
+                $stmtDetalle->execute($paramsDetG);
             }
 
             $this->db->commit();
@@ -649,10 +671,19 @@ class CotizacionModelo extends ModeloBase {
             $delStmt = $this->db->prepare("DELETE FROM cotizacion_detalles WHERE id_cotizacion = :id");
             $delStmt->execute(['id' => $id]);
 
-            $sqlDetalle = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :precio, :subtotal)";
+            $tieneColIlimUpd = false;
+            try {
+                $chkIlimU = $this->db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'cantidad_ilimitada'");
+                $tieneColIlimUpd = (bool)($chkIlimU && $chkIlimU->fetch(PDO::FETCH_ASSOC));
+            } catch (\Throwable $e) {
+                $tieneColIlimUpd = false;
+            }
+            $sqlDetalle = $tieneColIlimUpd
+                ? "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, cantidad_ilimitada, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :cantidad_ilimitada, :precio, :subtotal)"
+                : "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, formato_reporte, observaciones, descripcion_adicional, cantidad, precio_unitario, subtotal) VALUES (:id_cotizacion, :id_producto, :descripcion, :condiciones_muestra, :procedimiento, :unidad_medida, :codigo_servicio, :norma_astm, :formato_reporte, :observaciones, :descripcion_adicional, :cantidad, :precio, :subtotal)";
             $stmtDetalle = $this->db->prepare($sqlDetalle);
             foreach ($detalles as $det) {
-                $stmtDetalle->execute([
+                $paramsDetU = [
                     'id_cotizacion' => $id,
                     'id_producto' => $det['id_producto'],
                     'descripcion' => $det['descripcion'] ?? ($det['descripcion_ensayo'] ?? ''),
@@ -667,7 +698,16 @@ class CotizacionModelo extends ModeloBase {
                     'cantidad' => $det['cantidad'],
                     'precio' => $det['precio'] ?? ($det['precio_unitario'] ?? 0.0),
                     'subtotal' => $det['subtotal']
-                ]);
+                ];
+                if ($tieneColIlimUpd) {
+                    $esComMensDetU = function_exists('esLineaComercialServicioMensual') && esLineaComercialServicioMensual([
+                        'id_producto' => $paramsDetU['id_producto'],
+                        'descripcion_ensayo' => $paramsDetU['descripcion'],
+                        'observaciones' => $paramsDetU['observaciones'],
+                    ]);
+                    $paramsDetU['cantidad_ilimitada'] = $esComMensDetU ? null : 0;
+                }
+                $stmtDetalle->execute($paramsDetU);
             }
 
             if (!$yaEnTransaccion && $this->db->inTransaction()) {

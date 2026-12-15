@@ -814,4 +814,48 @@ class ContabilidadControlador extends ControladorBase {
 
         unset($_SESSION['exito'], $_SESSION['error']);
     }
+
+    // ==========================================
+    // 8. Informe de Cartera (F4: CAR-02, Solo C$)
+    // ==========================================
+
+    public function cartera(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $this->verificarPermiso($respuesta, 'ver');
+
+        $fechaCorte = trim((string)($_GET['fecha_corte'] ?? date('Y-m-d')));
+        $vendedor = trim((string)($_GET['vendedor'] ?? ''));
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $informe = \Cycsa\Modulos\Contabilidad\Servicios\CarteraServicio::construirInforme($db, $fechaCorte, $vendedor);
+
+        $this->renderizar('contabilidad/vistas/cartera', [
+            'subnavActiva' => 'cartera',
+            'titulo' => 'Informe de Cartera (C$) - CYCSA',
+            'informe' => $informe,
+            'exito' => $_SESSION['exito'] ?? null,
+            'error' => $_SESSION['error'] ?? null
+        ]);
+
+        unset($_SESSION['exito'], $_SESSION['error']);
+    }
+
+    public function exportarCarteraXlsx(Peticion $peticion, Respuesta $respuesta): void {
+        $this->verificarSesion($respuesta);
+        $this->verificarPermiso($respuesta, 'ver');
+
+        $fechaCorte = trim((string)($_GET['fecha_corte'] ?? date('Y-m-d')));
+        $vendedor = trim((string)($_GET['vendedor'] ?? ''));
+
+        $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $informe = \Cycsa\Modulos\Contabilidad\Servicios\CarteraServicio::construirInforme($db, $fechaCorte, $vendedor);
+        $bin = \Cycsa\Modulos\Contabilidad\Servicios\CarteraServicio::generarXlsx($informe);
+
+        $archivo = 'informe_cartera_cycsa_' . preg_replace('/[^0-9\-]/', '', $informe['fecha_corte']) . '.xlsx';
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $archivo . '"');
+        header('Content-Length: ' . strlen($bin));
+        echo $bin;
+        exit;
+    }
 }

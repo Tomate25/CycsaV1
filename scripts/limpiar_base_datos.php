@@ -23,6 +23,10 @@ $db->exec("SET FOREIGN_KEY_CHECKS = 0");
 $tablasOperativas = [
     'bitacora_reidentificacion',
     'bitacora',
+    'hojas_campo_movimientos',
+    'hojas_campo',
+    'hojas_campo_talonarios',
+    'hojas_matrices_resultados',
     'roturas',
     'informes_rotura',
     'plan_rotura_asignaciones',
@@ -37,20 +41,37 @@ $tablasOperativas = [
     'hojas_solicitud',
     'programacion_muestreo',
     'informes_control',
+    'remisiones_detalles',
+    'remisiones',
+    'notas_cobro_detalles',
+    'notas_cobro',
+    'venta_detalles',
+    'ventas',
     'cuentas_por_cobrar',
     'cuentas_por_pagar',
     'partidas_diario_detalles',
     'partidas_diario',
     'bancos_transacciones',
+    'ordenes_servicio_validaciones_historial',
+    'ordenes_servicio_notificaciones',
+    'notificaciones_ordenes_servicio',
+    'ordenes_servicio_ampliaciones',
+    'ordenes_servicio_versiones',
+    'orden_servicio_ensayos_permitidos',
     'ordenes_servicio',
     'cotizacion_versiones',
     'cotizacion_detalles',
-    'cotizaciones'
+    'cotizaciones',
+    'secuencias_documentos'
 ];
 
 echo "1. Truncando tablas transaccionales (AUTO_INCREMENT -> 1):\n";
 foreach ($tablasOperativas as $tabla) {
     try {
+        $chk = $db->query("SHOW TABLES LIKE " . $db->quote($tabla));
+        if (!$chk || !$chk->fetch()) {
+            continue;
+        }
         $db->exec("TRUNCATE TABLE `$tabla`");
         echo "   [OK] Tabla `$tabla` truncada.\n";
     } catch (Exception $e) {

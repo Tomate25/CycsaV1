@@ -18,14 +18,6 @@ class PanelControlador extends ControladorBase {
         }
 
         $esAdmin = (($_SESSION['usuario_rol'] ?? 0) == 1);
-        if ($esAdmin) {
-            try {
-                $db = Conexion::obtenerInstancia();
-                \Cycsa\Modulos\Configuracion\Servicios\MigradorServicio::asegurarTablas($db);
-            } catch (\Throwable $e) {
-                error_log("PanelControlador asegurarTablas: " . $e->getMessage());
-            }
-        }
         
         // Construir cajón de aplicaciones según los permisos del usuario
         $cajon_aplicaciones = [];
@@ -57,30 +49,28 @@ class PanelControlador extends ControladorBase {
                 'nombre' => 'Ventas',
                 'link' => '/Cycsa/publico/ventas',
                 'icon' => 'fa-solid fa-cash-register',
-                'desc' => 'Facturación, cobros y seguimiento de saldos de órdenes de servicio.',
+                'desc' => 'Facturación, cobros, preimpreso 6399 y seguimiento de saldos de órdenes de servicio.',
                 'color' => 'linear-gradient(135deg, #059669, #047857)',
             ];
-        }
-        // 2. Captura Técnica (Solo llenado técnico — 100% ciego ISO/IEC 17025)
-        $esTecCiegoPanel = function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025();
-        if (tienePermiso('operaciones', 'ver') || tienePermiso('operaciones', 'crear_editar') || tienePermiso('laboratorio', 'ver') || $esTecCiegoPanel) {
             $cajon_aplicaciones[] = [
-                'key' => 'captura_tecnica',
-                'nombre' => 'Captura Técnica',
-                'link' => '/Cycsa/publico/captura-tecnica',
-                'icon' => 'fa-solid fa-pen-to-square',
-                'desc' => 'Captura de mediciones técnicas de ensayos de laboratorio.',
-                'color' => 'linear-gradient(135deg, #1F3864, #103487)',
+                'key' => 'notas_cobro',
+                'nombre' => 'Notas de Cobro',
+                'link' => '/Cycsa/publico/ventas/notas-cobro',
+                'icon' => 'fa-solid fa-file-invoice',
+                'desc' => 'Prefacturas mensuales y exoneradas (#AAAAMMNNN) sin asiento contable y conversión a factura.',
+                'color' => 'linear-gradient(135deg, #0d9488, #0f766e)',
             ];
         }
-        // 2.1 Operaciones LIMS (Visualización de documentos completos, revisión y entrega)
+        // 2. Captura Técnica deshabilitada temporalmente (consolidada dentro del módulo Laboratorio)
+        $esTecCiegoPanel = function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025();
+        // 2.1 Operaciones LIMS (Revisión de informes emitidos por Laboratorio y aprobación final)
         if (tienePermiso('operaciones', 'ver') && !$esTecCiegoPanel) {
             $cajon_aplicaciones[] = [
                 'key' => 'operaciones',
                 'nombre' => 'Operaciones LIMS',
                 'link' => '/Cycsa/publico/operaciones',
                 'icon' => 'fa-solid fa-gears',
-                'desc' => 'Visualización de documentos oficiales RT-FM-22 completos, revisión de supervisión y entrega al cliente.',
+                'desc' => 'Revisión y aprobación de informes individuales y consolidados emitidos por Laboratorio.',
                 'color' => 'linear-gradient(135deg, #0284c7, #0369a1)',
             ];
         }
@@ -94,14 +84,14 @@ class PanelControlador extends ControladorBase {
                 'color' => 'linear-gradient(135deg, #0f766e, #115e59)',
             ];
         }
-        // 4. Laboratorio (Ensayes y Rupturas)
-        if (tienePermiso('laboratorio', 'ver')) {
+        // 4. Laboratorio (Captura Técnica, Ensayos, Rupturas e Informes)
+        if (tienePermiso('laboratorio', 'ver') || $esTecCiegoPanel) {
             $cajon_aplicaciones[] = [
                 'key' => 'laboratorio',
                 'nombre' => 'Laboratorio',
                 'link' => '/Cycsa/publico/laboratorio',
                 'icon' => 'fa-solid fa-flask',
-                'desc' => 'Registro de rupturas y control de calidad de ensayes.',
+                'desc' => 'Captura técnica, ensayo conjunto por fecha, hoja RT-FM-60 y emisión de informes individuales o consolidados.',
                 'color' => 'linear-gradient(135deg, #7c3aed, #5b21b6)', // Morado
             ];
         }
@@ -113,6 +103,16 @@ class PanelControlador extends ControladorBase {
                 'icon' => 'fa-solid fa-warehouse',
                 'desc' => 'Ubicación de equipos de laboratorio y traslados entre obra y central.',
                 'color' => 'linear-gradient(135deg, #0369a1, #0c4a6e)',
+            ];
+        }
+        if (tienePermiso('hojas_campo', 'ver') || tienePermiso('operaciones', 'ver') || tienePermiso('recepcion', 'ver')) {
+            $cajon_aplicaciones[] = [
+                'key' => 'hojas_campo',
+                'nombre' => 'Hojas de Campo',
+                'link' => '/Cycsa/publico/hojas-campo',
+                'icon' => 'fa-solid fa-clipboard-list',
+                'desc' => 'Inventario de talonarios, asignación a técnicos, devoluciones a bodega y alertas de consecutivos.',
+                'color' => 'linear-gradient(135deg, #1F3864, #0f172a)',
             ];
         }
 
@@ -148,6 +148,14 @@ class PanelControlador extends ControladorBase {
                 'icon' => 'fa-solid fa-calculator',
                 'desc' => 'Catálogo de cuentas, diario y estados contables.',
                 'color' => 'linear-gradient(135deg, #db2777, #be185d)', // Rosado
+            ];
+            $cajon_aplicaciones[] = [
+                'key' => 'cartera',
+                'nombre' => 'Informe de Cartera (C$)',
+                'link' => '/Cycsa/publico/contabilidad/cartera',
+                'icon' => 'fa-solid fa-briefcase',
+                'desc' => 'Cartera en Córdobas por fecha de corte, agrupación por vendedor, abonos reales y exportación XLSX.',
+                'color' => 'linear-gradient(135deg, #9d174d, #831843)',
             ];
         }
         // 5.1 Nómina & RRHH

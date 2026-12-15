@@ -244,6 +244,7 @@ class CotizacionAnexoPuntualCatalogoTest extends TestCase
         $this->assertStringContainsString('anexo_mensual[ensayo_id_producto]', $partial);
         $this->assertStringContainsString('ALCANCE DEL SERVICIO PUNTUAL', $partial);
         $this->assertStringContainsString('agregarServicioAlAnexoDesdeTabla', $partial);
+        $this->assertStringContainsString('autoActivar: false, origenTabla: true', $partial, 'En cotizaciones normales no debe auto-activarse el anexo al agregar productos a la tabla.');
         $this->assertStringContainsString('quitarServicioDelAnexoDesdeTabla', $partial);
         $this->assertStringContainsString('anx_chips_resumen', $partial);
 

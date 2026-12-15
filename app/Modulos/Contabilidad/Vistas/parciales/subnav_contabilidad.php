@@ -6,6 +6,8 @@ $uriActual = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 if (!isset($subnavActiva)) {
     if (str_contains($uriActual, '/contabilidad/diario')) {
         $subnavActiva = 'diario';
+    } elseif (str_contains($uriActual, '/contabilidad/cartera')) {
+        $subnavActiva = 'cartera';
     } elseif (str_contains($uriActual, '/contabilidad/cxc')) {
         $subnavActiva = 'cxc';
     } elseif (str_contains($uriActual, '/contabilidad/cxp')) {
@@ -36,6 +38,11 @@ $items = [
         'label' => 'Cobros (CXC)',
         'url' => '/Cycsa/publico/contabilidad/cxc',
         'icon' => 'fa-file-invoice-dollar'
+    ],
+    'cartera' => [
+        'label' => 'Cartera (C$)',
+        'url' => '/Cycsa/publico/contabilidad/cartera',
+        'icon' => 'fa-briefcase'
     ],
     'cxp' => [
         'label' => 'Pagos (CXP)',

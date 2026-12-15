@@ -398,13 +398,37 @@ class ContabilidadModelo extends ModeloBase {
             $nuevoSaldo = $cxc['saldo'] - $monto;
             $nuevoEstado = $nuevoSaldo <= 0 ? 'Pagado' : 'Parcial';
 
-            // 2. Actualizar la CXC
+            // 2. Actualizar la CXC (preservando fecha_vencimiento intacta — Bug B4)
             $updCxc = $this->db->prepare("UPDATE cuentas_por_cobrar SET saldo = :saldo, estado = :estado WHERE id = :id");
             $updCxc->execute([
                 'saldo' => $nuevoSaldo,
                 'estado' => $nuevoEstado,
                 'id' => $idCxc
             ]);
+
+            // 2b. Registrar abono real en cxc_abonos y sincronizar estado de factura (CAR-01)
+            try {
+                $idFacCxc = !empty($cxc['id_factura']) ? (int)$cxc['id_factura'] : null;
+                $this->db->prepare("
+                    INSERT INTO cxc_abonos (id_cxc, id_factura, fecha_abono, monto, metodo_pago, id_banco_cuenta, referencia, notas, usuario_id)
+                    VALUES (:id_cxc, :id_fac, :fec, :monto, 'transferencia', :bco, :ref, 'Pago registrado desde Contabilidad CXC', :uid)
+                ")->execute([
+                    'id_cxc' => $idCxc,
+                    'id_fac' => $idFacCxc,
+                    'fec' => $fecha,
+                    'monto' => $monto,
+                    'bco' => $idBancoCuenta > 0 ? $idBancoCuenta : null,
+                    'ref' => $referencia !== '' ? $referencia : null,
+                    'uid' => (int)($_SESSION['usuario_id'] ?? 0) ?: null,
+                ]);
+                if ($idFacCxc) {
+                    $estFac = $nuevoSaldo <= 0.01 ? 'pagada' : 'parcial';
+                    $this->db->prepare("UPDATE facturas SET estado = :est WHERE id = :id AND estado <> 'anulada'")
+                        ->execute(['est' => $estFac, 'id' => $idFacCxc]);
+                }
+            } catch (\Throwable $eAb) {
+                error_log('ContabilidadModelo::registrarPagoCxc cxc_abonos warn: ' . $eAb->getMessage());
+            }
 
             // 3. Obtener el banco para registrar el ingreso
             $stmtBco = $this->db->prepare("SELECT * FROM bancos_cuentas WHERE id = :id FOR UPDATE");

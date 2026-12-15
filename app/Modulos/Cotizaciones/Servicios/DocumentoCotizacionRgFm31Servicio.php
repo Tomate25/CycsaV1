@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Cycsa\Modulos\Cotizaciones\Servicios;
 
 /**
- * Servicio unificado de renderizado del formato oficial CYCSA-RG-FM-31 V2R1
+ * Servicio unificado de renderizado del formato oficial CYCSA-RG-FM-31 V2R2
  * (Cotización de Servicios). Garantiza que la vista en pantalla (detalle.php)
  * y la salida PDF (Dompdf) compartan exactamente la misma estructura, estilos
  * y contenido.
  */
 class DocumentoCotizacionRgFm31Servicio
 {
-    public const CODIGO_DOCUMENTO = 'CYCSA-RG-FM-31 V2R1';
+    public const CODIGO_DOCUMENTO = 'CYCSA-RG-FM-31 V2R2';
     public const RUC_EMPRESA = 'J0310000073465';
 
     /**
@@ -286,6 +286,54 @@ class DocumentoCotizacionRgFm31Servicio
     }
 
     /**
+     * Resuelve la sección opcional y editable "Condiciones de Trabajo del Equipo / Operación"
+     * almacenada en `configuracion_notas` (JSON). Retorna null si no está activa o está vacía.
+     *
+     * @param array<string, mixed> $cotizacion
+     * @return array{titulo: string, lineas: array<int, string>}|null
+     */
+    public static function resolverCondicionesEquipo(array $cotizacion): ?array
+    {
+        $config = is_array($cotizacion['configuracion_notas'] ?? null)
+            ? $cotizacion['configuracion_notas']
+            : json_decode((string)($cotizacion['configuracion_notas'] ?? ''), true);
+        if (!is_array($config)) {
+            return null;
+        }
+        $texto = trim((string)($config['condiciones_equipo_texto'] ?? ''));
+        if ($texto === '') {
+            return null;
+        }
+        if (array_key_exists('condiciones_equipo_activa', $config)) {
+            $activaRaw = $config['condiciones_equipo_activa'];
+            if (empty($activaRaw) || (string)$activaRaw === '0') {
+                return null;
+            }
+        }
+        $titulo = trim((string)($config['condiciones_equipo_titulo'] ?? ''));
+        if ($titulo === '') {
+            $titulo = 'CONDICIONES DE TRABAJO DEL EQUIPO / OPERACIÓN';
+        }
+        $lineasRaw = preg_split('/\r\n|\r|\n/', $texto) ?: [];
+        $lineas = [];
+        foreach ($lineasRaw as $ln) {
+            $limpia = trim($ln);
+            $limpia = ltrim($limpia, "•-*· \t");
+            $limpia = trim($limpia);
+            if ($limpia !== '') {
+                $lineas[] = $limpia;
+            }
+        }
+        if ($lineas === []) {
+            return null;
+        }
+        return [
+            'titulo' => $titulo,
+            'lineas' => $lineas,
+        ];
+    }
+
+    /**
      * Resuelve el responsable de autorización de descuento según la Política 6.7 e.
      *
      * @param array<string, mixed> $cotizacion
@@ -340,7 +388,7 @@ class DocumentoCotizacionRgFm31Servicio
         $padCell = $esPdf ? '3px 5px' : '7px 10px';
         $padItem = $esPdf ? '4px 4px' : '8px 9px';
         $padBanner = $esPdf ? '3.5px 7px' : '6px 12px';
-        $logoHeight = $esPdf ? '46px' : '58px';
+        $logoHeight = $esPdf ? '54px' : '64px';
         $qrSize = $esPdf ? '46px' : '56px';
         $sectionGap = $esPdf ? '7px' : '16px';
 
@@ -692,7 +740,7 @@ CSS;
     }
 
     /**
-     * Renderiza el cuerpo HTML oficial completo del documento `CYCSA-RG-FM-31 V2R1`
+     * Renderiza el cuerpo HTML oficial completo del documento `CYCSA-RG-FM-31 V2R2`
      * usando tablas HTML puras 100% compatibles con navegador y Dompdf.
      *
      * @param array<string, mixed> $cotizacion
@@ -764,11 +812,6 @@ CSS;
                 $descAdicional = (string)($det['descripcion_adicional'] ?? '');
                 if ($descAdicional !== '') {
                     $descHtml .= '<div class="rgfm31-item-extra">' . $escMultilinea($descAdicional) . '</div>';
-                }
-
-                $codigoServicio = trim((string)($det['codigo_servicio'] ?? ''));
-                if ($codigoServicio !== '') {
-                    $descHtml .= '<span class="rgfm31-item-code">' . $esc($codigoServicio) . '</span>';
                 }
 
                 $condRaw = trim((string)($det['condiciones_muestra'] ?? ''));
@@ -870,6 +913,22 @@ CSS;
             $notasItemsHtml .= '<li>' . $esc($nota) . '</li>';
         }
 
+        // 6b. Condiciones de trabajo del equipo / operación (sección opcional editable)
+        $condEquipoData = self::resolverCondicionesEquipo($cotizacion);
+        $condEquipoBloqueHtml = '';
+        if ($condEquipoData !== null) {
+            $condEqItemsHtml = '';
+            foreach ($condEquipoData['lineas'] as $lnEq) {
+                $condEqItemsHtml .= '<li>' . $esc($lnEq) . '</li>';
+            }
+            $condEquipoBloqueHtml = '<div class="rgfm31-section rgfm31-no-split">'
+                . '<div class="rgfm31-banner">' . $esc($condEquipoData['titulo']) . '</div>'
+                . '<div class="rgfm31-notes-box">'
+                . '<ul class="rgfm31-notes-list">' . $condEqItemsHtml . '</ul>'
+                . '</div>'
+                . '</div>';
+        }
+
         // 7. Contactos del cliente para seguimiento
         $contactos = self::normalizarContactos($cotizacion);
         $contactosFilasHtml = '';
@@ -889,7 +948,7 @@ CSS;
             . '<tr>'
             . '<td class="rgfm31-logo-cell">' . $logoImgHtml . '</td>'
             . '<td class="rgfm31-title-cell">'
-            . '<div class="rgfm31-company-name">CONSULTORÍA Y CONSTRUCCIÓN S.A</div>'
+            . '<div class="rgfm31-company-name">CONSULTORÍA Y CONSTRUCCIÓN S.A. (CYCSA)</div>'
             . '<div class="rgfm31-company-ruc">RUC: ' . self::RUC_EMPRESA . '</div>'
             . '<div class="rgfm31-doc-title">COTIZACIÓN DE SERVICIOS</div>'
             . '</td>'
@@ -1027,6 +1086,9 @@ CSS;
             . '</div>'
             . '</div>'
 
+            // 5b. Condiciones de trabajo del equipo / operación (si fue habilitada)
+            . $condEquipoBloqueHtml
+
             // 6. Contactos del cliente para seguimiento
             . '<div class="rgfm31-section rgfm31-no-split">'
             . '<div class="rgfm31-banner">CONTACTOS DEL CLIENTE PARA SEGUIMIENTO</div>'
@@ -1075,29 +1137,25 @@ CSS;
     private static function resolverLogoSrc(bool $esPdf): string
     {
         $root = dirname(__DIR__, 4);
-        $logoPng = $root . '/publico/img/logo.png';
-        $logoJpg = $root . '/publico/img/logo_cycsa.jpg';
+        $candidatos = [
+            ['ruta' => $root . '/publico/img/logo_cycsa_completo.png', 'web' => '/Cycsa/publico/img/logo_cycsa_completo.png', 'mime' => 'image/png'],
+            ['ruta' => $root . '/publico/img/logo_cycsa.jpg', 'web' => '/Cycsa/publico/img/logo_cycsa.jpg', 'mime' => 'image/jpeg'],
+            ['ruta' => $root . '/publico/img/logo_cycsa_rt_fm_13.png', 'web' => '/Cycsa/publico/img/logo_cycsa_rt_fm_13.png', 'mime' => 'image/jpeg'],
+            ['ruta' => $root . '/publico/img/logo.png', 'web' => '/Cycsa/publico/img/logo.png', 'mime' => 'image/png'],
+        ];
 
-        if (!$esPdf) {
-            if (is_file($logoPng)) {
-                return '/Cycsa/publico/img/logo.png';
+        foreach ($candidatos as $c) {
+            if (!is_file($c['ruta'])) {
+                continue;
             }
-            if (is_file($logoJpg)) {
-                return '/Cycsa/publico/img/logo_cycsa.jpg';
+            if (!$esPdf) {
+                return $c['web'];
             }
-            return '';
-        }
-
-        if (is_file($logoPng)) {
-            $bin = @file_get_contents($logoPng);
+            $bin = @file_get_contents($c['ruta']);
             if ($bin !== false && $bin !== '') {
-                return 'data:image/png;base64,' . base64_encode($bin);
-            }
-        }
-        if (is_file($logoJpg)) {
-            $bin = @file_get_contents($logoJpg);
-            if ($bin !== false && $bin !== '') {
-                return 'data:image/jpeg;base64,' . base64_encode($bin);
+                $infoImg = @getimagesize($c['ruta']);
+                $mimeReal = (is_array($infoImg) && !empty($infoImg['mime'])) ? (string)$infoImg['mime'] : $c['mime'];
+                return 'data:' . $mimeReal . ';base64,' . base64_encode($bin);
             }
         }
         return '';

@@ -5,18 +5,24 @@ $remision = $remision ?? [];
 $detalles = is_array($remision['detalles'] ?? null) ? $remision['detalles'] : [];
 $csrfToken = $csrfToken ?? ($_SESSION['csrf_token'] ?? '');
 
-// Resolver logo oficial en base64 para garantizar fidelidad 100% en Dompdf y pantalla
-$logoSrcRgFm41 = '/Cycsa/publico/img/logo.png';
+// Resolver logo oficial completo (con CYCSA) en base64 para garantizar fidelidad 100% en Dompdf y pantalla
+$logoSrcRgFm41 = is_file(dirname(__DIR__, 4) . '/publico/img/logo_cycsa_completo.png')
+    ? '/Cycsa/publico/img/logo_cycsa_completo.png'
+    : '/Cycsa/publico/img/logo.png';
 if ($esModoPdfRgFm41) {
     $candidatosLogo = [
-        dirname(__DIR__, 4) . '/publico/img/logo.png',
-        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_rt_fm_13.png',
+        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_completo.png',
         dirname(__DIR__, 4) . '/publico/img/logo_cycsa.jpg',
+        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_rt_fm_13.png',
+        dirname(__DIR__, 4) . '/publico/img/logo.png',
     ];
     foreach ($candidatosLogo as $rutaLogo) {
         if (is_file($rutaLogo) && is_readable($rutaLogo)) {
+            $infoLogo = @getimagesize($rutaLogo);
             $extLogo = strtolower(pathinfo($rutaLogo, PATHINFO_EXTENSION));
-            $mimeLogo = ($extLogo === 'jpg' || $extLogo === 'jpeg') ? 'image/jpeg' : 'image/png';
+            $mimeLogo = (is_array($infoLogo) && !empty($infoLogo['mime']))
+                ? (string)$infoLogo['mime']
+                : (($extLogo === 'jpg' || $extLogo === 'jpeg') ? 'image/jpeg' : 'image/png');
             $bytesLogo = @file_get_contents($rutaLogo);
             if ($bytesLogo !== false && $bytesLogo !== '') {
                 $logoSrcRgFm41 = 'data:' . $mimeLogo . ';base64,' . base64_encode($bytesLogo);

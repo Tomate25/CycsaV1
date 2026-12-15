@@ -39,7 +39,7 @@ class SeparacionOperacionesLaboratorioTest extends TestCase {
     public function testOperacionesRespetaPermisosRBACYMantieneAislamientoTecnicoCiego(): void {
         $ctrl = new OperacionesControlador();
 
-        // 1. Técnico ciego ISO 17025 (rol 6) -> sigue redirigido a /captura-tecnica
+        // 1. Técnico ciego ISO 17025 (rol 6) -> canalizado estrictamente a /laboratorio (Captura Técnica consolidada en Laboratorio)
         $_SESSION['usuario_id'] = 6;
         $_SESSION['usuario_rol'] = 6;
         $_SESSION['usuario_permisos'] = ['operaciones' => ['ver' => true]];
@@ -48,7 +48,7 @@ class SeparacionOperacionesLaboratorioTest extends TestCase {
             public function redirigir(string $url): void { $this->destino = $url; }
         };
         $ctrl->index(new Peticion(), $respTec);
-        $this->assertSame('/Cycsa/publico/captura-tecnica', $respTec->destino);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respTec->destino);
 
         // 2. Usuario sin permiso de operaciones -> redirigido a /panel
         $_SESSION['usuario_id'] = 4;

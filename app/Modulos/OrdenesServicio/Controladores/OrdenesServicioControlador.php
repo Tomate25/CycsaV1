@@ -196,6 +196,15 @@ class OrdenesServicioControlador extends ControladorBase {
             return;
         }
 
+        $dbCrear = \Cycsa\Nucleo\Conexion::obtenerInstancia();
+        $esMensCrear = !empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1;
+        $tieneAnxCrear = !empty($cotizacion['incluir_anexo_tecnico'])
+            && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)
+            && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null);
+        if (($esMensCrear || $tieneAnxCrear) && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+            \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion($dbCrear, $idCotizacion, null);
+        }
+
         $detalles = $cotizacionModelo->obtenerDetalles($idCotizacion, true);
         if (function_exists('filtrarEnsayosOperativosSinLineaMensual')) {
             $detalles = filtrarEnsayosOperativosSinLineaMensual($detalles);
@@ -208,7 +217,7 @@ class OrdenesServicioControlador extends ControladorBase {
             'cotizacion' => $cotizacion,
             'detalles' => $detalles,
             'codigo_os' => $nuevoCodigoOS,
-            'clientes' => \Cycsa\Nucleo\Conexion::obtenerInstancia()->query("SELECT id, nombre_razon_social, numero_ruc FROM clientes ORDER BY nombre_razon_social ASC")->fetchAll(\PDO::FETCH_ASSOC)
+            'clientes' => $dbCrear->query("SELECT id, nombre_razon_social, numero_ruc FROM clientes ORDER BY nombre_razon_social ASC")->fetchAll(\PDO::FETCH_ASSOC)
         ]);
     }
 
@@ -364,6 +373,18 @@ class OrdenesServicioControlador extends ControladorBase {
         ]);
 
         if ($idOS > 0) {
+            if ($idCotizacion > 0 && $cotizacion && class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+                $esMensGuard = !empty($cotizacion['es_mensual']) && (int)$cotizacion['es_mensual'] === 1;
+                $tieneAnxGuard = !empty($cotizacion['incluir_anexo_tecnico'])
+                    && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotizacion['anexo_tecnico'] ?? null);
+                if ($esMensGuard || $tieneAnxGuard) {
+                    \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion(
+                        \Cycsa\Nucleo\Conexion::obtenerInstancia(),
+                        $idCotizacion,
+                        $idOS
+                    );
+                }
+            }
             registrarEventoOS('ordenes_servicio', 'crear', "Orden de Servicio creada: {$codigoOS} (Muestreo: " . ($requiereMuestreo ? 'Sí' : 'No') . ")", $idOS);
 
             // BIFURCACIÓN (PASO 2)
@@ -563,36 +584,9 @@ class OrdenesServicioControlador extends ControladorBase {
 
         $actualizado = $osModelo->actualizar($idOS, $datosActualizar);
 
-        // Procesar productos nuevos agregados desde Editar / Editar y Aprobar O/S
-        $productosAgregarEdit = $datos['productos_agregar_json'] ?? ($datos['productos_agregar'] ?? []);
-        if (is_string($productosAgregarEdit)) {
-            $productosAgregarEdit = json_decode($productosAgregarEdit, true) ?: [];
-        }
+        // Regla de negocio: desde Editar Orden de Servicio NO se permite agregar nuevos productos ni aumentar/modificar cantidades
+        // (las cantidades y ensayos se heredan directamente de la cotización aprobada; aquí solo se activan/desactivan ensayos existentes).
         $idsNuevosAgregados = [];
-        if ($actualizado && is_array($productosAgregarEdit) && $productosAgregarEdit !== []) {
-            $hsCtrlEdit = new \Cycsa\Modulos\HojasServicio\Controladores\HojasServicioControlador();
-            $resAddEdit = $hsCtrlEdit->ejecutarAmpliacionPeriodoYProductos(
-                $idOS,
-                [
-                    'omitir_actualizacion_periodo' => true,
-                    'motivo' => 'Productos agregados desde Editar / Aprobar Orden de Servicio',
-                    'productos_agregar' => $productosAgregarEdit,
-                ],
-                (int)($_SESSION['usuario_id'] ?? 0),
-                (string)($_SESSION['usuario_nombre'] ?? 'Usuario')
-            );
-            if (empty($resAddEdit['ok'])) {
-                $_SESSION['error'] = $resAddEdit['message'] ?? 'Los datos de la O/S se guardaron, pero no se pudieron agregar los nuevos productos.';
-                $respuesta->redirigir('/Cycsa/publico/ordenes-servicio/editar?id_os=' . $idOS);
-                return;
-            }
-            foreach (($resAddEdit['resumen_cambios']['agregados'] ?? []) as $agItem) {
-                $nidAg = (int)($agItem['id_detalle'] ?? 0);
-                if ($nidAg > 0) {
-                    $idsNuevosAgregados[] = $nidAg;
-                }
-            }
-        }
 
         $ensayosEditPresente = !empty($datos['ensayos_edit_presente']);
 
@@ -679,6 +673,19 @@ class OrdenesServicioControlador extends ControladorBase {
                 $_SESSION['error'] = 'Los cambios se guardaron, pero ocurrió un error al aprobar la Orden de Servicio.';
                 $respuesta->redirigir('/Cycsa/publico/ordenes-servicio/editar?id_os=' . $idOS);
                 return;
+            }
+
+            // Capturar automáticamente la firma digital de autorización con el usuario que aprueba la O/S
+            try {
+                ValidacionOrdenServicioServicio::registrarAutorizacionAlAprobarOS(
+                    $db,
+                    $idOS,
+                    (int)($_SESSION['usuario_id'] ?? 0),
+                    (int)($_SESSION['usuario_rol'] ?? 0),
+                    (string)($_SESSION['usuario_nombre'] ?? '')
+                );
+            } catch (\Throwable $eFirmaAprEdit) {
+                error_log('Firma automática al aprobar O/S ' . $idOS . ': ' . $eFirmaAprEdit->getMessage());
             }
 
             $listaIds = implode(', ', $idsPermitidos);
@@ -1239,6 +1246,10 @@ class OrdenesServicioControlador extends ControladorBase {
                     'norma_astm' => (string)($ensRow['norma_astm'] ?? ''),
                     'unidad_medida' => (string)($ensRow['unidad_medida'] ?? 'Unidad'),
                     'cantidad' => (float)($ensRow['cantidad'] ?? 1),
+                    'cantidad_ilimitada' => array_key_exists('cantidad_ilimitada', $ensRow) && $ensRow['cantidad_ilimitada'] !== null
+                        ? (int)$ensRow['cantidad_ilimitada']
+                        : null,
+                    'es_incluido_anexo_mensual' => !empty($ensRow['es_incluido_anexo_mensual']) ? 1 : 0,
                     'precio_unitario' => (float)($ensRow['precio_unitario'] ?? 0),
                     'subtotal' => (float)($ensRow['subtotal'] ?? 0),
                     'activo' => $esActivoE,
@@ -1765,6 +1776,19 @@ class OrdenesServicioControlador extends ControladorBase {
                 $_SESSION['error'] = 'Error al aprobar la Orden de Servicio.';
                 $respuesta->redirigir('/Cycsa/publico/ordenes-servicio');
                 return;
+            }
+
+            // Capturar automáticamente la firma digital de autorización con el usuario que aprueba la O/S
+            try {
+                ValidacionOrdenServicioServicio::registrarAutorizacionAlAprobarOS(
+                    $db,
+                    $idOS,
+                    (int)($_SESSION['usuario_id'] ?? 0),
+                    (int)($_SESSION['usuario_rol'] ?? 0),
+                    (string)($_SESSION['usuario_nombre'] ?? '')
+                );
+            } catch (\Throwable $eFirmaApr) {
+                error_log('Firma automática al aprobar O/S ' . $idOS . ': ' . $eFirmaApr->getMessage());
             }
 
             require_once dirname(__DIR__, 3) . '/Helpers/funciones.php';

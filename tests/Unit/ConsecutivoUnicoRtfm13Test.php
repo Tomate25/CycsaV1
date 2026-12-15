@@ -111,6 +111,7 @@ class ConsecutivoUnicoRtfm13Test extends TestCase {
     }
 
     public function testConsecutivoUnicoGlobalSecuencialHastaInfinitoEntreOrdenes(): void {
+        $baseInicial = (int)$this->opModelo->obtenerSiguienteNumeroRegistroGlobal();
         $asignados = [];
         $osPorDetalle = [$this->idOS1, $this->idOS1, $this->idOS2, $this->idOS2];
 
@@ -135,8 +136,14 @@ class ConsecutivoUnicoRtfm13Test extends TestCase {
             $asignados[] = $hoja['numero_registro'];
         }
 
-        // Debe ser consecutivo único 01, 02, 03, 04 (sin 00001-02 ni 00002-02)
-        $this->assertSame(['01', '02', '03', '04'], $asignados);
+        // Debe ser consecutivo único secuencial desde $baseInicial (sin 00001-02 ni 00002-02)
+        $esperados = [
+            str_pad((string)$baseInicial, 2, '0', STR_PAD_LEFT),
+            str_pad((string)($baseInicial + 1), 2, '0', STR_PAD_LEFT),
+            str_pad((string)($baseInicial + 2), 2, '0', STR_PAD_LEFT),
+            str_pad((string)($baseInicial + 3), 2, '0', STR_PAD_LEFT),
+        ];
+        $this->assertSame($esperados, $asignados);
 
         // Verificar salto correcto a 10, 99, 100 y 1000+ ("hasta infinito")
         $this->db->prepare("UPDATE hojas_solicitud SET numero_registro = '99' WHERE id = :id")
@@ -149,7 +156,7 @@ class ConsecutivoUnicoRtfm13Test extends TestCase {
     }
 
     public function testMigracion033ComponeRegistrosHeredadosYEsIdempotente(): void {
-        $valoresHeredados = ['00001', '00001-02', '02', '02-02'];
+        $valoresHeredados = ['00001', '00001-02', '02099', '02099-02'];
         $osPorDetalle = [$this->idOS1, $this->idOS1, $this->idOS2, $this->idOS2];
 
         foreach ($this->detalleIds as $idx => $idDet) {
@@ -164,18 +171,28 @@ class ConsecutivoUnicoRtfm13Test extends TestCase {
             $this->hojasCreadas[] = (int)$this->db->lastInsertId();
         }
 
+        // BAS-02: Por defecto NO renumera retroactivamente registros históricos (protección ISO 17025)
         ejecutarMigracion033($this->db);
 
         $in = implode(',', array_map('intval', $this->hojasCreadas));
+        $preservados = $this->db->query("SELECT numero_registro FROM hojas_solicitud WHERE id IN ({$in}) ORDER BY id ASC")
+                                ->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertSame($valoresHeredados, $preservados);
+
+        // Si explícitamente se solicita normalización en modo CLI controlado ($permitirRenumeracionRetroactiva = true)
+        ejecutarMigracion033($this->db, true);
         $finales = $this->db->query("SELECT numero_registro FROM hojas_solicitud WHERE id IN ({$in}) ORDER BY id ASC")
                             ->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertCount(4, $finales);
+        $this->assertSame(4, count(array_unique($finales)));
+        foreach ($finales as $nf) {
+            $this->assertMatchesRegularExpression('/^\d{2,}$/', (string)$nf);
+        }
 
-        $this->assertSame(['01', '02', '03', '04'], $finales);
-
-        // Segunda ejecución idempotente debe mantener 01, 02, 03, 04
+        // Segunda ejecución idempotente mantiene los valores exactos
         ejecutarMigracion033($this->db);
         $finales2 = $this->db->query("SELECT numero_registro FROM hojas_solicitud WHERE id IN ({$in}) ORDER BY id ASC")
                              ->fetchAll(PDO::FETCH_COLUMN);
-        $this->assertSame(['01', '02', '03', '04'], $finales2);
+        $this->assertSame($finales, $finales2);
     }
 }

@@ -73,6 +73,15 @@ class ReporteModelo extends ModeloBase {
                 'permiso' => 'ordenes_servicio',
                 'desc' => 'Salidas a campo, checklists RT-FM-40 B, técnicos, vehículos, fechas y formato imprimible PDF.',
             ],
+            'hojas_campo' => [
+                'slug' => 'hojas_campo',
+                'nombre' => 'Hojas de Campo & Finalización',
+                'grupo' => 'Órdenes & Hojas Oficiales',
+                'icono' => 'fa-solid fa-clipboard-list',
+                'color' => 'linear-gradient(135deg, #1F3864, #0f172a)',
+                'permiso' => 'ordenes_servicio',
+                'desc' => 'Inventario y trazabilidad de hojas de campo por formato/técnico y Reporte de finalización de resultados mensual.',
+            ],
             'laboratorio' => [
                 'slug' => 'laboratorio',
                 'nombre' => 'Laboratorio Hojas RT-FM-60',
@@ -257,6 +266,7 @@ class ReporteModelo extends ModeloBase {
             'ordenes_servicio' => $this->reporteOrdenesServicio($normFiltros),
             'rtfm13' => $this->reporteHojasRtFm13($normFiltros),
             'fm40b' => $this->reporteHojasFm40B($normFiltros),
+            'hojas_campo' => $this->reporteHojasCampo($normFiltros),
             'laboratorio' => $this->reporteLaboratorioRtFm60($normFiltros),
             'operaciones' => $this->reporteOperacionesMatrices($normFiltros),
             'calidad_equipos' => $this->reporteCalidadYEquipos($normFiltros),
@@ -2317,6 +2327,102 @@ class ReporteModelo extends ModeloBase {
                 ['key' => 'roturas', 'label' => 'Roturas', 'type' => 'number'],
                 ['key' => 'informes_emitidos', 'label' => 'Informes Emitidos', 'type' => 'number'],
                 ['key' => 'facturacion', 'label' => 'Facturación', 'type' => 'money'],
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Reporte de Hojas de Campo (inventario/trazabilidad) + subvista Reporte de Finalización de Resultados mensual (HDC-04).
+     */
+    private function reporteHojasCampo(array $f): array {
+        $sub = $f['subvista'] !== '' ? $f['subvista'] : 'inventario';
+        $subvistas = [
+            'inventario' => 'Inventario & Trazabilidad Hojas de Campo',
+            'finalizacion_resultados' => 'Reporte Finalización de Resultados Mensual',
+        ];
+
+        if ($sub === 'finalizacion_resultados') {
+            $desde = $f['desde'] !== '' ? $f['desde'] : date('Y-m-01');
+            $hasta = $f['hasta'] !== '' ? $f['hasta'] : date('Y-m-t');
+            $raw = \Cycsa\Modulos\Ventas\Servicios\NotasCobroServicio::obtenerReporteFinalizacionResultados($this->db, 0, $desde, $hasta);
+            $rows = [];
+            foreach ($raw as $r) {
+                if ($f['q'] !== '' && stripos(json_encode($r, JSON_UNESCAPED_UNICODE) ?: '', $f['q']) === false) {
+                    continue;
+                }
+                $rows[] = [
+                    'fecha_ingreso' => $r['fecha_ingreso'] ?? '',
+                    'cliente' => $r['cliente'] ?? '',
+                    'hoja_servicio' => $r['hoja_servicio'] ?? '',
+                    'hoja_campo_ref' => $r['hoja_campo_ref'] ?: 'N/A',
+                    'codigo_muestra' => $r['codigo_muestra'] ?? '',
+                    'analisis' => $r['analisis'] ?? '',
+                    'fecha_fin' => $r['fecha_fin'] ?? '',
+                    'rlab' => $r['rlab'] ?: '-',
+                ];
+            }
+            return [
+                'subvistas' => $subvistas,
+                'kpis' => [
+                    ['titulo' => 'Registros en Período', 'valor' => (string)count($rows), 'subtitulo' => "{$desde} a {$hasta}", 'icono' => 'fa-solid fa-list-check', 'color' => '#1F3864'],
+                ],
+                'columns' => [
+                    ['key' => 'fecha_ingreso', 'label' => 'Fecha Ingreso', 'type' => 'text'],
+                    ['key' => 'cliente', 'label' => 'Cliente', 'type' => 'text'],
+                    ['key' => 'hoja_servicio', 'label' => 'Hoja RT-FM-13', 'type' => 'text'],
+                    ['key' => 'hoja_campo_ref', 'label' => 'Hoja Campo', 'type' => 'text'],
+                    ['key' => 'codigo_muestra', 'label' => 'Código MS', 'type' => 'text'],
+                    ['key' => 'analisis', 'label' => 'Análisis / Ensayo', 'type' => 'text'],
+                    ['key' => 'fecha_fin', 'label' => 'Fecha Fin', 'type' => 'text'],
+                    ['key' => 'rlab', 'label' => 'RLAB', 'type' => 'text'],
+                ],
+                'rows' => $rows,
+            ];
+        }
+
+        $modeloHc = new \Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo();
+        $raw = $modeloHc->listarHojas([
+            'estado' => $f['estado'],
+            'desde' => $f['desde'],
+            'hasta' => $f['hasta'],
+        ]);
+        $rows = [];
+        $disp = 0; $asig = 0; $usad = 0;
+        foreach ($raw as $h) {
+            if ($f['q'] !== '' && stripos(($h['codigo_formato'] ?? '') . ' ' . ($h['tecnico_nombre'] ?? '') . ' ' . ($h['codigo_os'] ?? '') . ' ' . ($h['codigo_muestra'] ?? ''), $f['q']) === false) {
+                continue;
+            }
+            if ($h['estado'] === 'disponible') $disp++;
+            elseif ($h['estado'] === 'asignada') $asig++;
+            elseif ($h['estado'] === 'utilizada') $usad++;
+            $rows[] = [
+                'codigo_formato' => $h['codigo_formato'],
+                'numero' => (int)$h['numero'],
+                'estado' => ucfirst((string)$h['estado']),
+                'tecnico_nombre' => $h['tecnico_nombre'],
+                'codigo_os' => $h['codigo_os'] ?: '-',
+                'rtfm13_numero' => $h['rtfm13_numero'] ?: '-',
+                'codigo_muestra' => $h['codigo_muestra'] ?: '-',
+                'fecha_uso' => $h['fecha_uso'] ?: ($h['fecha_asignacion'] ?: ''),
+            ];
+        }
+        return [
+            'subvistas' => $subvistas,
+            'estados_filtro' => ['disponible' => 'Disponible', 'asignada' => 'Asignada', 'utilizada' => 'Utilizada', 'anulada' => 'Anulada'],
+            'kpis' => [
+                ['titulo' => 'Total Hojas Listadas', 'valor' => (string)count($rows), 'subtitulo' => "Disp: {$disp} · Asig: {$asig}", 'icono' => 'fa-solid fa-clipboard-list', 'color' => '#1F3864'],
+                ['titulo' => 'Utilizadas en RT-FM-13', 'valor' => (string)$usad, 'subtitulo' => 'Con trazabilidad MS', 'icono' => 'fa-solid fa-check-double', 'color' => '#15803d'],
+            ],
+            'columns' => [
+                ['key' => 'codigo_formato', 'label' => 'Formato', 'type' => 'text'],
+                ['key' => 'numero', 'label' => 'Consecutivo', 'type' => 'number'],
+                ['key' => 'estado', 'label' => 'Estado', 'type' => 'text'],
+                ['key' => 'tecnico_nombre', 'label' => 'Técnico / Custodia', 'type' => 'text'],
+                ['key' => 'codigo_os', 'label' => 'O/S', 'type' => 'text'],
+                ['key' => 'rtfm13_numero', 'label' => 'RT-FM-13', 'type' => 'text'],
+                ['key' => 'codigo_muestra', 'label' => 'Código MS', 'type' => 'text'],
+                ['key' => 'fecha_uso', 'label' => 'Fecha Mov.', 'type' => 'text'],
             ],
             'rows' => $rows,
         ];

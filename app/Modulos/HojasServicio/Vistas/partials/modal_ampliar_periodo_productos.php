@@ -105,8 +105,8 @@
                         </select>
                     </div>
                     <div>
-                        <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:4px;">Cantidad</label>
-                        <input type="number" id="amp_hs_nueva_cant" min="1" step="1" value="1" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; text-align:center; box-sizing:border-box;">
+                        <label style="display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:4px;" title="En servicio mensual, dejar vacío para ∞ o escribir cantidad">Cantidad</label>
+                        <input type="number" id="amp_hs_nueva_cant" min="0.01" step="any" value="" placeholder="∞" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; text-align:center; font-weight:700; box-sizing:border-box;">
                     </div>
                     <div>
                         <button type="button" onclick="agregarProductoTemporalAmpHS()" style="padding:7px 14px; background:#1F3864; color:#ffffff; border:none; border-radius:6px; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
@@ -554,9 +554,13 @@ function renderProductosExistentesAmpHS() {
             tr.setAttribute('data-id-detalle', d.id);
             tr.style.background = quitado ? '#fef2f2' : '#ffffff';
             const strike = quitado ? 'text-decoration:line-through; color:#991b1b; opacity:0.75;' : '';
+            const esIlimAmp = esMensAmp
+                && (d.cantidad_ilimitada === null || d.cantidad_ilimitada === undefined || d.cantidad_ilimitada === '' || parseInt(d.cantidad_ilimitada, 10) === 1);
+            const cantNumAmp = parseFloat(d.cantidad || 1);
+            const cantCleanAmp = Number.isInteger(cantNumAmp) ? String(cantNumAmp) : cantNumAmp.toFixed(2).replace(/\.?0+$/, '');
             const cantCeldaHtml = esMensAmp
-                ? `<input type="hidden" class="amp-ex-cant" value="${parseFloat(d.cantidad || 1)}"><span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:19px; font-weight:700; color:#1F3864;">&infin;</span>`
-                : `<input type="number" class="amp-ex-cant" min="0.01" step="any" value="${parseFloat(d.cantidad || 1)}" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">`;
+                ? `<input type="number" class="amp-ex-cant" min="0.01" step="any" value="${esIlimAmp ? '' : cantCleanAmp}" placeholder="∞" title="Dejar vacío para cantidad ilimitada (∞) o escribir el número" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">`
+                : `<input type="number" class="amp-ex-cant" min="0.01" step="any" value="${cantCleanAmp}" ${quitado ? 'disabled' : ''} style="width:82px; padding:5px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; text-align:center; font-weight:700;">`;
             tr.innerHTML = `
                 <td style="padding:6px 8px; text-align:center; border-bottom:1px solid #f1f5f9; font-weight:700; color:#64748b;">${idx + 1}</td>
                 <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9;">
@@ -641,7 +645,11 @@ function agregarProductoTemporalAmpHS() {
     const sel = document.getElementById('amp_hs_select_cat');
     const cantEl = document.getElementById('amp_hs_nueva_cant');
     const idProd = parseInt(sel?.value || '0', 10);
-    const cant = Math.max(0.01, parseFloat(cantEl?.value || '1') || 1);
+    const st = window.ampHsState || {};
+    const esMensAmpAdd = !!(st.periodoActual && (parseInt(st.periodoActual.es_multimes || 0, 10) === 1 || (st.cotizacionAnexo && parseInt(st.cotizacionAnexo.es_mensual || 0, 10) === 1)));
+    const cantRaw = String(cantEl?.value ?? '').trim();
+    const esIlimAdd = esMensAmpAdd && (cantRaw === '' || isNaN(parseFloat(cantRaw)) || parseFloat(cantRaw) <= 0);
+    const cant = esIlimAdd ? 1 : Math.max(0.01, parseFloat(cantRaw || '1') || 1);
     if (idProd <= 0) {
         alert('Seleccione un producto del catálogo para agregar.');
         return;
@@ -653,10 +661,11 @@ function agregarProductoTemporalAmpHS() {
         descripcion_ensayo: (prod.nombre_comercial || prod.ensayo_servicio || 'Ensayo').trim(),
         unidad_medida: prod.unidad_medida || 'Unidad',
         precio_unitario: parseFloat(prod.precio || 0),
-        cantidad: cant
+        cantidad: cant,
+        cantidad_ilimitada: esIlimAdd ? 1 : 0
     });
     if (sel) sel.value = '';
-    if (cantEl) cantEl.value = '1';
+    if (cantEl) cantEl.value = esMensAmpAdd ? '' : '1';
     renderProductosNuevosAmpHS();
 }
 
@@ -676,16 +685,21 @@ function renderProductosNuevosAmpHS() {
         return;
     }
     wrap.style.display = 'block';
-    tbody.innerHTML = arr.map((p, idx) => `
+    tbody.innerHTML = arr.map((p, idx) => {
+        const esIlimP = parseInt(p.cantidad_ilimitada || 0, 10) === 1;
+        const cantNumP = parseFloat(p.cantidad || 1);
+        const cantTxtP = Number.isInteger(cantNumP) ? String(cantNumP) : cantNumP.toFixed(2).replace(/\.?0+$/, '');
+        return `
         <tr>
             <td style="padding:6px 8px; border-top:1px solid #dcfce7; font-weight:600; color:#0f172a;">${escapeHtmlAmpHS(p.descripcion_ensayo)}</td>
             <td style="padding:6px 8px; border-top:1px solid #dcfce7; text-align:center; color:#475569;">${escapeHtmlAmpHS(p.unidad_medida)}</td>
-            <td style="padding:6px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${p.cantidad}</td>
+            <td style="padding:6px 8px; border-top:1px solid #dcfce7; text-align:center; font-weight:700;">${esIlimP ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:18px; color:#1F3864;">&infin;</span>' : cantTxtP}</td>
             <td style="padding:6px 8px; border-top:1px solid #dcfce7; text-align:center;">
                 <button type="button" onclick="quitarProductoTemporalAmpHS(${idx})" style="background:#fee2e2; color:#991b1b; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:700;">&times;</button>
             </td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
 }
 
 function guardarAmpliacionPeriodoProductosHS() {
@@ -693,14 +707,17 @@ function guardarAmpliacionPeriodoProductosHS() {
     const btn = document.getElementById('amp_hs_btn_guardar');
     const fb = document.getElementById('amp_hs_feedback');
 
+    const esMensAmpSave = !!(st.periodoActual && (parseInt(st.periodoActual.es_multimes || 0, 10) === 1 || (st.cotizacionAnexo && parseInt(st.cotizacionAnexo.es_mensual || 0, 10) === 1)));
     const productosModificar = [];
     document.querySelectorAll('#amp_hs_tbody_existentes tr[data-id-detalle]').forEach(tr => {
         const idDet = parseInt(tr.getAttribute('data-id-detalle') || '0', 10);
         if (idDet <= 0 || st.idsQuitar[idDet]) return;
         const desc = tr.querySelector('.amp-ex-desc')?.value?.trim() || '';
-        const cant = parseFloat(tr.querySelector('.amp-ex-cant')?.value || '1');
-        if (!isNaN(cant) && cant > 0) {
-            productosModificar.push({ id_detalle: idDet, descripcion_ensayo: desc, cantidad: cant });
+        const cantRaw = String(tr.querySelector('.amp-ex-cant')?.value ?? '').trim();
+        const esIlim = esMensAmpSave && cantRaw === '';
+        const cant = esIlim ? 1 : parseFloat(cantRaw || '1');
+        if (esIlim || (!isNaN(cant) && cant > 0)) {
+            productosModificar.push({ id_detalle: idDet, descripcion_ensayo: desc, cantidad: cant, cantidad_ilimitada: esIlim ? 1 : 0 });
         }
     });
     const productosQuitar = Object.keys(st.idsQuitar || {}).map(k => parseInt(k, 10)).filter(n => n > 0);

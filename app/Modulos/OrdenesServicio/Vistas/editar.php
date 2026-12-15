@@ -321,7 +321,7 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
             </div>
 
             <div style="font-size: 12.5px; color: #475569; margin-bottom: 10px;">
-                Desmarca un producto para <strong>desactivarlo</strong> sin borrar su historial (puedes reactivarlo cuando sea necesario).
+                Desmarca un producto para <strong>desactivarlo</strong> sin borrar su historial (puedes reactivarlo cuando sea necesario). Las cantidades y productos se heredan directamente desde la cotización aprobada y no pueden aumentarse ni agregarse desde esta pantalla.
             </div>
             
             <table class="tabla-cycsa" id="tabla-ensayos-edit-os">
@@ -330,7 +330,7 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
                         <th style="width: 82px; text-align: center;">Activo</th>
                         <th style="width: 64px; text-align: center;">Línea</th>
                         <th>Código y Descripción del Producto / Ensayo</th>
-                        <th style="width: 110px; text-align: center;">Cantidad</th>
+                        <th style="width: 150px; text-align: center;">Cantidad</th>
                         <th style="width: 120px; text-align: center;">Estado</th>
                     </tr>
                 </thead>
@@ -351,11 +351,21 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
                                         <span style="background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-left: 8px; border: 1px solid #7dd3fc;"><?= htmlspecialchars($det['norma_astm']) ?></span>
                                     <?php endif; ?>
                                 </td>
-                                <td style="text-align: center; font-weight: 700; color: #0f172a;" class="col-cant-edit-os" data-cant-num="<?= htmlspecialchars(number_format((float)($det['cantidad'] ?? 1), 1), ENT_QUOTES, 'UTF-8') ?>">
-                                    <?php if ($esServicioMensualEditOs || $esMultimes || (!empty($det['es_incluido_anexo_mensual']) && (int)$det['es_incluido_anexo_mensual'] === 1)): ?>
-                                        <span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 19px; font-weight: 700; color: #1F3864; line-height: 1;">&infin;</span>
+                                <?php
+                                    $esMensRowEdit = ($esServicioMensualEditOs || $esMultimes);
+                                    $esIlimRowEdit = function_exists('esDetalleCantidadIlimitada')
+                                        ? esDetalleCantidadIlimitada($det, $esMensRowEdit)
+                                        : ($esMensRowEdit || (!empty($det['es_incluido_anexo_mensual']) && (int)$det['es_incluido_anexo_mensual'] === 1));
+                                    $cantCleanRowEdit = function_exists('formatearCantidadDetalleLimpia')
+                                        ? formatearCantidadDetalleLimpia($det['cantidad'] ?? 1)
+                                        : number_format((float)($det['cantidad'] ?? 1), 1);
+                                    $unidadRowEdit = trim((string)($det['unidad_medida'] ?? '')) ?: 'Unidad';
+                                ?>
+                                <td style="text-align: center; font-weight: 700; color: #0f172a;" class="col-cant-edit-os" data-cant-num="<?= htmlspecialchars($cantCleanRowEdit, ENT_QUOTES, 'UTF-8') ?>" data-cant-ilim="<?= $esIlimRowEdit ? '1' : '0' ?>" data-unidad="<?= htmlspecialchars($unidadRowEdit, ENT_QUOTES, 'UTF-8') ?>">
+                                    <?php if ($esMensRowEdit && $esIlimRowEdit): ?>
+                                        <span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 17px; font-weight: 700; color: #1F3864;">&infin;</span>
                                     <?php else: ?>
-                                        <?= number_format((float)($det['cantidad'] ?? 1), 1) ?>
+                                        <?= htmlspecialchars($cantCleanRowEdit, ENT_QUOTES, 'UTF-8') ?> <span style="font-size: 11.5px; font-weight: 600; color: #475569;"><?= htmlspecialchars($unidadRowEdit, ENT_QUOTES, 'UTF-8') ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td style="text-align: center;" class="col-estado-edit-os">
@@ -374,6 +384,7 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
                     <?php endif; ?>
                 </tbody>
             </table>
+
             <div id="os_edit_prods_feedback" style="display:none; margin-top:10px; font-size:12px; font-weight:600; padding:6px 10px; border-radius:6px;"></div>
         </div>
 
@@ -425,11 +436,17 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
 
     function actualizarSimbolosCantidadEditOS() {
         const esMens = esModalidadMensualEditOS();
-        document.querySelectorAll('#tbody-ensayos-edit-os .col-cant-edit-os').forEach(td => {
-            const cantNum = td.getAttribute('data-cant-num') || '1.0';
-            td.innerHTML = esMens
-                ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 19px; font-weight: 700; color: #1F3864; line-height: 1;">&infin;</span>'
-                : escOsEditHtml(cantNum);
+        document.querySelectorAll('#tbody-ensayos-edit-os tr').forEach(tr => {
+            const td = tr.querySelector('.col-cant-edit-os');
+            if (!td) return;
+            const cantNum = td.getAttribute('data-cant-num') || '1';
+            const esIlim = td.getAttribute('data-cant-ilim') === '1';
+            const unidadTxt = td.getAttribute('data-unidad') || 'Unidad';
+            if (esMens && esIlim) {
+                td.innerHTML = '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 17px; font-weight: 700; color: #1F3864;">&infin;</span>';
+            } else {
+                td.innerHTML = `${escOsEditHtml(cantNum)} <span style="font-size: 11.5px; font-weight: 600; color: #475569;">${escOsEditHtml(unidadTxt)}</span>`;
+            }
         });
     }
 
@@ -446,7 +463,7 @@ $esServicioMensualEditOs = !empty($es_servicio_mensual);
         actualizarSimbolosCantidadEditOS();
     }
 
-    // Gestión de Productos (Activar / Desactivar) en Editar / Aprobar O/S
+    // Gestión de Productos (solo Activar / Desactivar) en Editar / Aprobar O/S
     const OS_EDIT_ES_MENSUAL = <?= $esServicioMensualEditOs ? 'true' : 'false' ?>;
 
     function escOsEditHtml(str) {

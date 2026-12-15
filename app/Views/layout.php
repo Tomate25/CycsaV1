@@ -3,7 +3,82 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
     <title><?= $titulo ?? 'Cycsa ERP' ?></title>
+    <script>
+    (function () {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        var token = meta ? meta.getAttribute('content') : '';
+        if (!token) return;
+        window.CYCSA_CSRF_TOKEN = token;
+
+        function asegurarTokenEnFormulario(form) {
+            if (!form || !form.tagName || form.tagName.toLowerCase() !== 'form') return;
+            var method = (form.getAttribute('method') || 'GET').toUpperCase();
+            if (method !== 'POST') return;
+            var existente = form.querySelector('input[name="csrf_token"]');
+            if (existente) {
+                if (!existente.value) existente.value = token;
+                return;
+            }
+            var inp = document.createElement('input');
+            inp.type = 'hidden';
+            inp.name = 'csrf_token';
+            inp.value = token;
+            form.appendChild(inp);
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('form').forEach(asegurarTokenEnFormulario);
+        });
+        document.addEventListener('submit', function (e) {
+            asegurarTokenEnFormulario(e.target);
+        }, true);
+
+        if (typeof window.fetch === 'function') {
+            var origFetch = window.fetch;
+            window.fetch = function (input, init) {
+                init = init ? Object.assign({}, init) : {};
+                var method = (init.method || (input && input.method) || 'GET').toUpperCase();
+                if (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH') {
+                    var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                    var esMismoOrigen = !urlStr || urlStr.startsWith('/') || urlStr.startsWith(window.location.origin);
+                    if (esMismoOrigen) {
+                        var headers = new Headers(init.headers || (input && input.headers) || {});
+                        if (!headers.has('X-CSRF-TOKEN')) {
+                            headers.set('X-CSRF-TOKEN', token);
+                        }
+                        init.headers = headers;
+                        if (init.body instanceof FormData && !init.body.has('csrf_token')) {
+                            init.body.append('csrf_token', token);
+                        }
+                    }
+                }
+                return origFetch.call(this, input, init);
+            };
+        }
+
+        if (typeof window.XMLHttpRequest === 'function') {
+            var origOpen = XMLHttpRequest.prototype.open;
+            var origSend = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.open = function (method, url) {
+                this.__cycsaMethod = String(method || 'GET').toUpperCase();
+                this.__cycsaUrl = String(url || '');
+                return origOpen.apply(this, arguments);
+            };
+            XMLHttpRequest.prototype.send = function (body) {
+                var m = this.__cycsaMethod || 'GET';
+                if (m === 'POST' || m === 'PUT' || m === 'DELETE' || m === 'PATCH') {
+                    var u = this.__cycsaUrl || '';
+                    if (!u || u.startsWith('/') || u.startsWith(window.location.origin)) {
+                        try { this.setRequestHeader('X-CSRF-TOKEN', token); } catch (e) {}
+                    }
+                }
+                return origSend.apply(this, arguments);
+            };
+        }
+    })();
+    </script>
     
     <link rel="shortcut icon" href="/Cycsa/publico/img/logo.png" type="image/png">
     
@@ -547,14 +622,7 @@
                 </a>
             </li>
             <?php endif; ?>
-            <?php if (tienePermiso('operaciones', 'ver') || tienePermiso('operaciones', 'crear_editar') || tienePermiso('laboratorio', 'ver') || (function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025())): ?>
-            <li>
-                <a href="/Cycsa/publico/captura-tecnica" class="<?= strpos($rutaActual, '/captura-tecnica') !== false ? 'activo' : '' ?>">
-                    <i class="fa-solid fa-pen-to-square"></i>
-                    <span class="menu-texto">Captura Técnica</span>
-                </a>
-            </li>
-            <?php endif; ?>
+            <?php /* Captura Técnica deshabilitada temporalmente: consolidada directamente dentro del módulo Laboratorio */ ?>
             <?php if (tienePermiso('operaciones', 'ver') && !(function_exists('esTecnicoCiegoISO17025') && esTecnicoCiegoISO17025())): ?>
             <li>
                 <a href="/Cycsa/publico/operaciones" class="<?= strpos($rutaActual, '/operaciones') !== false ? 'activo' : '' ?>">
@@ -581,9 +649,15 @@
             <?php endif; ?>
             <?php if (tienePermiso('ventas', 'ver')): ?>
             <li>
-                <a href="/Cycsa/publico/ventas" class="<?= strpos($rutaActual, '/ventas') !== false ? 'activo' : '' ?>">
+                <a href="/Cycsa/publico/ventas" class="<?= ($rutaActual === '/ventas' || strpos($rutaActual, '/ventas/imprimir') !== false) ? 'activo' : '' ?>">
                     <i class="fa-solid fa-cash-register"></i>
                     <span class="menu-texto">Ventas y Facturación</span>
+                </a>
+            </li>
+            <li>
+                <a href="/Cycsa/publico/ventas/notas-cobro" class="<?= strpos($rutaActual, '/ventas/notas-cobro') !== false ? 'activo' : '' ?>">
+                    <i class="fa-solid fa-file-invoice"></i>
+                    <span class="menu-texto">Notas de Cobro</span>
                 </a>
             </li>
             <?php endif; ?>
@@ -592,6 +666,14 @@
                 <a href="/Cycsa/publico/equipos-bodegas" class="<?= strpos($rutaActual, '/equipos-bodegas') !== false ? 'activo' : '' ?>">
                     <i class="fa-solid fa-warehouse"></i>
                     <span class="menu-texto">Bodegas y Traslados</span>
+                </a>
+            </li>
+            <?php endif; ?>
+            <?php if (tienePermiso('hojas_campo', 'ver') || tienePermiso('operaciones', 'ver') || tienePermiso('recepcion', 'ver')): ?>
+            <li>
+                <a href="/Cycsa/publico/hojas-campo" class="<?= strpos($rutaActual, '/hojas-campo') !== false ? 'activo' : '' ?>">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                    <span class="menu-texto">Hojas de Campo</span>
                 </a>
             </li>
             <?php endif; ?>
@@ -613,9 +695,15 @@
             <?php endif; ?>
             <?php if (tienePermiso('contabilidad', 'ver')): ?>
             <li>
-                <a href="/Cycsa/publico/contabilidad/cuentas" class="<?= strpos($rutaActual, '/contabilidad') !== false ? 'activo' : '' ?>">
+                <a href="/Cycsa/publico/contabilidad/cuentas" class="<?= (strpos($rutaActual, '/contabilidad') !== false && strpos($rutaActual, '/contabilidad/cartera') === false) ? 'activo' : '' ?>">
                     <i class="fa-solid fa-calculator"></i>
                     <span class="menu-texto">Contabilidad</span>
+                </a>
+            </li>
+            <li>
+                <a href="/Cycsa/publico/contabilidad/cartera" class="<?= strpos($rutaActual, '/contabilidad/cartera') !== false ? 'activo' : '' ?>">
+                    <i class="fa-solid fa-briefcase"></i>
+                    <span class="menu-texto">Informe de Cartera (C$)</span>
                 </a>
             </li>
             <?php endif; ?>

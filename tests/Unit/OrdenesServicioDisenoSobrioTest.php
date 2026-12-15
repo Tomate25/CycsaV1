@@ -59,11 +59,13 @@ class OrdenesServicioDisenoSobrioTest extends TestCase
         $this->assertStringContainsString('CONTACTOS DEL CLIENTE', $detSrc);
         $this->assertStringContainsString('AUTORIZACIÓN Y RECEPCIÓN', $detSrc);
 
-        // Verificar que editar.php no incluye el bloque de agregar productos del catálogo
+        // Verificar que editar.php NO incluye bloque de agregar productos ni inputs para aumentar cantidades
         $editSrc = (string)file_get_contents($vistas['editar.php']);
-        $this->assertStringNotContainsString('Agregar Más Productos / Ensayos del Catálogo a esta O/S', $editSrc, 'editar.php no debe mostrar el bloque de agregar productos del catálogo');
+        $this->assertStringNotContainsString('Agregar Nuevo Producto / Ensayo a la Orden de Servicio', $editSrc, 'editar.php no debe mostrar el bloque de agregar productos del catálogo');
         $this->assertStringNotContainsString('id="os_edit_select_cat"', $editSrc, 'editar.php no debe incluir el selector de catálogo #os_edit_select_cat');
         $this->assertStringNotContainsString('id="os_edit_filtro_cat"', $editSrc, 'editar.php no debe incluir el buscador de catálogo #os_edit_filtro_cat');
+        $this->assertStringNotContainsString('name="productos_agregar_json"', $editSrc, 'editar.php no debe incluir productos_agregar_json');
+        $this->assertStringNotContainsString('name="ensayos_cantidad[', $editSrc, 'editar.php no debe permitir editar/aumentar cantidades desde la O/S');
         $this->assertStringContainsString('id="tabla-ensayos-edit-os"', $editSrc, 'editar.php debe conservar la tabla de activar/desactivar ensayos existentes');
     }
 }

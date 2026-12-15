@@ -768,16 +768,7 @@
                 </div>
                 <div class="form-group" style="display:flex; flex-direction:column; width:100%;">
                     <label style="font-size:12px; font-weight:700; color:#475569; margin-bottom:4px; white-space:nowrap;">Persona quien tomó la muestra:</label>
-                    <input type="text" name="nombre_persona_toma_muestra" id="hs_persona_toma" list="lista_tecnicos_hs" required class="form-control" style="font-size:13px; height:38px; box-sizing:border-box;" placeholder="Nombre (Ej: Juan / Cliente)">
-                    <datalist id="lista_tecnicos_hs">
-                        <option value="Cliente / Entregada por Cliente"></option>
-                        <?php if (!empty($tecnicos)): ?>
-                            <?php foreach ($tecnicos as $t): ?>
-                                <?php $nomTec = htmlspecialchars($t['nombre'] ?? $t['nombre_tecnico'] ?? ''); ?>
-                                <option value="<?= $nomTec ?>"></option>
-                            <?php endforeach; ?>
-                        <?php endif; ?>
-                    </datalist>
+                    <?php $claseSelectPersonaToma = 'form-control'; $estiloSelectPersonaToma = 'font-size:13px; height:38px; box-sizing:border-box;'; include __DIR__ . '/partials/persona_toma_selector_rtfm13.php'; ?>
                 </div>
                 <div class="form-group" style="display:flex; flex-direction:column; width:100%;">
                     <label style="font-size:12px; font-weight:700; color:#475569; margin-bottom:4px; white-space:nowrap;">1.2 Fecha y hora en que se tomó:</label>
@@ -885,11 +876,11 @@
                         <th style="width:36px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">
                             <input type="checkbox" id="chk_sel_todas_muestras_rtfm13" onchange="toggleSeleccionTodasMuestrasRTFM13(this)" title="Seleccionar todas para asignar en lote" style="cursor:pointer; width:15px; height:15px;">
                         </th>
-                        <th style="width:17%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Identificación Espécimen</th>
-                        <th style="width:27%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Descripción de la Muestra / Elemento</th>
-                        <th style="width:25%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Producto / Ensayo Destino</th>
-                        <th style="width:13%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Plantilla</th>
-                        <th style="width:82px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;" title="Marcar las muestras que llevarán réplica interna (-CR)">Réplica CR</th>
+                        <th style="width:15%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Identificación Espécimen</th>
+                        <th style="width:22%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Descripción de la Muestra / Elemento</th>
+                        <th style="width:27%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Producto / Ensayo Destino</th>
+                        <th style="width:15%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:left;">Plantilla</th>
+                        <th style="width:76px; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;" title="Marcar las muestras que llevarán réplica interna (-CR)">Réplica CR</th>
                         <th style="width:6%; padding:8px; border-bottom:1px solid #e2e8f0; text-align:center;">Acción</th>
                     </tr>
                 </thead>
@@ -1609,9 +1600,13 @@
                             const cond = ens.condiciones_muestra || 'Estándar / Muestra sin alteración';
                             const proc = ens.procedimiento || 'CYCSA-PE-01';
                             const um = ens.unidad_medida || 'Unidad';
-                            const cantHtml = (esMensRefHs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                            const esIlimRefHs = (esMensRefHs || parseInt(ens.es_incluido_anexo_mensual || 0, 10) === 1)
+                                && (ens.cantidad_ilimitada === null || ens.cantidad_ilimitada === undefined || ens.cantidad_ilimitada === '' || parseInt(ens.cantidad_ilimitada, 10) === 1);
+                            const cantNumRefHs = parseFloat(ens.cantidad || 1);
+                            const cantTxtRefHs = Number.isInteger(cantNumRefHs) ? String(cantNumRefHs) : cantNumRefHs.toFixed(2).replace(/\.?0+$/, '');
+                            const cantHtml = esIlimRefHs
                                 ? '<span title="Cantidad ilimitada (Servicio Mensual)" style="font-size:16px; font-weight:700; color:#1F3864;">&infin;</span>'
-                                : parseFloat(ens.cantidad || 1).toFixed(2);
+                                : cantTxtRefHs;
 
                             tr.innerHTML = `
                                 <td style="padding:7px 4px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:#64748b; font-size:11px;">${itemNum}</td>
@@ -1662,8 +1657,12 @@
                 const elProcedencia = document.getElementById('hs_procedencia');
                 if (elProcedencia) elProcedencia.value = hoja.procedencia_punto_muestreo || '';
                 const valToma = hoja.nombre_persona_toma_muestra || '';
-                const elPersonaToma = document.getElementById('hs_persona_toma');
-                if (elPersonaToma) elPersonaToma.value = valToma || '';
+                if (typeof window.seleccionarPersonaTomaRTFM13 === 'function') {
+                    window.seleccionarPersonaTomaRTFM13(valToma);
+                } else {
+                    const elPersonaToma = document.getElementById('hs_persona_toma');
+                    if (elPersonaToma) elPersonaToma.value = valToma || '';
+                }
                 const elFechaToma = document.getElementById('hs_fecha_toma');
                 if (elFechaToma) elFechaToma.value = hoja.fecha_hora_toma_muestra ? hoja.fecha_hora_toma_muestra.replace(' ', 'T') : '';
                 
@@ -1736,6 +1735,10 @@
                 });
                 window.detallesRelacionales = data.detalles_muestras_relacionales || [];
                 window.productosPermitidosActuales = data.productos_permitidos_os || data.productos_permitidos || [];
+                window.hojasCampoDisponiblesRTFM13 = Array.isArray(data.hojas_campo_disponibles) ? data.hojas_campo_disponibles : [];
+                if (typeof window.poblarSelectorLoteHojaCampoRTFM13 === 'function') {
+                    window.poblarSelectorLoteHojaCampoRTFM13();
+                }
 
                 if (typeof renderizarAcreditacionProductosHS === 'function') {
                     renderizarAcreditacionProductosHS(window.ensayosDisponiblesOS, hoja || {});
@@ -1777,7 +1780,7 @@
                     window.detallesRelacionales.forEach(det => {
                         const nom = det.codigo_muestra || '';
                         const tipo = nom.startsWith('MS-') ? 'MS' : (nom.startsWith('MC-') ? 'MC' : prefijoMuestraActual);
-                        agregarFilaMuestraModal(tipo, nom, det.descripcion_ubicacion || '', det.observacion_edad || '', det.ensayo_id, det.plantilla_id, det.seleccion_manual, det.motivo_cambio, det.bloqueado_recepcion, parseInt(det.id_detalle_cotizacion || hoja.id_detalle_cotizacion || 0, 10) || 0);
+                        agregarFilaMuestraModal(tipo, nom, det.descripcion_ubicacion || '', det.observacion_edad || '', det.ensayo_id, det.plantilla_id, det.seleccion_manual, det.motivo_cambio, det.bloqueado_recepcion, parseInt(det.id_detalle_cotizacion || hoja.id_detalle_cotizacion || 0, 10) || 0, det);
                     });
                 } else if (Array.isArray(muestras) && muestras.length > 0) {
                     muestras.forEach(m => {
@@ -1834,7 +1837,7 @@
         if (!tbody) return;
         tbody.innerHTML = `
             <tr id="fila-sin-muestras">
-                <td colspan="7" style="text-align:center; padding:32px 16px; color:#64748b; background:#f8fafc; border-radius:6px;">
+                <td colspan="8" style="text-align:center; padding:32px 16px; color:#64748b; background:#f8fafc; border-radius:6px;">
                     <div style="font-size:26px; color:#94a3b8; margin-bottom:6px;"><i class="fa-solid fa-vial-circle-check"></i></div>
                     <div style="font-size:13px; font-weight:700; color:#334155;">No hay muestras registradas en esta hoja</div>
                     <div style="font-size:11.5px; color:#64748b; margin-top:3px;">Use el panel superior <strong>"Distribución de Muestras por Producto"</strong> para generar y repartir en lote, o haga clic en <strong>"+ Agregar Muestra"</strong>.</div>
@@ -1843,7 +1846,7 @@
         `;
     }
 
-    function agregarFilaMuestraModal(tipo = null, nombre = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, idDetalleCot = 0) {
+    function agregarFilaMuestraModal(tipo = null, nombre = '', desc = '', info = '', ensayoId = null, plantillaId = null, seleccionManual = 0, motivoCambio = '', bloqueado = 0, idDetalleCot = 0, hojaCampoInfo = null) {
         const tbody = document.getElementById('hs-tbody-muestras');
         if (!tbody) return;
 

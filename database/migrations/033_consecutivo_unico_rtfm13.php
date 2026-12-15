@@ -11,7 +11,41 @@
 require_once dirname(__DIR__, 2) . '/app/Core/Conexion.php';
 
 if (!function_exists('ejecutarMigracion033')) {
-    function ejecutarMigracion033(PDO $db): void {
+    /**
+     * Protege la trazabilidad ISO/IEC 17025: NO renumera retroactivamente registros históricos
+     * de `hojas_solicitud.numero_registro` (desactivado por BAS-02).
+     * Únicamente asegura la restricción UNIQUE sobre `numero_registro` si no hay duplicados.
+     */
+    function ejecutarMigracion033(PDO $db, bool $permitirRenumeracionRetroactiva = false): void {
+        try {
+            $stmtTab = $db->query("SHOW TABLES LIKE 'hojas_solicitud'");
+            if (!$stmtTab || !$stmtTab->fetch(PDO::FETCH_NUM)) {
+                return;
+            }
+            $stmtIdx = $db->query("SHOW INDEX FROM `hojas_solicitud` WHERE Key_name = 'uq_hojas_solicitud_numero_registro'");
+            if (!$stmtIdx || !$stmtIdx->fetch(PDO::FETCH_ASSOC)) {
+                $dups = (int)$db->query("
+                    SELECT COUNT(*) FROM (
+                        SELECT numero_registro
+                        FROM hojas_solicitud
+                        WHERE numero_registro IS NOT NULL AND TRIM(numero_registro) <> ''
+                        GROUP BY numero_registro
+                        HAVING COUNT(*) > 1
+                    ) t
+                ")->fetchColumn();
+                if ($dups === 0) {
+                    $db->exec("ALTER TABLE `hojas_solicitud` ADD UNIQUE INDEX `uq_hojas_solicitud_numero_registro` (`numero_registro`)");
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Migracion 033 (unique numero_registro): ' . $e->getMessage());
+        }
+
+        // Renumeración retroactiva desactivada por defecto para preservar trazabilidad ISO/IEC 17025
+        if (!$permitirRenumeracionRetroactiva) {
+            return;
+        }
+
         $filas = $db->query("SELECT id, numero_registro FROM hojas_solicitud ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         if (empty($filas)) {
             return;
@@ -43,22 +77,26 @@ if (!function_exists('ejecutarMigracion033')) {
             $db->beginTransaction();
         }
         try {
-            $consecutivo = 1;
+            // Dos pasadas para respetar uq_hojas_solicitud_numero_registro sin colisiones intermedias
             $stmtUpd = $db->prepare("UPDATE hojas_solicitud SET numero_registro = :num WHERE id = :id");
+            $plan = [];
+            $consecutivo = 1;
             foreach ($filas as $f) {
                 $numActual = trim((string)($f['numero_registro'] ?? ''));
-                // Preservar etiquetas no numéricas explícitas (p. ej. códigos manuales alfanuméricos de prueba)
                 if ($numActual !== '' && !preg_match('/^\d+(?:-\d+)?$/', $numActual)) {
                     continue;
                 }
                 $nuevo = str_pad((string)$consecutivo, 2, '0', STR_PAD_LEFT);
                 if ($numActual !== $nuevo) {
-                    $stmtUpd->execute([
-                        'num' => $nuevo,
-                        'id' => (int)$f['id'],
-                    ]);
+                    $plan[] = ['id' => (int)$f['id'], 'nuevo' => $nuevo];
                 }
                 $consecutivo++;
+            }
+            foreach ($plan as $p) {
+                $stmtUpd->execute(['num' => '__MIG033_' . $p['id'], 'id' => $p['id']]);
+            }
+            foreach ($plan as $p) {
+                $stmtUpd->execute(['num' => $p['nuevo'], 'id' => $p['id']]);
             }
             if ($transaccionPropia && $db->inTransaction()) {
                 $db->commit();

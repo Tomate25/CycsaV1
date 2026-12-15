@@ -6,7 +6,7 @@ $listaVersiones = $listaVersiones ?? [];
 $infoVersionImpresion = $infoVersionImpresion ?? ['version' => 1, 'es_actual' => true, 'motivo' => '', 'fecha' => '', 'usuario' => ''];
 $versionActual = $versionActual ?? 1;
 $columnas = !empty($schemaInfo['columns']) ? $schemaInfo['columns'] : ($columnas ?? []);
-if (empty($columnas) || count($columnas) <= 6) {
+if (empty($schemaInfo['columns']) && (empty($columnas) || count($columnas) <= 6)) {
     $descLower = mb_strtolower(($detalle['descripcion_ensayo'] ?? '') . ' ' . $archivoMd, 'UTF-8');
     if (strpos($descLower, 'concreto') !== false || strpos($descLower, 'cilindro') !== false || strpos($descLower, 'compresi') !== false) {
         $columnas = [
@@ -122,13 +122,9 @@ $notaAditivos = trim((string)($metadatos['nota_aditivos'] ?? ''));
 $ubicacionAditivos = class_exists(\Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::class)
     ? \Cycsa\Modulos\Operaciones\Servicios\ConfigCalculoLabServicio::obtener('informe_ubicacion_aditivos', 'pie')
     : 'pie';
-$columnasAsteriscoNormPrint = [];
-foreach (($metadatos['columnas_asterisco'] ?? []) as $caP) {
-    $nCaP = normalizarTextoClavePHP((string)$caP);
-    if ($nCaP !== '') {
-        $columnasAsteriscoNormPrint[$nCaP] = true;
-    }
-}
+$mapaAsteriscosPrint = function_exists('resolverMapaAsteriscosColumnas')
+    ? resolverMapaAsteriscosColumnas($metadatos)
+    : ['mapa' => [], 'mapa_raw' => [], 'legacy' => []];
 $tieneAsteriscoSimplePrint = false;
 
 $codigoFormatoOficial = $metadatos['codigo_formato'];
@@ -285,74 +281,70 @@ if (!empty($codigoInformePersonalizado)) {
             box-sizing: border-box;
         }
 
-        /* 1. ZONA SUPERIOR: Encabezado institucional — Acreditado (con PJLA der.) vs No Acreditado (clásico sin logo) */
+        /* 1. ZONA SUPERIOR: Encabezado institucional UNIFICADO (misma estructura oficial para acreditados y no acreditados; sello PJLA en esquina der. solo cuando es acreditado) */
         <?php $esFormatoAcreditadoPrint = (!$sinLogoAcreditacion && !empty($metadatos['logo_acreditacion'])); ?>
         .zona-cabecera {
             position: absolute;
-            top: 3mm;
-            left: <?= $sinLogo ? '8mm' : ($esFormatoAcreditadoPrint ? '46mm' : '47mm') ?>;
-            right: <?= $esFormatoAcreditadoPrint ? '48mm' : '8mm' ?>;
-            height: 21mm;
+            top: <?= $sinLogo ? '6mm' : '12mm' ?>;
+            left: <?= $sinLogo ? '9mm' : '46mm' ?>;
+            right: <?= $sinLogo ? '9mm' : '46mm' ?>;
+            height: <?= $sinLogo ? '22mm' : '26mm' ?>;
             display: flex;
-            justify-content: <?= $esFormatoAcreditadoPrint ? 'center' : 'space-between' ?>;
+            justify-content: center;
             align-items: center;
             box-sizing: border-box;
+        }
+
+        .linea-azul-superior {
+            position: absolute;
+            top: <?= $sinLogo ? '30.5mm' : ($esVertical ? '41.2mm' : '40.5mm') ?>;
+            left: <?= $esVertical ? '7.2mm' : '9mm' ?>;
+            right: <?= $esVertical ? '7.2mm' : '9.5mm' ?>;
+            height: <?= $esVertical ? '1.65mm' : '1.8mm' ?>;
+            background-color: <?= $esVertical ? '#243f84' : '#263f81' ?> !important;
+            z-index: 5;
         }
 
         .titulo-central {
             text-align: center;
             flex-grow: 1;
-            padding: 0 10px;
+            padding: 0 8px;
         }
 
         .titulo-empresa {
-            font-size: 14px;
+            font-size: 13.5px;
             font-weight: bold;
             color: #000000;
-            letter-spacing: 0.5px;
-            margin: 0 0 3px 0;
+            letter-spacing: 0.4px;
+            margin: 0 0 2px 0;
             text-transform: uppercase;
+            font-family: Arial, Helvetica, sans-serif;
         }
 
-        .subtitulo-doc {
-            font-size: 11px;
-            font-weight: bold;
-            color: #333333;
-            margin: 0;
-            text-transform: uppercase;
-        }
-
-        .insignia-codigo-doc {
-            text-align: right;
-            min-width: 48mm;
-        }
-
-        .badge-doc-oficial {
-            background: transparent;
+        .codigo-informe-consecutivo {
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 12px;
+            font-weight: 600;
             color: #000000;
-            border: 1.5px solid #000000;
-            font-weight: bold;
-            font-size: 11px;
-            padding: 3px 8px;
-            border-radius: 2px;
-            display: inline-block;
-            font-family: monospace;
+            letter-spacing: 0.3px;
+            margin-top: 2px;
         }
 
-        .version-doc {
+        .codigo-formato-sub {
+            font-family: Arial, Helvetica, sans-serif;
             font-size: 8.5px;
-            color: #333333;
-            font-weight: bold;
-            margin-top: 3px;
+            font-weight: normal;
+            color: #000000;
+            margin-top: 2px;
         }
 
-        /* 2. ZONA DE CONTENIDO: Aprovecha toda la hoja desde 24-25mm arriba hasta la zona de firmas */
+        /* 2. ZONA DE CONTENIDO: Ubicada limpiamente debajo de la línea azul superior hasta la zona de firmas */
         .zona-cuerpo {
             position: absolute;
-            top: <?= $sinLogo ? '24mm' : '25mm' ?>;
-            left: 8mm;
-            right: 8mm;
-            bottom: <?= $esVertical ? '48mm' : '47mm' ?>;
+            top: <?= $sinLogo ? '35mm' : ($esVertical ? '45.5mm' : '45mm') ?>;
+            left: <?= $esVertical ? '7.2mm' : '9mm' ?>;
+            right: <?= $esVertical ? '7.2mm' : '9.5mm' ?>;
+            bottom: <?= $esVertical ? '45mm' : '43mm' ?>;
             display: flex;
             flex-direction: column;
             justify-content: flex-start;
@@ -360,12 +352,12 @@ if (!empty($codigoInformePersonalizado)) {
             background: transparent;
         }
 
-        /* 3. ZONA DE FIRMAS AL PIE DE LA HOJA (RESPETANDO EL ESPACIO ARRIBA DE LA BARRA DEL MEMBRETE) */
+        /* 3. ZONA DE FIRMAS AL PIE DE LA HOJA (ARRIBA DE LA BARRA AZUL INFERIOR DEL MEMBRETE) */
         .zona-firmas-pie {
             position: absolute;
-            bottom: 31mm;
-            left: 8mm;
-            right: 8mm;
+            bottom: <?= $esVertical ? '29mm' : '29.5mm' ?>;
+            left: <?= $esVertical ? '7.2mm' : '9mm' ?>;
+            right: <?= $esVertical ? '7.2mm' : '9.5mm' ?>;
             box-sizing: border-box;
             background: transparent;
         }
@@ -383,12 +375,12 @@ if (!empty($codigoInformePersonalizado)) {
 
         /* Metadata del Informe de Ensayo Oficial (Captura 144015) */
         .tabla-metadatos-informe {
-            width: <?= $sinLogo ? '100%' : 'calc(100% - 38mm)' ?>;
-            margin-left: <?= $sinLogo ? '0' : '38mm' ?>;
+            width: 100%;
+            margin-left: 0;
             border-collapse: collapse;
             font-size: 8.2px;
             background: transparent;
-            margin-bottom: 5px;
+            margin-bottom: 8px;
         }
 
         .tabla-metadatos-informe td {
@@ -445,9 +437,17 @@ if (!empty($codigoInformePersonalizado)) {
             display: block;
             font-size: 6.8px;
             font-weight: normal;
-            color: #555555;
+            color: #000000;
             margin-top: 1px;
-            font-family: monospace;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        .tabla-matriz-print tr.tr-metodos-normativos th.metodo-sub {
+            font-size: <?= count($columnas) >= 12 ? '6.8px' : '7.5px' ?>;
+            font-weight: normal;
+            color: #000000;
+            font-family: Arial, Helvetica, sans-serif;
+            padding: 3px 2px;
         }
 
         .tabla-matriz-print td {
@@ -491,9 +491,9 @@ if (!empty($codigoInformePersonalizado)) {
 
         .disclaimer-formato {
             text-align: justify;
-            font-style: italic;
-            color: #222222;
-            margin-bottom: 2px;
+            font-style: normal;
+            color: #000000;
+            margin-bottom: 3px;
         }
 
         .notas-formato {
@@ -560,20 +560,20 @@ if (!empty($codigoInformePersonalizado)) {
         }
 
         .linea-firma {
-            border-top: 1px solid #000000;
+            border-top: none;
             padding-top: 2px;
         }
 
         .firma-nombre {
             font-weight: bold;
             color: #000000;
-            font-size: 8px;
+            font-size: 8.5px;
         }
 
         .firma-cargo {
-            color: #444444;
-            font-size: 7px;
-            text-transform: uppercase;
+            color: #000000;
+            font-size: 7.5px;
+            text-transform: none;
             margin-top: 1px;
         }
 
@@ -612,8 +612,10 @@ if (!empty($codigoInformePersonalizado)) {
     $tieneAsteriscoSimplePrint = false;
     foreach ($columnas as $colPre) {
         $colLabelPre = (stripos($colPre, 'P.V.S') !== false || stripos($colPre, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $colPre) : $colPre;
-        $colNormPre = normalizarTextoClavePHP($colLabelPre);
-        if (isset($columnasAsteriscoNormPrint[$colNormPre]) || (str_starts_with(trim($colLabelPre), '*') && !str_starts_with(trim($colLabelPre), '**'))) {
+        $marcaInfoPre = function_exists('obtenerMarcaAsteriscoColumna')
+            ? obtenerMarcaAsteriscoColumna($colLabelPre, $mapaAsteriscosPrint)
+            : ['marca' => '', 'estilo' => 'none'];
+        if ($marcaInfoPre['marca'] === '*' || (str_starts_with(trim($colLabelPre), '*') && !str_starts_with(trim($colLabelPre), '**'))) {
             $tieneAsteriscoSimplePrint = true;
             break;
         }
@@ -648,11 +650,21 @@ if (!empty($codigoInformePersonalizado)) {
             $notasOficiales[] = $metadatos['nota_equipo_densimetro'];
         }
     }
-    if ($tieneAsteriscoSimplePrint) {
-        $notasOficiales[] = '* Los resultados de ensayos marcados con * se basan en actividades de ensayo fuera del alcance de acreditación.';
+    $yaTieneNotaAsteriscoPrint = false;
+    $yaTieneNotaGraficaPrint = false;
+    foreach ($notasOficiales as $nExPrint) {
+        if (stripos((string)$nExPrint, 'fuera del alcance de acreditación') !== false || stripos((string)$nExPrint, 'marcados con *') !== false) {
+            $yaTieneNotaAsteriscoPrint = true;
+        }
+        if (stripos((string)$nExPrint, 'gráfica de comparación') !== false) {
+            $yaTieneNotaGraficaPrint = true;
+        }
+    }
+    if (($esFormatoAcreditadoPrint || $tieneAsteriscoSimplePrint) && !$yaTieneNotaAsteriscoPrint) {
+        $notasOficiales[] = 'Nota: Los resultados de ensayo marcados con * se basan en actividades de ensayo fuera del alcance de acreditación';
     }
     $esGranulometriaPrint = (stripos($archivoMd . ' ' . $ensayoTituloOficial, 'granulometr') !== false);
-    if ($esGranulometriaPrint) {
+    if ($esGranulometriaPrint && !$yaTieneNotaGraficaPrint) {
         $notasOficiales[] = 'Nota: La gráfica de comparación incluida no constituye una declaración de conformidad. El laboratorio no aplica regla de decisión ni emite declaraciones de conformidad en este informe.';
     }
     if (!empty($metadatos['es_laboratorio_externo'])) {
@@ -680,8 +692,8 @@ if (!empty($codigoInformePersonalizado)) {
         'Humedad Sitio (% P/P)' => 'ASTM D6938 / D2216',
         'Compactación ((%) (P/P))' => 'ASTM D6938-23',
         'Compactación (% P/P)' => 'ASTM D6938-23',
-        'Espesor (cm)' => 'In Situ',
-        'Profundidad (cm)' => 'In Situ',
+        'Espesor (cm)' => '',
+        'Profundidad (cm)' => '',
         'Área (in²)' => 'ASTM C39/C39M-26',
         'Área (cm²)' => 'ASTM C39/C39M-26',
         'Reven. (in)' => 'ASTM C143/C143M-26b',
@@ -689,7 +701,7 @@ if (!empty($codigoInformePersonalizado)) {
         'Temp. (°C)' => 'ASTM C1064/C1064M-23',
         'Carga (lb)' => 'ASTM C39/C39M-26',
         'Carga (kg)' => 'ASTM C39/C39M-26',
-        'Peso Volumétrico (kg/m³)' => 'ASTM C29/C29M-23',
+        'Peso Volumétrico (kg/m³)' => 'ASTM C39/C39M-26',
         'Diseño de concreto (lb/in²)' => '',
         'R. Compresión (lb/in²)' => 'ASTM C39/C39M-26',
         'R. Compresión (kg/cm²)' => 'ASTM C39/C39M-26',
@@ -705,6 +717,13 @@ if (!empty($codigoInformePersonalizado)) {
     $hasSampleCols = count($columnas) >= 2 && (stripos($columnas[0], 'código') !== false || stripos($columnas[0], 'codigo') !== false || stripos($columnas[0], 'lab') !== false);
     $startColIdx = $hasSampleCols ? 2 : 1;
     $spanMetodo = $hasSampleCols ? 2 : 1;
+    $tieneColumnaMetodoIntegrada = false;
+    foreach ($columnas as $colCheckM) {
+        if (stripos(normalizarTextoClavePHP((string)$colCheckM), 'metododeensayo') !== false) {
+            $tieneColumnaMetodoIntegrada = true;
+            break;
+        }
+    }
 
     $detalleParaFirmas = $detalle;
     if (!empty($revisadoPorNombre) && empty($detalleParaFirmas['revisado_nombre'])) {
@@ -826,74 +845,45 @@ if (!empty($codigoInformePersonalizado)) {
     <div class="pagina-hoja <?= $esUltimaPrint ? 'es-ultima-hoja' : '' ?>" data-pagina="<?= $numPagPrint ?>">
         
         <?php if ($esFormatoAcreditadoPrint): ?>
-            <!-- Sello / Logotipo Oficial de Acreditación PJLA #134013 (esquina superior derecha según los 11 formatos acreditados) -->
-            <div class="logo-acreditacion-print" style="position: absolute; top: 3mm; right: 12mm; height: 22mm; width: 34mm; display: flex; align-items: center; justify-content: flex-end; z-index: 10;">
-                <img src="<?= htmlspecialchars($metadatos['logo_acreditacion']) ?>" alt="PJLA Testing Accreditation # 134013" style="max-height: 21mm; max-width: 34mm; object-fit: contain;">
-            </div>
-
-            <!-- 1. ZONA SUPERIOR: Encabezado Oficial Formato Acreditado (PJLA #134013) -->
-            <div class="zona-cabecera">
-                <div class="titulo-central">
-                    <h1 class="titulo-empresa" style="font-size: 15px; font-weight: 800; letter-spacing: 0.5px; margin: 0; color: #000000;"><?= htmlspecialchars($tituloInforme) ?></h1>
-                    <div class="codigo-informe-consecutivo" style="font-family: Arial, Helvetica, sans-serif; font-size: 12.5px; font-weight: 700; color: #000000; letter-spacing: 0.4px; margin-top: 2px;">
-                        <?= htmlspecialchars($codigoInformeConsecutivo) ?>
-                    </div>
-                    <div style="font-family: Arial, Helvetica, sans-serif; font-size: 9px; font-weight: 600; color: #1f2937; margin-top: 2px;">
-                        <?= htmlspecialchars($codigoFormatoOficial) ?>
-                        <?php if (empty($infoVersionImpresion['es_actual'])): ?>
-                            · <span style="color: #b91c1c;">Rev. <?= sprintf("%02d", $infoVersionImpresion['version'] ?? 1) ?> (Histórica)</span>
-                        <?php endif; ?>
-                    </div>
-                    <?php if (!empty($sha256Informe)): ?>
-                        <div style="font-family: 'Consolas', monospace; font-size: 7.5px; color: #475569; margin-top: 1px;">
-                            <i class="fa-solid fa-shield-halved" style="color: #103487;"></i> SHA-256: <?= htmlspecialchars($sha256Informe) ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if (!empty($estadoInforme) && $estadoInforme !== 'aprobado'): ?>
-                        <div style="font-size: 8px; font-weight: bold; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
-                            ESTADO: <?= strtoupper(htmlspecialchars($estadoInforme)) ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if (!empty($sustituyeA)): ?>
-                        <div style="font-size: 8.5px; font-weight: bold; color: #b91c1c; background: #fee2e2; border: 1px solid #f87171; padding: 2px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
-                            <i class="fa-solid fa-triangle-exclamation"></i> SUSTITUYE AL INFORME: <?= htmlspecialchars($sustituyeA) ?> (Motivo: <?= htmlspecialchars($motivoReemision) ?>)
-                        </div>
-                    <?php endif; ?>
-                </div>
-            </div>
-        <?php else: ?>
-            <!-- 1. ZONA SUPERIOR: Encabezado Clásico Anterior (No Acreditado — sin sello PJLA) -->
-            <div class="zona-cabecera">
-                <div class="titulo-central">
-                    <h1 class="titulo-empresa" style="font-size: 16px; font-weight: 800; letter-spacing: 0.6px; margin: 0; color: #000000;"><?= htmlspecialchars($tituloInforme) ?></h1>
-                    <div class="codigo-informe-consecutivo" style="font-family: 'Consolas', monospace; font-size: 13px; font-weight: 800; color: #103487; letter-spacing: 0.5px; margin-top: 2px;">
-                        <?= htmlspecialchars($codigoInformeConsecutivo) ?>
-                    </div>
-                    <?php if (!empty($sha256Informe)): ?>
-                        <div style="font-family: 'Consolas', monospace; font-size: 7.5px; color: #475569; margin-top: 1px;">
-                            <i class="fa-solid fa-shield-halved" style="color: #103487;"></i> SHA-256: <?= htmlspecialchars($sha256Informe) ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if (!empty($estadoInforme) && $estadoInforme !== 'aprobado'): ?>
-                        <div style="font-size: 8px; font-weight: bold; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
-                            ESTADO: <?= strtoupper(htmlspecialchars($estadoInforme)) ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if (!empty($sustituyeA)): ?>
-                        <div style="font-size: 8.5px; font-weight: bold; color: #b91c1c; background: #fee2e2; border: 1px solid #f87171; padding: 2px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
-                            <i class="fa-solid fa-triangle-exclamation"></i> SUSTITUYE AL INFORME: <?= htmlspecialchars($sustituyeA) ?> (Motivo: <?= htmlspecialchars($motivoReemision) ?>)
-                        </div>
-                    <?php endif; ?>
-                </div>
-                <div class="insignia-codigo-doc">
-                    <div class="badge-doc-oficial"><?= htmlspecialchars($codigoFormatoOficial) ?></div>
-                    <div class="version-doc">ISO/IEC 17025:2017</div>
-                    <?php if (empty($infoVersionImpresion['es_actual'])): ?>
-                        <div style="font-size: 8px; font-weight: bold; color: #b91c1c; margin-top: 2px;">Rev. <?= sprintf("%02d", $infoVersionImpresion['version'] ?? 1) ?> (Histórica)</div>
-                    <?php endif; ?>
-                </div>
+            <!-- Sello / Logotipo Oficial de Acreditación PJLA #134013 (esquina superior derecha sobre la línea azul superior) -->
+            <div class="logo-acreditacion-print" style="position: absolute; top: 5.5mm; right: <?= $esVertical ? '7.5mm' : '9.5mm' ?>; height: 32mm; width: 38mm; display: flex; align-items: center; justify-content: flex-end; z-index: 10;">
+                <img src="<?= htmlspecialchars($metadatos['logo_acreditacion']) ?>" alt="PJLA Testing Accreditation # 134013" style="max-height: 31mm; max-width: 37mm; object-fit: contain;">
             </div>
         <?php endif; ?>
+
+        <!-- 1. ZONA SUPERIOR: Encabezado Oficial Unificado (idéntico para acreditados y no acreditados; el sello PJLA aparece arriba a la derecha solo cuando está acreditado) -->
+        <div class="zona-cabecera">
+            <div class="titulo-central">
+                <h1 class="titulo-empresa"><?= htmlspecialchars($tituloInforme) ?></h1>
+                <div class="codigo-informe-consecutivo">
+                    <?= htmlspecialchars($codigoInformeConsecutivo) ?>
+                </div>
+                <div class="codigo-formato-sub">
+                    <?= htmlspecialchars($codigoFormatoOficial) ?>
+                    <?php if (empty($infoVersionImpresion['es_actual'])): ?>
+                        · <span style="color: #b91c1c;">Rev. <?= sprintf("%02d", $infoVersionImpresion['version'] ?? 1) ?> (Histórica)</span>
+                    <?php endif; ?>
+                </div>
+                <?php if (!empty($sha256Informe)): ?>
+                    <div style="font-family: 'Consolas', monospace; font-size: 7.5px; color: #475569; margin-top: 1px;">
+                        <i class="fa-solid fa-shield-halved" style="color: #103487;"></i> SHA-256: <?= htmlspecialchars($sha256Informe) ?>
+                    </div>
+                <?php endif; ?>
+                <?php if (!empty($estadoInforme) && $estadoInforme !== 'aprobado'): ?>
+                    <div style="font-size: 8px; font-weight: bold; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
+                        ESTADO: <?= strtoupper(htmlspecialchars($estadoInforme)) ?>
+                    </div>
+                <?php endif; ?>
+                <?php if (!empty($sustituyeA)): ?>
+                    <div style="font-size: 8.5px; font-weight: bold; color: #b91c1c; background: #fee2e2; border: 1px solid #f87171; padding: 2px 6px; margin-top: 2px; border-radius: 3px; display: inline-block;">
+                        <i class="fa-solid fa-triangle-exclamation"></i> SUSTITUYE AL INFORME: <?= htmlspecialchars($sustituyeA) ?> (Motivo: <?= htmlspecialchars($motivoReemision) ?>)
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <!-- LÍNEA AZUL SUPERIOR OFICIAL CYCSA (alineada exactamente con la barra azul inferior del membrete) -->
+        <div class="linea-azul-superior"></div>
 
         <!-- 2. ZONA DE CUERPO: Aprovecha la hoja desde arriba hasta el pie de página -->
         <div class="zona-cuerpo" <?= !$esUltimaPrint ? 'style="bottom: 31mm;"' : '' ?>>
@@ -950,7 +940,7 @@ if (!empty($codigoInformePersonalizado)) {
                     </tr>
                     <tr>
                         <td class="lbl-informe">Método de muestreo:</td>
-                        <td class="val-informe" style="font-weight: bold; font-family: monospace;"><?= htmlspecialchars($metodoMuestreo) ?></td>
+                        <td class="val-informe"><?= htmlspecialchars($metodoMuestreo) ?></td>
                     </tr>
                     <?php if ($notaAditivos !== '' && ($ubicacionAditivos === 'cabecera' || $ubicacionAditivos === 'ambos')): ?>
                     <tr>
@@ -977,30 +967,30 @@ if (!empty($codigoInformePersonalizado)) {
                 </table>
                 <?php endif; ?>
 
-                <!-- TABLA DE RESULTADOS DE MATRIZ TÉCNICA (SENCILLA) -->
+                <!-- TABLA DE RESULTADOS DE MATRIZ TÉCNICA (FORMATO OFICIAL SIN COLUMNA EXTRA #) -->
                 <div class="contenedor-tabla-matriz">
                     <table class="tabla-matriz-print">
                         <thead>
+                            <?php if (!$tieneColumnaMetodoIntegrada): ?>
                             <tr class="tr-metodos-normativos">
-                                <th rowspan="2" style="width: 22px; text-align: center; vertical-align: middle; background: transparent;">#</th>
                                 <th colspan="<?= $spanMetodo ?>" class="th-metodo-ensayo" style="text-align: center; vertical-align: middle; font-weight: bold; background: transparent;">Método de ensayo</th>
                                 <?php for ($ci = $startColIdx; $ci < count($columnas); $ci++): 
                                     $col = $columnas[$ci];
                                     $colLabel = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
                                     $metodo = $colMethods[$col] ?? ($colMethods[$colLabel] ?? '');
                                 ?>
-                                    <th class="th-metodo-item metodo-sub" style="text-align: center; vertical-align: middle; font-weight: bold; background: transparent;">
+                                    <th class="th-metodo-item metodo-sub" style="text-align: center; vertical-align: middle; background: transparent;">
                                         <?= htmlspecialchars($metodo) ?>
                                     </th>
                                 <?php endfor; ?>
                             </tr>
+                            <?php endif; ?>
                             <tr class="tr-columnas-nombres">
                                 <?php foreach ($columnas as $col): 
-                                    $colLabel = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
-                                    $colNormP = normalizarTextoClavePHP($colLabel);
-                                    if (isset($columnasAsteriscoNormPrint[$colNormP]) && !str_contains($colLabel, '*')) {
-                                        $colLabel .= ' *';
-                                    }
+                                    $colLabelBase = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
+                                    $colLabel = function_exists('formatearEncabezadoConAsterisco')
+                                        ? formatearEncabezadoConAsterisco($colLabelBase, $mapaAsteriscosPrint)
+                                        : $colLabelBase;
                                 ?>
                                     <th style="text-align: center; vertical-align: middle; font-weight: bold; background: transparent;">
                                         <?= htmlspecialchars($colLabel) ?>
@@ -1011,17 +1001,18 @@ if (!empty($codigoInformePersonalizado)) {
                         <tbody>
                             <?php if (!empty($filasPagPrint)): ?>
                                 <?php 
-                                $numFila = $offsetInicioPrint;
                                 foreach ($filasPagPrint as $fila): 
-                                    $numFila++;
                                 ?>
                                     <tr>
-                                        <td style="font-weight: bold;"><?= $numFila ?></td>
                                         <?php foreach ($columnas as $col): 
                                             $val = is_array($fila) ? buscarValorEnFilaPHP($fila, $col, $schemaInfo['column_aliases'][$col] ?? null) : '';
                                             $isCode = ($col === 'Código laboratorio' || $col === 'Codigo Lab');
                                             if ($isCode && $versionActualNum > 1 && trim((string)$val) !== '' && function_exists('formatearCodigoMuestraVersionado')) {
                                                 $val = formatearCodigoMuestraVersionado((string)$val, $versionActualNum);
+                                            }
+                                            $colLabelCell = (stripos($col, 'P.V.S') !== false || stripos($col, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', $col) : $col;
+                                            if (function_exists('formatearValorCeldaConAsterisco')) {
+                                                $val = formatearValorCeldaConAsterisco((string)$val, $colLabelCell, $mapaAsteriscosPrint);
                                             }
                                             $isNum = is_numeric(str_replace(['%', ',', ' ', '*'], '', (string)$val)) && !empty($val);
                                         ?>
@@ -1034,7 +1025,6 @@ if (!empty($codigoInformePersonalizado)) {
                             <?php else: ?>
                                 <?php for ($k = 1; $k <= 4; $k++): ?>
                                     <tr>
-                                        <td><?= $k ?></td>
                                         <?php foreach ($columnas as $col): ?>
                                             <td>&mdash;</td>
                                         <?php endforeach; ?>
@@ -1052,8 +1042,17 @@ if (!empty($codigoInformePersonalizado)) {
                         </div>
                         <?php if (!empty($notasOficiales)): ?>
                             <div class="notas-formato">
-                                <?php foreach ($notasOficiales as $nota): ?>
-                                    <div class="nota-item"><?= htmlspecialchars($nota) ?></div>
+                                <?php foreach ($notasOficiales as $nota):
+                                    $notaStr = (string)$nota;
+                                    $esNotaAcredAst = (stripos($notaStr, 'fuera del alcance de acreditación') !== false && stripos($notaStr, 'marcados con *') !== false);
+                                ?>
+                                    <div class="nota-item">
+                                        <?php if ($esNotaAcredAst): ?>
+                                            Nota: <strong><?= htmlspecialchars(preg_replace('/^\s*(?:Nota\s*:\s*|\*\s*)/iu', '', $notaStr)) ?></strong>
+                                        <?php else: ?>
+                                            <?= htmlspecialchars($notaStr) ?>
+                                        <?php endif; ?>
+                                    </div>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -1101,7 +1100,7 @@ if (!empty($codigoInformePersonalizado)) {
         <?php endif; ?>
 
         <!-- Paginación Oficial -->
-        <div style="position: absolute; bottom: 6mm; right: 14mm; font-size: 8px; color: #64748b;">
+        <div style="position: absolute; bottom: <?= $esVertical ? '12.5mm' : '13mm' ?>; right: <?= $esVertical ? '7.5mm' : '9.5mm' ?>; font-size: 8px; color: #000000;">
             Página <?= $numPagPrint ?> de <?= $totalPaginasPrint ?>
         </div>
 

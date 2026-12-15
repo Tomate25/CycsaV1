@@ -18,14 +18,34 @@ class CsrfMiddleware
             @session_start();
         }
 
-        $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-        if (in_array($metodo, ['POST', 'PUT', 'DELETE', 'PATCH'])) {
-            $headers = function_exists('getallheaders') ? getallheaders() : [];
-            $tokenRecibido = $_POST['csrf_token'] ?? $headers['X-CSRF-TOKEN'] ?? '';
+        $metodo = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+        if (in_array($metodo, ['POST', 'PUT', 'DELETE', 'PATCH'], true)) {
+            $headers = function_exists('getallheaders') ? (getallheaders() ?: []) : [];
+            $headersLower = array_change_key_case($headers, CASE_LOWER);
+            $tokenRecibido = (string)(
+                $_POST['csrf_token']
+                ?? $headersLower['x-csrf-token']
+                ?? $_SERVER['HTTP_X_CSRF_TOKEN']
+                ?? ''
+            );
 
-            if (empty($tokenRecibido) || empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $tokenRecibido)) {
-                header('HTTP/1.1 403 Forbidden');
-                echo json_encode(['ok' => false, 'mensaje' => 'Token CSRF inválido o faltante.', 'codigo' => 403]);
+            // Soporte para cuerpos JSON con csrf_token
+            if ($tokenRecibido === '' && stripos((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') !== false) {
+                $rawBody = @file_get_contents('php://input');
+                if (is_string($rawBody) && $rawBody !== '') {
+                    $decoded = json_decode($rawBody, true);
+                    if (is_array($decoded) && !empty($decoded['csrf_token']) && is_string($decoded['csrf_token'])) {
+                        $tokenRecibido = $decoded['csrf_token'];
+                    }
+                }
+            }
+
+            if ($tokenRecibido === '' || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], $tokenRecibido)) {
+                if (!headers_sent()) {
+                    header('HTTP/1.1 403 Forbidden');
+                    header('Content-Type: application/json; charset=utf-8');
+                }
+                echo json_encode(['ok' => false, 'mensaje' => 'Token CSRF inválido o faltante.', 'codigo' => 403], JSON_UNESCAPED_UNICODE);
                 exit;
             }
         } else {

@@ -287,12 +287,16 @@ class CotizacionesControlador extends ControladorBase {
             $datos = $peticion->obtenerDatos();
             if (!isset($datos['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $datos['csrf_token'])) { $respuesta->redirigir('/Cycsa/publico/cotizaciones/crear'); return; }
             $modelo = new CotizacionModelo();
-            $notasJson = isset($datos['notas']) ? json_encode($datos['notas']) : null;
+            $notasJson = isset($datos['notas']) ? json_encode($datos['notas'], JSON_UNESCAPED_UNICODE) : null;
 
             // Procesar archivo adjunto de forma segura
             $archivoAdjunto = null;
+            $errorAdjunto = null;
             if (isset($_FILES['archivo_adjunto'])) {
-                $archivoAdjunto = $this->procesarArchivoAdjuntoSeguro($_FILES['archivo_adjunto']);
+                $archivoAdjunto = $this->procesarArchivoAdjuntoSeguro($_FILES['archivo_adjunto'], $errorAdjunto);
+                if ($errorAdjunto !== null) {
+                    $_SESSION['error'] = $errorAdjunto;
+                }
             }
 
             $periodoCot = $this->extraerPeriodoDesdePost($datos);
@@ -542,14 +546,20 @@ class CotizacionesControlador extends ControladorBase {
         $eraObservada = ($cotizacionPrev['estado'] === 'Observada');
         $eraBorrador = ($cotizacionPrev['estado'] === 'Borrador');
 
-        $notasJson = isset($datos['notas']) ? json_encode($datos['notas']) : null;
+        $notasJson = isset($datos['notas']) ? json_encode($datos['notas'], JSON_UNESCAPED_UNICODE) : null;
 
-        // Procesar archivo adjunto de forma segura si fue subido
+        // Procesar archivo adjunto de forma segura si fue subido o eliminado
         $archivoAdjunto = $cotizacionPrev['archivo_adjunto'] ?? null;
+        if (!empty($datos['eliminar_archivo_adjunto'])) {
+            $archivoAdjunto = null;
+        }
+        $errorAdjunto = null;
         if (isset($_FILES['archivo_adjunto'])) {
-            $nuevoAdjunto = $this->procesarArchivoAdjuntoSeguro($_FILES['archivo_adjunto']);
+            $nuevoAdjunto = $this->procesarArchivoAdjuntoSeguro($_FILES['archivo_adjunto'], $errorAdjunto);
             if ($nuevoAdjunto !== null) {
                 $archivoAdjunto = $nuevoAdjunto;
+            } elseif ($errorAdjunto !== null) {
+                $_SESSION['error'] = $errorAdjunto;
             }
         }
 
@@ -1866,61 +1876,112 @@ class CotizacionesControlador extends ControladorBase {
     }
 
     /**
-     * Valida y almacena de forma segura los archivos adjuntos a cotizaciones.
-     * Previene ataques de ejecución remota de código (RCE).
+     * Valida y almacena de forma segura cualquier documento adjunto a cotizaciones.
+     * Previene ataques de ejecución remota de código (RCE) bloqueando scripts y ejecutables,
+     * permitiendo cualquier formato de documento legítimo hasta 25 MB.
      */
-    private function procesarArchivoAdjuntoSeguro(array $file): ?string {
-        if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+    private function procesarArchivoAdjuntoSeguro(array $file, ?string &$errorMsg = null): ?string {
+        $errorCode = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($errorCode === UPLOAD_ERR_NO_FILE) {
             return null;
         }
 
-        // Límite máximo 10 MB
-        if ($file['size'] > 10 * 1024 * 1024) {
-            error_log("Archivo adjunto rechazado: supera 10 MB ({$file['size']} bytes)");
+        if ($errorCode !== UPLOAD_ERR_OK) {
+            $errorMsg = match ($errorCode) {
+                UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'El archivo adjunto supera el tamaño máximo permitido por el servidor (25 MB).',
+                UPLOAD_ERR_PARTIAL => 'El archivo adjunto se subió de forma incompleta. Intenta nuevamente.',
+                default => 'No se pudo cargar el archivo adjunto (código de error ' . $errorCode . ').',
+            };
+            error_log("Archivo adjunto rechazado: error de carga PHP ({$errorCode})");
             return null;
         }
 
-        $extensionesPermitidas = ['pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'docx', 'xls', 'doc'];
-        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-
-        if (!in_array($ext, $extensionesPermitidas, true)) {
-            error_log("Archivo adjunto rechazado: extensión no permitida '{$ext}'");
+        $maxBytes = 25 * 1024 * 1024; // 25 MB
+        $size = (int)($file['size'] ?? 0);
+        if ($size <= 0) {
+            $errorMsg = 'El archivo adjunto está vacío.';
+            error_log('Archivo adjunto rechazado: archivo vacío.');
+            return null;
+        }
+        if ($size > $maxBytes) {
+            $mb = number_format($size / 1048576, 1);
+            $errorMsg = "El archivo adjunto ({$mb} MB) supera el límite máximo permitido de 25 MB.";
+            error_log("Archivo adjunto rechazado: supera 25 MB ({$size} bytes)");
             return null;
         }
 
-        // Validar tipo MIME real inspeccionando los bytes del archivo
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
+        $nombreOriginal = (string)($file['name'] ?? '');
+        $ext = strtolower(pathinfo($nombreOriginal, PATHINFO_EXTENSION));
+        if ($ext === '' || preg_match('/^[a-z0-9]{1,10}$/', $ext) !== 1) {
+            $errorMsg = 'El archivo adjunto debe tener una extensión válida.';
+            error_log("Archivo adjunto rechazado: extensión inválida '{$ext}'");
+            return null;
+        }
 
-        $mimesPermitidos = [
-            'application/pdf',
-            'image/jpeg',
-            'image/png',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/vnd.ms-excel',
-            'application/msword',
-            'application/zip'
+        $extensionesBloqueadas = [
+            'php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'php8', 'phps', 'phar', 'pht',
+            'exe', 'bat', 'cmd', 'com', 'msi', 'dll', 'scr', 'vbs', 'vbe',
+            'js', 'jse', 'mjs', 'cjs', 'wsf', 'wsh', 'ps1', 'psm1',
+            'sh', 'bash', 'zsh', 'cgi', 'pl', 'py', 'rb', 'asp', 'aspx', 'jsp', 'jspx',
+            'hta', 'htaccess', 'htpasswd', 'ini', 'html', 'htm', 'xhtml', 'shtml',
+            'svg', 'svgz', 'swf', 'lnk', 'reg', 'inf', 'jar',
         ];
-
-        if (!in_array($mime, $mimesPermitidos, true)) {
-            error_log("Archivo adjunto rechazado: MIME type inválido '{$mime}' para '{$file['name']}'");
+        if (in_array($ext, $extensionesBloqueadas, true) || preg_match('/\.(php|phtml|phar)\./i', $nombreOriginal) === 1) {
+            $errorMsg = "Por seguridad no se permiten archivos ejecutables o scripts (.{$ext}).";
+            error_log("Archivo adjunto rechazado: extensión bloqueada '{$ext}' en '{$nombreOriginal}'");
             return null;
+        }
+
+        $tmpName = (string)($file['tmp_name'] ?? '');
+        if ($tmpName === '' || !is_file($tmpName)) {
+            $errorMsg = 'No se encontró el archivo temporal subido.';
+            error_log('Archivo adjunto rechazado: archivo temporal inexistente.');
+            return null;
+        }
+
+        // Inspeccionar MIME real para bloquear scripts/ejecutables disfrazados sin rechazar documentos legítimos
+        if (function_exists('finfo_open')) {
+            $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo !== false) {
+                $mime = strtolower((string)@finfo_file($finfo, $tmpName));
+                @finfo_close($finfo);
+                $mimesBloqueados = [
+                    'text/x-php',
+                    'application/x-httpd-php',
+                    'application/x-php',
+                    'application/x-executable',
+                    'application/x-dosexec',
+                    'application/x-msdownload',
+                    'application/x-sh',
+                    'application/x-shellscript',
+                    'text/html',
+                    'application/xhtml+xml',
+                    'image/svg+xml',
+                    'text/javascript',
+                    'application/javascript',
+                ];
+                if ($mime !== '' && in_array($mime, $mimesBloqueados, true)) {
+                    $errorMsg = 'El contenido del archivo no está permitido por seguridad.';
+                    error_log("Archivo adjunto rechazado: MIME bloqueado '{$mime}' para '{$nombreOriginal}'");
+                    return null;
+                }
+            }
         }
 
         $directorio = dirname(__DIR__, 4) . '/publico/uploads/cotizaciones';
         if (!is_dir($directorio)) {
-            mkdir($directorio, 0755, true);
+            @mkdir($directorio, 0755, true);
         }
 
         $nombreArchivo = 'anexo_' . date('Ymd_His') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
         $rutaDestino = $directorio . '/' . $nombreArchivo;
 
-        if (move_uploaded_file($file['tmp_name'], $rutaDestino)) {
+        if (move_uploaded_file($tmpName, $rutaDestino) || (defined('PHPUNIT_RUNNING') && @copy($tmpName, $rutaDestino))) {
             return 'uploads/cotizaciones/' . $nombreArchivo;
         }
 
+        $errorMsg = 'No se pudo guardar el archivo adjunto en el servidor.';
+        error_log("Archivo adjunto rechazado: falló move_uploaded_file hacia '{$rutaDestino}'");
         return null;
     }
 }

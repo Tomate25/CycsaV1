@@ -6,13 +6,19 @@ $numRegFm60 = !empty($hoja['numero_registro'])
 $loteProximoActivo = $loteProximoActivo ?? null;
 $lotesProximosHoja = $lotesProximosHoja ?? [];
 $modoLoteProximo = !empty($modoLoteProximo);
+$modoDiaCompleto = !empty($modoDiaCompleto);
+$fechaDiaFm60 = (string)($fechaDiaFm60 ?? '');
 $sufijoLoteFm60 = '';
-if (!empty($loteProximoActivo)) {
-    $idxH = (int)($loteProximoActivo['lote_indice_hoja'] ?? 1);
-    $totH = (int)($loteProximoActivo['total_lotes_hoja'] ?? 1);
-    $sufijoLoteFm60 = ' · Lote ' . $idxH . '/' . $totH;
+if ($modoDiaCompleto && $fechaDiaFm60 !== '') {
+    $codigoIdFm60 = 'RT-FM-60 · Día ' . date('d/m/Y', strtotime($fechaDiaFm60));
+} else {
+    if (!empty($loteProximoActivo)) {
+        $idxH = (int)($loteProximoActivo['lote_indice_hoja'] ?? 1);
+        $totH = (int)($loteProximoActivo['total_lotes_hoja'] ?? 1);
+        $sufijoLoteFm60 = ' · Lote ' . $idxH . '/' . $totH;
+    }
+    $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60 . $sufijoLoteFm60;
 }
-$codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60 . $sufijoLoteFm60;
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -359,11 +365,13 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60 . $sufijoLoteFm60;
             </tr>
             <?php if (!empty($loteProximoActivo)): ?>
             <tr>
-                <td class="etiqueta-col">Programación del lote (Próximo a ensayar):</td>
+                <td class="etiqueta-col"><?= $modoDiaCompleto ? 'Programación diaria (muestras a romper este día):' : 'Programación del lote (Próximo a ensayar):' ?></td>
                 <td class="valor-col" style="font-weight: 700;">
                     <?= !empty($loteProximoActivo['edad_dias']) ? ('Edad: ' . (int)$loteProximoActivo['edad_dias'] . ' días · ') : '' ?>
                     Fecha programada de ensayo: <?= htmlspecialchars(date('Y-m-d', strtotime((string)$loteProximoActivo['fecha_ensayo'])), ENT_QUOTES, 'UTF-8') ?>
-                    <?php if ((int)($loteProximoActivo['total_partes'] ?? 1) > 1): ?>
+                    <?php if ($modoDiaCompleto): ?>
+                        · <?= (int)($loteProximoActivo['total_lotes_hoja'] ?? 1) ?> lote(s) agrupados
+                    <?php elseif ((int)($loteProximoActivo['total_partes'] ?? 1) > 1): ?>
                         · Parte <?= (int)$loteProximoActivo['lote_parte'] ?>/<?= (int)$loteProximoActivo['total_partes'] ?>
                     <?php endif; ?>
                 </td>
@@ -390,6 +398,9 @@ $codigoIdFm60 = 'RT-FM-60 · Reg. ' . $numRegFm60 . $sufijoLoteFm60;
                         <tr>
                             <td style="text-align: left; font-weight: 600; padding-left: 15px;">
                                 <?= htmlspecialchars($m['nombre_ensayo'] ?? ($ensayos[0]['descripcion_ensayo'] ?? 'Ensayo Estándar')) ?>
+                                <?php if ($modoDiaCompleto && !empty($m['numero_registro'])): ?>
+                                    <div style="font-size: 10.5px; color: #475569; font-weight: 500;">Reg. <?= htmlspecialchars((string)$m['numero_registro'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <?= !empty($m['fecha_elaboracion']) ? date('Y-m-d', strtotime($m['fecha_elaboracion'])) : date('Y-m-d') ?>

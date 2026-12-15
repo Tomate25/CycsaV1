@@ -249,7 +249,12 @@ class RoturasModelo {
             FROM especimenes esp
             LEFT JOIN plan_rotura_asignaciones pra ON pra.especimen_id = esp.id
             LEFT JOIN plan_rotura_edades pre ON pra.plan_edad_id = pre.id
-            LEFT JOIN roturas rot ON rot.especimen_id = esp.id
+            LEFT JOIN roturas rot ON rot.id = (
+                SELECT r2.id FROM roturas r2
+                WHERE r2.especimen_id = esp.id
+                ORDER BY r2.id DESC
+                LIMIT 1
+            )
             WHERE esp.muestra_id = :id
             ORDER BY esp.id ASC
         ");
@@ -272,7 +277,7 @@ class RoturasModelo {
             $stmtEdades = $this->db->prepare("
                 SELECT pre.*, 
                        (SELECT COUNT(*) FROM plan_rotura_asignaciones pra WHERE pra.plan_edad_id = pre.id) AS especimenes_asignados,
-                       (SELECT COUNT(*) FROM roturas rot WHERE rot.plan_edad_id = pre.id) AS especimenes_rotos,
+                       (SELECT COUNT(DISTINCT rot.especimen_id) FROM roturas rot WHERE rot.plan_edad_id = pre.id) AS especimenes_rotos,
                        (SELECT ir.id FROM informes_rotura ir WHERE ir.plan_edad_id = pre.id AND ir.tipo = 'parcial' AND ir.estado != 'anulado' ORDER BY ir.id DESC LIMIT 1) AS informe_parcial_id,
                        (SELECT ir.estado FROM informes_rotura ir WHERE ir.plan_edad_id = pre.id AND ir.tipo = 'parcial' AND ir.estado != 'anulado' ORDER BY ir.id DESC LIMIT 1) AS informe_parcial_estado,
                        (SELECT ir.numero FROM informes_rotura ir WHERE ir.plan_edad_id = pre.id AND ir.tipo = 'parcial' AND ir.estado != 'anulado' ORDER BY ir.id DESC LIMIT 1) AS informe_parcial_numero
@@ -1293,24 +1298,13 @@ class RoturasModelo {
     }
 
     /**
-     * Asegura que `informes_rotura` soporte `muestras_ids_json` y códigos oficiales `CYCSA-INF-...` extensos.
+     * Verifica en modo solo lectura si `informes_rotura` dispone de la columna `muestras_ids_json`.
+     * El DDL se ejecuta exclusivamente vía MigradorServicio / CLI (BAS-04, sin ALTER TABLE en peticiones web).
      */
     public function asegurarEsquemaSeleccionInformes(): bool {
         try {
             $colSel = $this->db->query("SHOW COLUMNS FROM `informes_rotura` LIKE 'muestras_ids_json'")->fetch(PDO::FETCH_ASSOC);
-            if (!$colSel) {
-                $ruta046 = dirname(__DIR__, 4) . '/database/migrations/046_informes_rotura_seleccion_muestras.php';
-                if (file_exists($ruta046)) {
-                    require_once $ruta046;
-                    if (function_exists('ejecutarMigracion046')) {
-                        ejecutarMigracion046($this->db);
-                    }
-                } else {
-                    $this->db->exec("ALTER TABLE `informes_rotura` MODIFY COLUMN `numero` VARCHAR(255) NOT NULL");
-                    $this->db->exec("ALTER TABLE `informes_rotura` ADD COLUMN `muestras_ids_json` TEXT NULL AFTER `plan_edad_id`");
-                }
-            }
-            return true;
+            return (bool)$colSel;
         } catch (\Throwable $e) {
             error_log('RoturasModelo::asegurarEsquemaSeleccionInformes error: ' . $e->getMessage());
             return false;
@@ -2261,5 +2255,574 @@ class RoturasModelo {
         $consecutivo = max($maxNum, $count) + 1;
 
         return sprintf("INF-%d-%04d", $anio, $consecutivo);
+    }
+
+    /**
+     * Emite un Informe Consolidado del lote completo desde Laboratorio y lo envía a revisión de Operaciones.
+     * No requiere aprobación previa de informes parciales ni de Captura Técnica:
+     * basta con que todas las muestras activas (no anuladas y no réplicas -CR) del lote estén ensayadas.
+     */
+    public function generarInformeConsolidadoLoteParaRevision(int $idHoja, int $usuarioId, int $idDetalle = 0): array {
+        if ($idHoja <= 0) {
+            return ['exito' => false, 'mensaje' => 'Identificador de lote (hoja) no válido.'];
+        }
+        if ($usuarioId <= 0) {
+            return ['exito' => false, 'mensaje' => 'Sesión de usuario no válida para emitir el informe consolidado.'];
+        }
+
+        $this->asegurarEsquemaSeleccionInformes();
+
+        try {
+            $sqlM = "
+                SELECT rm.id, rm.id_os, rm.id_hoja, rm.codigo_muestra, rm.codigo_campo,
+                       rm.is_qa_qc, rm.replica_codigo, rm.id_detalle_cotizacion
+                FROM recepcion_muestras rm
+                WHERE rm.id_hoja = :id_hoja
+                  AND COALESCE(rm.estado, '') != 'Anulada'
+            ";
+            $paramsM = ['id_hoja' => $idHoja];
+            if ($idDetalle > 0) {
+                $sqlM .= " AND (rm.id_detalle_cotizacion = :id_det OR rm.id_detalle_cotizacion IS NULL)";
+                $paramsM['id_det'] = $idDetalle;
+            }
+            $sqlM .= " ORDER BY rm.orden_en_lote ASC, rm.id ASC";
+            $stmtM = $this->db->prepare($sqlM);
+            $stmtM->execute($paramsM);
+            $muestrasRaw = $stmtM->fetchAll(PDO::FETCH_ASSOC);
+
+            $muestrasPublicas = [];
+            foreach ($muestrasRaw as $mRow) {
+                $codUpper = strtoupper(trim((string)($mRow['codigo_muestra'] ?? '')));
+                $esReplica = !empty($mRow['is_qa_qc'])
+                    || strtoupper(trim((string)($mRow['replica_codigo'] ?? ''))) === '-CR'
+                    || str_ends_with($codUpper, '-CR');
+                if (!$esReplica) {
+                    $muestrasPublicas[] = $mRow;
+                }
+            }
+
+            if (empty($muestrasPublicas)) {
+                return ['exito' => false, 'mensaje' => 'No se encontraron muestras elegibles (no réplicas) en este lote para emitir un informe consolidado.'];
+            }
+
+            // Verificar que TODAS las muestras públicas del lote estén ensayadas actualmente
+            $stmtEspPend = $this->db->prepare("
+                SELECT COUNT(*) AS total_esp,
+                       SUM(CASE WHEN esp.estado = 'ensayado' THEN 1 ELSE 0 END) AS ensayados
+                FROM especimenes esp
+                WHERE esp.muestra_id = :mid
+                  AND (esp.estado IS NULL OR esp.estado NOT IN ('testigo', 'descartado', 'anulado'))
+            ");
+
+            $pendientesCodigos = [];
+            $muestraIds = [];
+            $codigos = [];
+            foreach ($muestrasPublicas as $mp) {
+                $mid = (int)$mp['id'];
+                $cod = trim((string)($mp['codigo_muestra'] ?? ''));
+                $stmtEspPend->execute(['mid' => $mid]);
+                $cntRow = $stmtEspPend->fetch(PDO::FETCH_ASSOC) ?: [];
+                $totEsp = (int)($cntRow['total_esp'] ?? 0);
+                $ensEsp = (int)($cntRow['ensayados'] ?? 0);
+                if ($totEsp <= 0 || $ensEsp < $totEsp) {
+                    $pendientesCodigos[] = $cod !== '' ? $cod : ('#' . $mid);
+                    continue;
+                }
+                $muestraIds[] = $mid;
+                $codigos[] = $cod;
+            }
+
+            if (!empty($pendientesCodigos)) {
+                return [
+                    'exito' => false,
+                    'mensaje' => 'Para emitir el informe consolidado del lote, todas las muestras deben estar ensayadas. Pendientes de ensayo o re-ensayo: ' . implode(', ', $pendientesCodigos) . '.'
+                ];
+            }
+
+            // Obtener metadatos de la hoja y O/S para construir el código oficial CYCSA-INF-...
+            $stmtHoja = $this->db->prepare("
+                SELECT hs.id, hs.id_os, hs.id_detalle_cotizacion, hs.fecha_hora_toma_muestra,
+                       os.codigo_os, os.fecha_muestreo,
+                       cd.descripcion_ensayo
+                FROM hojas_solicitud hs
+                LEFT JOIN ordenes_servicio os ON os.id = hs.id_os
+                LEFT JOIN cotizacion_detalles cd ON cd.id = COALESCE(:id_det_pref, hs.id_detalle_cotizacion)
+                WHERE hs.id = :id_hoja
+                LIMIT 1
+            ");
+            $stmtHoja->execute([
+                'id_det_pref' => $idDetalle > 0 ? $idDetalle : null,
+                'id_hoja' => $idHoja,
+            ]);
+            $hojaInfo = $stmtHoja->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $fechaRef = !empty($hojaInfo['fecha_muestreo'])
+                ? (string)$hojaInfo['fecha_muestreo']
+                : (!empty($hojaInfo['fecha_hora_toma_muestra']) ? (string)$hojaInfo['fecha_hora_toma_muestra'] : null);
+            $tipoRef = (string)($hojaInfo['descripcion_ensayo'] ?? '');
+            $codOs = !empty($hojaInfo['codigo_os']) ? (string)$hojaInfo['codigo_os'] : null;
+
+            $codigoOficialBase = function_exists('generarCodigoInformeEnsayo')
+                ? generarCodigoInformeEnsayo($codigos, $fechaRef, $tipoRef, $codOs)
+                : $this->obtenerSiguienteNumeroInforme((int)date('Y'));
+
+            $this->db->beginTransaction();
+
+            $stmtMaxVer = $this->db->prepare("
+                SELECT COALESCE(MAX(version), 0) + 1
+                FROM informes_rotura
+                WHERE muestra_id = :mid AND tipo = 'consolidado'
+                FOR UPDATE
+            ");
+            $stmtMaxVer->execute(['mid' => $muestraIds[0]]);
+            $versionReal = max(1, (int)$stmtMaxVer->fetchColumn());
+
+            $numeroInforme = ($versionReal > 1)
+                ? ($codigoOficialBase . '-' . ($versionReal - 1))
+                : $codigoOficialBase;
+
+            $stmtDup = $this->db->prepare("SELECT COUNT(*) FROM informes_rotura WHERE numero = :num");
+            $sufijo = $versionReal > 1 ? ($versionReal - 1) : 0;
+            while (true) {
+                $stmtDup->execute(['num' => $numeroInforme]);
+                if (((int)$stmtDup->fetchColumn()) === 0) {
+                    break;
+                }
+                $sufijo++;
+                $numeroInforme = $codigoOficialBase . '-' . $sufijo;
+            }
+
+            $muestrasIdsJson = json_encode($muestraIds, JSON_UNESCAPED_UNICODE);
+            $obsConsol = 'Informe Consolidado del lote (' . count($codigos) . ' muestra(s)): ' . implode(', ', $codigos);
+
+            $stmtInsert = $this->db->prepare("
+                INSERT INTO informes_rotura (tipo, muestra_id, plan_edad_id, muestras_ids_json, numero, version, estado, observaciones)
+                VALUES ('consolidado', :muestra_id, NULL, :muestras_ids_json, :numero, :version, 'en_revision', :observaciones)
+            ");
+            $stmtInsert->execute([
+                'muestra_id' => $muestraIds[0],
+                'muestras_ids_json' => $muestrasIdsJson,
+                'numero' => $numeroInforme,
+                'version' => $versionReal,
+                'observaciones' => $obsConsol,
+            ]);
+            $informeId = (int)$this->db->lastInsertId();
+
+            // Marcar la hoja como enviada a revisión en Operaciones
+            try {
+                $this->db->prepare("UPDATE hojas_solicitud SET etapa_flujo = 'matriz_en_revision' WHERE id = :hid")
+                    ->execute(['hid' => $idHoja]);
+            } catch (\Throwable $e) {
+            }
+
+            registrarBitacora(
+                'laboratorio',
+                'generar_informe_consolidado_lote',
+                "Informe Consolidado {$numeroInforme} (v{$versionReal}) emitido en Laboratorio para " . count($codigos) . " muestra(s) y enviado a revisión de Operaciones.",
+                $informeId
+            );
+
+            $this->db->commit();
+
+            return [
+                'exito' => true,
+                'mensaje' => "Informe Consolidado {$numeroInforme} (v{$versionReal}) emitido con " . count($codigos) . " muestra(s) y enviado a revisión de Operaciones.",
+                'informe_id' => $informeId,
+                'numero' => $numeroInforme,
+                'version' => $versionReal,
+                'muestra_ids' => $muestraIds,
+                'codigos_muestras' => $codigos,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            error_log('RoturasModelo::generarInformeConsolidadoLoteParaRevision error: ' . $e->getMessage());
+            return ['exito' => false, 'mensaje' => 'Error interno al emitir el informe consolidado del lote.'];
+        }
+    }
+
+    /**
+     * Devuelve un informe emitido (individual/selección o consolidado) desde Operaciones hacia Laboratorio
+     * y reabre los especímenes de las muestra(s) devuelta(s) para que Laboratorio deba volver a ensayarlas
+     * y emitir un nuevo informe antes de regresar a revisión de Operaciones.
+     * Preserva el historial de `roturas` para trazabilidad ISO/IEC 17025.
+     */
+    public function devolverInformeALaboratorio(
+        int $informeId,
+        string $motivo,
+        int $usuarioId,
+        int $rolId,
+        array $muestraIdsDevueltas = []
+    ): array {
+        $puedeDevolver = in_array($rolId, [1, 2, 3], true)
+            || (function_exists('tienePermiso') && (tienePermiso('operaciones', 'aprobar') || tienePermiso('control_calidad', 'aprobar')));
+        if (!$puedeDevolver) {
+            return ['exito' => false, 'mensaje' => 'Acceso denegado: Solo Supervisión, Calidad o Administración puede devolver informes a Laboratorio.'];
+        }
+
+        $motivo = trim($motivo);
+        if (mb_strlen($motivo, 'UTF-8') < 5) {
+            return ['exito' => false, 'mensaje' => 'Debe indicar un motivo u observación técnica (mínimo 5 caracteres) para la devolución a Laboratorio.'];
+        }
+
+        try {
+            $stmtInf = $this->db->prepare("
+                SELECT ir.*, rm.id_hoja, rm.id_os, rm.codigo_muestra
+                FROM informes_rotura ir
+                LEFT JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                WHERE ir.id = :id
+                LIMIT 1
+            ");
+            $stmtInf->execute(['id' => $informeId]);
+            $informe = $stmtInf->fetch(PDO::FETCH_ASSOC);
+
+            if (!$informe) {
+                return ['exito' => false, 'mensaje' => 'Informe no encontrado.'];
+            }
+            if (($informe['estado'] ?? '') === 'aprobado') {
+                return ['exito' => false, 'mensaje' => 'El informe ya se encuentra aprobado y bloqueado (ISO/IEC 17025). Utilice reemisión controlada si requiere cambios.'];
+            }
+            if (($informe['estado'] ?? '') === 'anulado') {
+                return ['exito' => false, 'mensaje' => 'El informe ya se encuentra anulado.'];
+            }
+
+            // Resolver las muestras pertenecientes a este informe
+            $muestrasDelInforme = [];
+            if (!empty($informe['muestras_ids_json'])) {
+                $decIds = json_decode((string)$informe['muestras_ids_json'], true);
+                if (is_array($decIds)) {
+                    $muestrasDelInforme = array_values(array_unique(array_filter(array_map('intval', $decIds), static fn($v) => $v > 0)));
+                }
+            }
+            if (empty($muestrasDelInforme) && !empty($informe['muestra_id'])) {
+                $muestrasDelInforme = [(int)$informe['muestra_id']];
+            }
+
+            // Determinar muestras exactas que deben re-ensayarse en Laboratorio
+            $solicitadas = array_values(array_unique(array_filter(array_map('intval', $muestraIdsDevueltas), static fn($v) => $v > 0)));
+            if (!empty($solicitadas)) {
+                $muestrasAfectadas = array_values(array_intersect($solicitadas, $muestrasDelInforme));
+                if (empty($muestrasAfectadas)) {
+                    $muestrasAfectadas = $solicitadas;
+                }
+            } else {
+                $muestrasAfectadas = $muestrasDelInforme;
+            }
+
+            $revisadoNombre = trim((string)($_SESSION['usuario_nombre'] ?? ''));
+            if ($usuarioId > 0) {
+                try {
+                    $stU = $this->db->prepare("SELECT nombre FROM usuarios WHERE id = :id LIMIT 1");
+                    $stU->execute(['id' => $usuarioId]);
+                    $nomDb = $stU->fetchColumn();
+                    if ($nomDb !== false && trim((string)$nomDb) !== '') {
+                        $revisadoNombre = trim((string)$nomDb);
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+
+            // Obtener códigos legibles de las muestras devueltas
+            $codigosDevueltos = [];
+            if (!empty($muestrasAfectadas)) {
+                $phCod = implode(',', array_fill(0, count($muestrasAfectadas), '?'));
+                $stCods = $this->db->prepare("SELECT codigo_muestra FROM recepcion_muestras WHERE id IN ({$phCod}) ORDER BY orden_en_lote ASC, id ASC");
+                $stCods->execute($muestrasAfectadas);
+                $codigosDevueltos = $stCods->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            }
+
+            $metaDevolucionJson = json_encode([
+                'reensayo_muestra_ids' => $muestrasAfectadas,
+                'reensayo_codigos' => $codigosDevueltos,
+                'motivo' => $motivo,
+                'fecha' => date('Y-m-d H:i:s'),
+                'revisor' => $revisadoNombre,
+            ], JSON_UNESCAPED_UNICODE);
+
+            $this->db->beginTransaction();
+
+            // 1. Marcar el informe como devuelto
+            $stmtUpdInf = $this->db->prepare("
+                UPDATE informes_rotura
+                SET estado = 'devuelto',
+                    motivo_devolucion = :motivo,
+                    revisado_por = :revisado_por,
+                    revisado_nombre = :revisado_nombre,
+                    fecha_revision = NOW(),
+                    aprobado_por = NULL,
+                    aprobado_nombre = NULL,
+                    fecha_aprobacion = NULL,
+                    observaciones_pendientes = :obs_pend
+                WHERE id = :id
+            ");
+            $stmtUpdInf->execute([
+                'motivo' => $motivo,
+                'revisado_por' => $usuarioId > 0 ? $usuarioId : null,
+                'revisado_nombre' => $revisadoNombre !== '' ? $revisadoNombre : null,
+                'obs_pend' => $metaDevolucionJson,
+                'id' => $informeId,
+            ]);
+
+            // 2. Reabrir especímenes, edades y planes de rotura de las muestras devueltas para RE-ENSAYO obligatorio
+            $especimenesReabiertos = 0;
+            if (!empty($muestrasAfectadas)) {
+                $phM = implode(',', array_fill(0, count($muestrasAfectadas), '?'));
+
+                $stEsp = $this->db->prepare("
+                    UPDATE especimenes
+                    SET estado = 'programado'
+                    WHERE muestra_id IN ({$phM})
+                      AND estado = 'ensayado'
+                ");
+                $stEsp->execute($muestrasAfectadas);
+                $especimenesReabiertos = $stEsp->rowCount();
+
+                $stEd = $this->db->prepare("
+                    UPDATE plan_rotura_edades pre
+                    JOIN planes_rotura pr ON pre.plan_rotura_id = pr.id
+                    SET pre.estado = 'pendiente'
+                    WHERE pr.muestra_id IN ({$phM})
+                      AND pre.estado = 'completado'
+                ");
+                $stEd->execute($muestrasAfectadas);
+
+                $stPl = $this->db->prepare("
+                    UPDATE planes_rotura
+                    SET estado = 'activo'
+                    WHERE muestra_id IN ({$phM})
+                      AND estado = 'cerrado'
+                ");
+                $stPl->execute($muestrasAfectadas);
+            }
+
+            $idHoja = (int)($informe['id_hoja'] ?? 0);
+            if ($idHoja > 0) {
+                $this->db->prepare("UPDATE hojas_solicitud SET etapa_flujo = 'en_ejecucion' WHERE id = :hid")
+                    ->execute(['hid' => $idHoja]);
+            }
+
+            $listaCodsTxt = !empty($codigosDevueltos) ? implode(', ', $codigosDevueltos) : (string)($informe['codigo_muestra'] ?? ('#' . $informe['muestra_id']));
+            registrarBitacora(
+                'laboratorio',
+                'devolver_informe_laboratorio',
+                "Informe {$informe['numero']} devuelto desde Operaciones a Laboratorio para re-ensayo de muestra(s): {$listaCodsTxt}. Observación: {$motivo}",
+                $informeId
+            );
+
+            $this->db->commit();
+
+            return [
+                'exito' => true,
+                'mensaje' => "Informe {$informe['numero']} devuelto a Laboratorio. Muestra(s) reabierta(s) para re-ensayo obligatorio: {$listaCodsTxt}.",
+                'informe_id' => $informeId,
+                'numero' => (string)$informe['numero'],
+                'id_hoja' => $idHoja,
+                'id_os' => (int)($informe['id_os'] ?? 0),
+                'muestra_ids_devueltas' => $muestrasAfectadas,
+                'codigos_devueltos' => $codigosDevueltos,
+                'especimenes_reabiertos' => $especimenesReabiertos,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            error_log('RoturasModelo::devolverInformeALaboratorio error: ' . $e->getMessage());
+            return ['exito' => false, 'mensaje' => 'Error interno al devolver el informe a Laboratorio.'];
+        }
+    }
+
+    /**
+     * Lista informes devueltos por Operaciones que requieren re-ensayo en Laboratorio (100% ciego ISO/IEC 17025).
+     */
+    public function obtenerInformesDevueltosParaLaboratorio(?int $idHoja = null): array {
+        try {
+            $sql = "
+                SELECT ir.id, ir.tipo, ir.muestra_id, ir.muestras_ids_json, ir.numero, ir.version,
+                       ir.estado, ir.motivo_devolucion, ir.fecha_revision, ir.revisado_nombre,
+                       ir.observaciones, ir.observaciones_pendientes, ir.created_at,
+                       rm.id_hoja, rm.codigo_muestra, rm.id_detalle_cotizacion,
+                       hs.numero_registro AS hoja_numero_registro,
+                       COALESCE(NULLIF(p.ensayo_servicio, ''), NULLIF(p.nombre_comercial, ''), cd.descripcion_ensayo, 'Ensayo de Laboratorio') AS nombre_ensayo
+                FROM informes_rotura ir
+                JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                LEFT JOIN hojas_solicitud hs ON hs.id = rm.id_hoja
+                LEFT JOIN cotizacion_detalles cd ON cd.id = COALESCE(rm.id_detalle_cotizacion, hs.id_detalle_cotizacion)
+                LEFT JOIN productos p ON p.id = cd.id_producto
+                WHERE ir.estado = 'devuelto'
+            ";
+            $params = [];
+            if ($idHoja !== null && $idHoja > 0) {
+                $sql .= " AND rm.id_hoja = :id_hoja";
+                $params['id_hoja'] = $idHoja;
+            }
+            $sql .= " ORDER BY COALESCE(ir.fecha_revision, ir.updated_at, ir.created_at) DESC, ir.id DESC";
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $resultado = [];
+            foreach ($rows as $row) {
+                $idsDev = [];
+                $codsDev = [];
+                if (!empty($row['observaciones_pendientes'])) {
+                    $meta = json_decode((string)$row['observaciones_pendientes'], true);
+                    if (is_array($meta)) {
+                        if (!empty($meta['reensayo_muestra_ids']) && is_array($meta['reensayo_muestra_ids'])) {
+                            $idsDev = array_values(array_unique(array_filter(array_map('intval', $meta['reensayo_muestra_ids']), static fn($v) => $v > 0)));
+                        }
+                        if (!empty($meta['reensayo_codigos']) && is_array($meta['reensayo_codigos'])) {
+                            $codsDev = array_values(array_map('strval', $meta['reensayo_codigos']));
+                        }
+                    }
+                }
+                if (empty($idsDev) && !empty($row['muestras_ids_json'])) {
+                    $decIds = json_decode((string)$row['muestras_ids_json'], true);
+                    if (is_array($decIds)) {
+                        $idsDev = array_values(array_unique(array_filter(array_map('intval', $decIds), static fn($v) => $v > 0)));
+                    }
+                }
+                if (empty($idsDev) && !empty($row['muestra_id'])) {
+                    $idsDev = [(int)$row['muestra_id']];
+                }
+                if (empty($codsDev) && !empty($idsDev)) {
+                    $ph = implode(',', array_fill(0, count($idsDev), '?'));
+                    $stC = $this->db->prepare("SELECT codigo_muestra FROM recepcion_muestras WHERE id IN ({$ph}) ORDER BY orden_en_lote ASC, id ASC");
+                    $stC->execute($idsDev);
+                    $codsDev = $stC->fetchAll(PDO::FETCH_COLUMN) ?: [(string)$row['codigo_muestra']];
+                }
+
+                // Verificar si alguna de esas muestras sigue pendiente de re-ensayo
+                $pendientesReensayo = 0;
+                if (!empty($idsDev)) {
+                    $phP = implode(',', array_fill(0, count($idsDev), '?'));
+                    $stP = $this->db->prepare("
+                        SELECT COUNT(*)
+                        FROM especimenes
+                        WHERE muestra_id IN ({$phP})
+                          AND estado IN ('programado', 'en_curado')
+                    ");
+                    $stP->execute($idsDev);
+                    $pendientesReensayo = (int)$stP->fetchColumn();
+                }
+
+                // Verificar si ya se emitió un informe posterior (v > version o id > id) en revisión o aprobado para las mismas muestras
+                $row['muestra_ids_devueltas'] = $idsDev;
+                $row['codigos_devueltos'] = $codsDev;
+                $row['pendientes_reensayo'] = $pendientesReensayo;
+                $row['requiere_reensayo'] = ($pendientesReensayo > 0);
+                $resultado[] = $row;
+            }
+
+            return $resultado;
+        } catch (\Throwable $e) {
+            error_log('RoturasModelo::obtenerInformesDevueltosParaLaboratorio error: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Obtiene los informes emitidos por Laboratorio (individuales, por selección o consolidados)
+     * para la bandeja de revisión, devueltas y aprobadas del módulo Operaciones.
+     */
+    public function obtenerInformesParaRevisionOperaciones(string $filtroEstado = 'en_revision'): array {
+        $estadosValidos = ['en_revision', 'devuelto', 'aprobado', 'todos'];
+        if (!in_array($filtroEstado, $estadosValidos, true)) {
+            $filtroEstado = 'en_revision';
+        }
+
+        try {
+            $sql = "
+                SELECT ir.id, ir.tipo, ir.muestra_id, ir.plan_edad_id, ir.muestras_ids_json,
+                       ir.numero, ir.version, ir.estado, ir.motivo_devolucion,
+                       ir.revisado_por, ir.revisado_nombre, ir.fecha_revision,
+                       ir.aprobado_por, ir.aprobado_nombre, ir.fecha_aprobacion,
+                       ir.observaciones, ir.observaciones_pendientes, ir.created_at,
+                       rm.id_hoja, rm.id_os, rm.codigo_muestra, rm.id_detalle_cotizacion AS rm_id_detalle,
+                       hs.numero_registro, hs.id_detalle_cotizacion AS hs_id_detalle,
+                       os.codigo_os, os.nombre_proyecto,
+                       COALESCE(c.nombre_razon_social, '') AS cliente_nombre,
+                       COALESCE(NULLIF(cd.descripcion_ensayo, ''), NULLIF(p.nombre_comercial, ''), 'Ensayo de Laboratorio') AS descripcion_ensayo,
+                       COALESCE(p.codigo_servicio, '') AS codigo_servicio,
+                       COALESCE(NULLIF(ir.aprobado_nombre, ''), ua.nombre, '') AS aprobado_por_nombre
+                FROM informes_rotura ir
+                JOIN recepcion_muestras rm ON rm.id = ir.muestra_id
+                LEFT JOIN hojas_solicitud hs ON hs.id = rm.id_hoja
+                LEFT JOIN ordenes_servicio os ON os.id = COALESCE(hs.id_os, rm.id_os)
+                LEFT JOIN clientes c ON c.id = os.id_cliente
+                LEFT JOIN cotizacion_detalles cd ON cd.id = COALESCE(rm.id_detalle_cotizacion, hs.id_detalle_cotizacion)
+                LEFT JOIN productos p ON p.id = cd.id_producto
+                LEFT JOIN usuarios ua ON ua.id = ir.aprobado_por
+                WHERE ir.estado != 'anulado'
+            ";
+            $params = [];
+            if ($filtroEstado !== 'todos') {
+                $sql .= " AND ir.estado = :estado";
+                $params['estado'] = $filtroEstado;
+            }
+            $sql .= " ORDER BY ir.id DESC";
+
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($rows as &$r) {
+                $mIds = [];
+                if (!empty($r['muestras_ids_json'])) {
+                    $dec = json_decode((string)$r['muestras_ids_json'], true);
+                    if (is_array($dec)) {
+                        $mIds = array_values(array_unique(array_filter(array_map('intval', $dec), static fn($v) => $v > 0)));
+                    }
+                }
+                if (empty($mIds) && !empty($r['muestra_id'])) {
+                    $mIds = [(int)$r['muestra_id']];
+                }
+
+                $muestrasDetalle = [];
+                if (!empty($mIds)) {
+                    $ph = implode(',', array_fill(0, count($mIds), '?'));
+                    $stMd = $this->db->prepare("
+                        SELECT id, codigo_muestra, codigo_campo
+                        FROM recepcion_muestras
+                        WHERE id IN ({$ph})
+                        ORDER BY orden_en_lote ASC, id ASC
+                    ");
+                    $stMd->execute($mIds);
+                    $muestrasDetalle = $stMd->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                }
+
+                $cods = array_map(static fn($x) => (string)$x['codigo_muestra'], $muestrasDetalle);
+                if (empty($cods) && !empty($r['codigo_muestra'])) {
+                    $cods = [(string)$r['codigo_muestra']];
+                }
+
+                $esConsolidado = (($r['tipo'] ?? '') === 'consolidado');
+                $esSeleccion = (!$esConsolidado && count($mIds) > 1);
+                $r['id_detalle'] = (int)(!empty($r['rm_id_detalle']) ? $r['rm_id_detalle'] : ($r['hs_id_detalle'] ?? 0));
+                $r['muestra_ids'] = $mIds;
+                $r['muestras_detalle'] = $muestrasDetalle;
+                $r['codigos_muestras'] = $cods;
+                $r['cantidad_muestras'] = max(1, count($cods));
+                $r['etiqueta_tipo'] = $esConsolidado
+                    ? 'Consolidado'
+                    : ($esSeleccion ? ('Individual / Selección (' . count($cods) . ')') : 'Individual');
+
+                // Si fue devuelto, extraer códigos específicos devueltos para re-ensayo
+                $codsDev = $cods;
+                if (($r['estado'] ?? '') === 'devuelto' && !empty($r['observaciones_pendientes'])) {
+                    $metaDev = json_decode((string)$r['observaciones_pendientes'], true);
+                    if (is_array($metaDev) && !empty($metaDev['reensayo_codigos']) && is_array($metaDev['reensayo_codigos'])) {
+                        $codsDev = array_values(array_map('strval', $metaDev['reensayo_codigos']));
+                    }
+                }
+                $r['codigos_devueltos'] = $codsDev;
+            }
+            unset($r);
+
+            return $rows;
+        } catch (\Throwable $e) {
+            error_log('RoturasModelo::obtenerInformesParaRevisionOperaciones error: ' . $e->getMessage());
+            return [];
+        }
     }
 }

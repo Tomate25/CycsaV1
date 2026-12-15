@@ -130,21 +130,33 @@ $normaTitulo = !empty($detalleCotizacion['norma_astm'])
     : (!empty($muestrasLote[0]['muestra']['norma_referencia']) ? $muestrasLote[0]['muestra']['norma_referencia'] : 'ASTM C39');
 
 // Métricas de rompimientos periódicos y estado de consolidación del lote
+$devolucionesActivasLote = $devolucionesActivasLote ?? [];
+$muestrasDevueltasMapa = $muestrasDevueltasMapa ?? [];
+$fechasProgramadasLote = $fechasProgramadasLote ?? [];
+$abrirBatchAuto = !empty($abrirBatchAuto);
 $totalProbetas = 0;
+$totalProbetasPublicas = 0;
 $totalEnsayadas = 0;
+$totalEnsayadasPublicas = 0;
 $totalParcialesAprobados = 0;
 $totalParcialesEmitidos = 0;
-$puedeConsolidarTodoElLote = ($totalMuestrasLote > 0);
 
 foreach (($muestrasLote ?? []) as $itemLote) {
+    $mIt = $itemLote['muestra'] ?? [];
     $espList = $itemLote['especimenes'] ?? [];
     $esp0 = !empty($espList[0]) ? $espList[0] : null;
+    $esAnulL = (strcasecmp((string)($mIt['estado_recepcion'] ?? ($mIt['estado'] ?? '')), 'Anulada') === 0)
+        || (strcasecmp((string)($esp0['estado'] ?? ''), 'anulado') === 0);
+    $esRepL = !empty($mIt['is_qa_qc']) || ($mIt['replica_codigo'] ?? '') === '-CR' || str_ends_with((string)($mIt['codigo_lab'] ?? ''), '-CR');
     $totalProbetas++;
+    if (!$esAnulL && !$esRepL) {
+        $totalProbetasPublicas++;
+    }
     if (!empty($esp0['estado']) && $esp0['estado'] === 'ensayado') {
         $totalEnsayadas++;
-    }
-    if (empty($itemLote['puede_consolidar'])) {
-        $puedeConsolidarTodoElLote = false;
+        if (!$esAnulL && !$esRepL) {
+            $totalEnsayadasPublicas++;
+        }
     }
     foreach (($itemLote['edades'] ?? []) as $edL) {
         if (!empty($edL['informe_parcial_id'])) {
@@ -155,6 +167,7 @@ foreach (($muestrasLote ?? []) as $itemLote) {
         }
     }
 }
+$puedeConsolidarTodoElLote = ($totalProbetasPublicas > 0 && $totalEnsayadasPublicas >= $totalProbetasPublicas);
 ?>
 <style>
     :root {
@@ -225,10 +238,28 @@ foreach (($muestrasLote ?? []) as $itemLote) {
         $motivoBloqueoEnsayo = (string)($aprobacionOperaciones['motivo_bloqueo'] ?? '');
     ?>
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <?php
+            $hcTecLote = $hojasCampoTecnico ?? [];
+            $hcDispLote = (int)($hcTecLote['disponibles'] ?? 0);
+            $hcUsadLote = (int)($hcTecLote['utilizadas'] ?? 0);
+            $hcTecIdLote = (int)($hcTecLote['id_tecnico'] ?? 0);
+            $hcTecNomLote = (string)($hcTecLote['tecnico_nombre'] ?? '');
+            $hcProxLote = $hcTecLote['proxima_hoja'] ?? null;
+            $hcEspIdsCsv = implode(',', array_map('intval', is_array($especimenesIdsVistaLote ?? null) ? $especimenesIdsVistaLote : []));
+            $hcLoteKeyVal = (string)($loteKeyHc ?? '');
+            $hcFechaLoteVal = (string)($fechaLoteHc ?? '');
+            $hcIdDetVal = (int)($idDetHc ?? 0);
+            $hcUsadaEsteLote = $hojaCampoUsadaLote ?? null;
+        ?>
         <?php if (!empty($probetasListasAutoRomper)): ?>
             <form method="POST" action="/Cycsa/publico/laboratorio/registrar-roturas-lote" style="display: inline-flex; margin: 0;">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+                <input type="hidden" name="id_detalle_lote" value="<?= $hcIdDetVal ?>">
+                <input type="hidden" name="lote_key" value="<?= htmlspecialchars($hcLoteKeyVal, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="fecha_lote" value="<?= htmlspecialchars($hcFechaLoteVal, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="especimenes_ids_lote" value="<?= htmlspecialchars($hcEspIdsCsv, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="id_tecnico_hoja" value="<?= $hcTecIdLote ?>">
                 <?php foreach ($probetasListasAutoRomper as $aIdx => $aEsp): ?>
                     <input type="hidden" name="roturas[<?= $aIdx ?>][especimen_id]" value="<?= (int)$aEsp['especimen_id'] ?>">
                     <input type="hidden" name="roturas[<?= $aIdx ?>][plan_edad_id]" value="<?= (int)$aEsp['plan_edad_id'] ?>">
@@ -292,6 +323,30 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
         <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#64748b;">Listas con Datos Técnicos</div>
         <div style="font-size:20px; font-weight:800; color:#1F3864; margin-top:2px;"><?= count($probetasListasAutoRomper) ?></div>
     </div>
+    <div id="card-hoja-campo-lote-lab" style="background:<?= !empty($hcUsadaEsteLote) ? '#f0fdf4' : ($hcDispLote > 0 ? '#f8fafc' : '#fffbeb') ?>; border:1px solid <?= !empty($hcUsadaEsteLote) ? '#86efac' : ($hcDispLote > 0 ? '#cbd5e1' : '#fde68a') ?>; border-left:4px solid <?= !empty($hcUsadaEsteLote) ? '#15803d' : ($hcDispLote > 0 ? '#1F3864' : '#d97706') ?>; border-radius:10px; padding:11px 14px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:#475569; display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <span><i class="fa-solid fa-clipboard-list me-1"></i> Hojas de Campo<?= $hcTecNomLote !== '' ? ' · ' . htmlspecialchars($hcTecNomLote, ENT_QUOTES, 'UTF-8') : '' ?></span>
+        </div>
+        <?php if (!empty($hcUsadaEsteLote)): ?>
+            <div style="font-size:15px; font-weight:800; color:#15803d; margin-top:3px; font-family:monospace;">
+                <?= htmlspecialchars((string)$hcUsadaEsteLote['codigo_formato'], ENT_QUOTES, 'UTF-8') ?> #<?= (int)$hcUsadaEsteLote['numero'] ?> ✓
+            </div>
+            <div style="font-size:11px; color:#166534; margin-top:2px;">
+                Hoja descontada en este lote · Quedan <strong><?= $hcDispLote ?></strong> disp.
+            </div>
+        <?php else: ?>
+            <div style="font-size:20px; font-weight:800; color:<?= $hcDispLote > 0 ? '#15803d' : '#b45309' ?>; margin-top:2px;">
+                <?= $hcDispLote ?> <span style="font-size:12px; font-weight:600; color:#64748b;">disp.</span>
+            </div>
+            <div style="font-size:11px; color:#475569; margin-top:2px;">
+                <?php if (!empty($hcProxLote)): ?>
+                    Al terminar lote se descuenta <strong>#<?= (int)$hcProxLote['numero'] ?></strong> (<?= htmlspecialchars((string)$hcProxLote['codigo_formato'], ENT_QUOTES, 'UTF-8') ?>)
+                <?php else: ?>
+                    Sin hojas asignadas disponibles
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </div>
 </div>
 
 <?php if (!empty($lotesProximosHoja) && count($lotesProximosHoja) > 1):
@@ -354,19 +409,65 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
 </div>
 <?php endif; ?>
 
-<!-- Notificaciones Flash -->
-<?php if (!$aprobacionOpCompleta): ?>
-    <div style="background-color: #eff6ff; color: #1e40af; padding: 11px 16px; border-radius: 8px; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; margin-bottom: 15px; font-size: 13px; display: flex; align-items: center; gap: 10px;">
-        <i class="fa-solid fa-circle-info" style="font-size: 15px;"></i>
-        <div>
-            <strong>Laboratorio habilitado en cualquier momento:</strong>
-            Puede ensayar las muestras ahora mismo; los resultados se sincronizan automáticamente al informe. La aprobación final del documento oficial se confirma en Operaciones
-            <?php if ($motivoBloqueoEnsayo !== ''): ?>
-                <span style="color: #475569;">(<?= htmlspecialchars($motivoBloqueoEnsayo, ENT_QUOTES, 'UTF-8') ?>)</span>
-            <?php endif; ?>
+<!-- Notificaciones Flash y Alertas de Re-ensayo / Fechas del Día -->
+<?php
+$devPendientesBanner = array_values(array_filter($devolucionesActivasLote, static fn($d) => !empty($d['requiere_reensayo'])));
+if (!empty($devPendientesBanner)): ?>
+    <div style="background:#FEF2F2; color:#991B1B; padding:13px 16px; border-radius:9px; border:1px solid #FCA5A5; border-left:4px solid #DC2626; margin-bottom:15px; font-size:13px;">
+        <div style="font-weight:800; margin-bottom:5px; display:flex; align-items:center; gap:7px;">
+            <i class="fa-solid fa-rotate-left"></i>
+            Muestra(s) devuelta(s) por Operaciones para Re-ensayo Obligatorio en Laboratorio
+        </div>
+        <?php foreach ($devPendientesBanner as $devB): ?>
+            <div style="margin-top:4px; padding-top:4px; border-top:1px dashed #FECACA;">
+                <strong>Informe <?= htmlspecialchars((string)$devB['numero'], ENT_QUOTES, 'UTF-8') ?></strong>
+                &bull; Muestra(s): <code style="background:#FEE2E2; color:#991B1B; padding:1px 6px; border-radius:4px; font-weight:800;"><?= htmlspecialchars(implode(', ', $devB['codigos_devueltos'] ?? []), ENT_QUOTES, 'UTF-8') ?></code>
+                <br>
+                <span><strong>Observación:</strong> <?= htmlspecialchars((string)($devB['motivo_devolucion'] ?: 'Corregir y volver a ensayar.'), ENT_QUOTES, 'UTF-8') ?></span>
+            </div>
+        <?php endforeach; ?>
+        <div style="margin-top:6px; font-size:12px; color:#7F1D1D;">
+            Vuelva a ensayar la(s) muestra(s) marcada(s) en rojo y luego emita un nuevo informe individual o consolidado para que regrese a revisión de Operaciones.
         </div>
     </div>
 <?php endif; ?>
+
+<?php if (!empty($fechasProgramadasLote)): ?>
+    <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:9px; padding:10px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div style="font-size:12.5px; font-weight:700; color:#103487; display:flex; align-items:center; gap:7px;">
+            <i class="fa-solid fa-calendar-day"></i>
+            Muestras pendientes agrupadas por fecha de ruptura (ensayar juntas + RT-FM-60):
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <?php foreach ($fechasProgramadasLote as $fpItem):
+                $fIso = (string)$fpItem['fecha'];
+                $fTxt = date('d/m/Y', strtotime($fIso));
+                $cntFp = (int)$fpItem['cantidad'];
+                $urlFm60F = '/Cycsa/publico/laboratorio/imprimir-solicitud?id_hoja=' . (int)$id_hoja . '&fecha_ensayo=' . urlencode($fIso) . '&solo_proximos=1';
+                $urlLoteF = '/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . (int)$id_hoja . (!empty($idDetalleFiltro) ? '&id_detalle=' . (int)$idDetalleFiltro : '') . '&fecha_ensayo=' . urlencode($fIso) . '&abrir_batch=1';
+            ?>
+                <div style="display:inline-flex; align-items:center; gap:5px; background:#FFFFFF; border:1px solid #CBD5E1; border-radius:7px; padding:4px 8px; font-size:12px;">
+                    <strong style="color:#0F172A;"><?= htmlspecialchars($fTxt, ENT_QUOTES, 'UTF-8') ?></strong>
+                    <span style="color:#64748B;">(<?= $cntFp ?>)</span>
+                    <a href="<?= htmlspecialchars($urlFm60F, ENT_QUOTES, 'UTF-8') ?>" target="_blank" class="btn-accion btn-secondary-lab" style="padding:2px 7px; font-size:11px;" title="Imprimir RT-FM-60 solo de las muestras que se rompen el <?= htmlspecialchars($fTxt, ENT_QUOTES, 'UTF-8') ?>">
+                        <i class="fa-solid fa-print"></i> FM-60
+                    </a>
+                    <a href="<?= htmlspecialchars($urlLoteF, ENT_QUOTES, 'UTF-8') ?>" class="btn-accion btn-primary-lab" style="padding:2px 8px; font-size:11px;" title="Ensayar juntas las <?= $cntFp ?> muestra(s) del <?= htmlspecialchars($fTxt, ENT_QUOTES, 'UTF-8') ?>">
+                        <i class="fa-solid fa-flask-vial"></i> Ensayar juntas
+                    </a>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+<?php endif; ?>
+
+<div style="background-color: #eff6ff; color: #1e40af; padding: 10px 15px; border-radius: 8px; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; margin-bottom: 15px; font-size: 12.5px; display: flex; align-items: center; gap: 10px;">
+    <i class="fa-solid fa-circle-info" style="font-size: 15px;"></i>
+    <div>
+        <strong>Flujo Laboratorio &rarr; Operaciones:</strong>
+        Capture aquí las mediciones y ensaye sus probetas (individualmente o juntas por fecha). <strong>Operaciones revisará únicamente cuando usted emita un Informe Individual/Selección o un Informe Consolidado del lote.</strong>
+    </div>
+</div>
 <?php if (!empty($exito)): ?>
     <div style="background-color: #f0fdf4; color: #166534; padding: 12px 16px; border-radius: 8px; border: 1px solid #bbf7d0; margin-bottom: 15px; font-size: 13.5px; display: flex; align-items: center; gap: 8px;">
         <i class="fa-solid fa-circle-check"></i> <?= htmlspecialchars((string)$exito, ENT_QUOTES, 'UTF-8') ?>
@@ -523,8 +624,10 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
                 $infParcialId = !empty($infParcial['informe_parcial_id']) ? (int)$infParcial['informe_parcial_id'] : 0;
                 $infParcialNum = (string)($infParcial['informe_parcial_numero'] ?? '');
                 $infParcialEst = (string)($infParcial['informe_parcial_estado'] ?? '');
+                $devInfoMuestra = $muestrasDevueltasMapa[$mId] ?? null;
+                $esDevueltaReensayo = (!$ensayado && !$esAnulada && $devInfoMuestra !== null);
             ?>
-            <tr style="<?= $esAnulada ? 'background-color: #fef2f2; opacity: 0.78;' : ($esReplica ? 'background-color: #fffdf5;' : '') ?>" data-muestra-row="<?= $mId ?>">
+            <tr style="<?= $esAnulada ? 'background-color: #fef2f2; opacity: 0.78;' : ($esDevueltaReensayo ? 'background-color: #fef2f2; box-shadow: inset 3px 0 0 #dc2626;' : ($esReplica ? 'background-color: #fffdf5;' : '')) ?>" data-muestra-row="<?= $mId ?>">
                 <td style="text-align: center;">
                     <?php if ($esAnulada): ?>
                         <input type="checkbox" disabled title="Muestra ANULADA permanentemente: no puede incluirse en informes ni reutilizarse" style="width: 15px; height: 15px; opacity: 0.35; cursor: not-allowed;">
@@ -596,6 +699,10 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
                 <td>
                     <?php if ($esAnulada): ?>
                         <span class="badge-lab" style="background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;" title="Muestra anulada permanentemente (código bloqueado sin reutilización)"><i class="fa-solid fa-ban"></i> Anulada</span>
+                    <?php elseif ($esDevueltaReensayo): ?>
+                        <span class="badge-lab badge-devuelto" title="Devuelta por Operaciones: <?= htmlspecialchars((string)($devInfoMuestra['motivo'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                            <i class="fa-solid fa-rotate-left"></i> Devuelta · Re-ensayar
+                        </span>
                     <?php elseif ($ensayado): ?>
                         <span class="badge-lab badge-ensayado"><i class="fa-solid fa-check"></i> Ensayado</span>
                     <?php elseif ($tieneDatosListosMatriz): ?>
@@ -778,24 +885,27 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
             </h4>
             <span style="font-size: 12.5px; color: #64748b;">
                 Progreso del lote: <strong><?= $totalEnsayadas ?> de <?= $totalProbetas ?> probetas ensayadas</strong> &bull;
-                <strong><?= $totalParcialesAprobados ?> informes parciales aprobados por Calidad</strong>
+                Al emitir un <strong>Informe Individual/Selección</strong> o un <strong>Informe Consolidado</strong>, este pasa automáticamente a revisión en <strong>Operaciones</strong>.
             </span>
         </div>
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
             <a href="/Cycsa/publico/laboratorio/ver-informe?id_hoja=<?= (int)$id_hoja ?>" target="_blank" class="btn-accion btn-primary-lab" style="font-size: 13px; padding: 7px 16px;" title="Ver/Imprimir Expediente Técnico y Matriz Oficial de Resultados">
                 <i class="fa-solid fa-eye"></i> Ver Reporte Oficial del Lote
             </a>
-            <?php if ($puedeConsolidarTodoElLote && ($rolUsuario === 1 || $rolUsuario === 3)): ?>
-                <form method="POST" action="/Cycsa/publico/laboratorio/generar-informe-consolidado-lote" style="display:inline;">
+            <?php if ($puedeConsolidarTodoElLote): ?>
+                <form method="POST" action="/Cycsa/publico/laboratorio/generar-informe-consolidado-lote" style="display:inline;" onsubmit="return confirm('¿Emitir el Informe Consolidado con todas las probetas ensayadas de este lote y enviarlo a revisión de Operaciones?');">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+                    <?php if (!empty($idDetalleFiltro)): ?>
+                        <input type="hidden" name="id_detalle" value="<?= (int)$idDetalleFiltro ?>">
+                    <?php endif; ?>
                     <button type="submit" class="btn-accion btn-success-lab" style="font-size: 13px; padding: 7px 16px;">
-                        <i class="fa-solid fa-award"></i> Emitir Informe Consolidado Final del Lote
+                        <i class="fa-solid fa-award"></i> Emitir Informe Consolidado (Enviar a Operaciones)
                     </button>
                 </form>
             <?php else: ?>
-                <button type="button" class="btn-accion btn-secondary-lab" disabled style="opacity: 0.65; cursor: not-allowed; font-size: 12.5px; padding: 7px 14px;" title="Bloqueado: Para emitir el consolidado final, todas las probetas del lote deben estar ensayadas y sus informes parciales deben estar APROBADOS por Calidad (Roles 1 o 3).">
-                    <i class="fa-solid fa-lock"></i> Consolidado Bloqueado (<?= ($totalProbetas - $totalEnsayadas) > 0 ? (($totalProbetas - $totalEnsayadas) . ' rotura(s) pendiente(s)') : (($totalProbetas - $totalParcialesAprobados) . ' parcial(es) pendiente(s) de aprobación') ?>)
+                <button type="button" class="btn-accion btn-secondary-lab" disabled style="opacity: 0.65; cursor: not-allowed; font-size: 12.5px; padding: 7px 14px;" title="Para emitir el Informe Consolidado, todas las probetas activas del lote deben estar ensayadas.">
+                    <i class="fa-solid fa-lock"></i> Consolidado Pendiente (<?= max(0, $totalProbetasPublicas - $totalEnsayadasPublicas) ?> probeta(s) por ensayar)
                 </button>
             <?php endif; ?>
         </div>
@@ -947,6 +1057,11 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
         <form method="POST" action="/Cycsa/publico/laboratorio/registrar-rotura">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+            <input type="hidden" name="id_detalle_lote" value="<?= $hcIdDetVal ?>">
+            <input type="hidden" name="lote_key" value="<?= htmlspecialchars($hcLoteKeyVal, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="fecha_lote" value="<?= htmlspecialchars($hcFechaLoteVal, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="especimenes_ids_lote" value="<?= htmlspecialchars($hcEspIdsCsv, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="id_tecnico_hoja" value="<?= $hcTecIdLote ?>">
             <input type="hidden" id="rot_muestra_id" name="muestra_id" value="">
             <input type="hidden" id="rot_especimen_id" name="especimen_id" value="">
             <input type="hidden" id="rot_plan_edad_id" name="plan_edad_id" value="">
@@ -1129,6 +1244,23 @@ $pctLoteAvance = $totalProbetas > 0 ? min(100, (int)round(($totalEnsayadas / $to
         <form method="POST" action="/Cycsa/publico/laboratorio/registrar-roturas-lote">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_hoja" value="<?= (int)$id_hoja ?>">
+            <input type="hidden" name="id_detalle_lote" value="<?= $hcIdDetVal ?>">
+            <input type="hidden" name="lote_key" value="<?= htmlspecialchars($hcLoteKeyVal, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="fecha_lote" value="<?= htmlspecialchars($hcFechaLoteVal, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="especimenes_ids_lote" value="<?= htmlspecialchars($hcEspIdsCsv, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="id_tecnico_hoja" value="<?= $hcTecIdLote ?>">
+            <div style="background: <?= !empty($hcUsadaEsteLote) ? '#f0fdf4' : ($hcDispLote > 0 ? '#f0fdf4' : '#fffbeb') ?>; border: 1px solid <?= $hcDispLote > 0 || !empty($hcUsadaEsteLote) ? '#bbf7d0' : '#fde68a' ?>; border-radius: 7px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; color: #1e293b; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div>
+                    <i class="fa-solid fa-clipboard-list" style="color: <?= $hcDispLote > 0 || !empty($hcUsadaEsteLote) ? '#15803d' : '#d97706' ?>;"></i>
+                    <?php if (!empty($hcUsadaEsteLote)): ?>
+                        <strong>Hoja de Campo del lote ya descontada:</strong> <?= htmlspecialchars((string)$hcUsadaEsteLote['codigo_formato'], ENT_QUOTES, 'UTF-8') ?> #<?= (int)$hcUsadaEsteLote['numero'] ?> (no se descontará otra).
+                    <?php elseif (!empty($hcProxLote)): ?>
+                        <strong>Hoja de Campo (<?= htmlspecialchars($hcTecNomLote, ENT_QUOTES, 'UTF-8') ?>):</strong> tienes <strong><?= $hcDispLote ?> disponible(s)</strong>. Al terminar este lote se descontará automáticamente <strong><?= htmlspecialchars((string)$hcProxLote['codigo_formato'], ENT_QUOTES, 'UTF-8') ?> #<?= (int)$hcProxLote['numero'] ?></strong>.
+                    <?php else: ?>
+                        <strong>Aviso:</strong> sin hojas de campo asignadas disponibles para descontar al finalizar el lote.
+                    <?php endif; ?>
+                </div>
+            </div>
 
             <div style="overflow-x: auto; margin-bottom: 16px;">
                 <table class="tabla-lab" style="font-size: 11.5px;">
@@ -1330,6 +1462,11 @@ async function romperAutomaticoDesdeMatriz(muestraId, espId, codigoLab, planEdad
         fd.append('csrf_token', <?= json_encode((string)($_SESSION['csrf_token'] ?? '')) ?>);
         fd.append('formato_respuesta', 'json');
         fd.append('id_hoja', '<?= (int)$id_hoja ?>');
+        fd.append('id_detalle_lote', '<?= $hcIdDetVal ?>');
+        fd.append('lote_key', <?= json_encode($hcLoteKeyVal) ?>);
+        fd.append('fecha_lote', <?= json_encode($hcFechaLoteVal) ?>);
+        fd.append('especimenes_ids_lote', <?= json_encode($hcEspIdsCsv) ?>);
+        fd.append('id_tecnico_hoja', '<?= $hcTecIdLote ?>');
         fd.append('muestra_id', String(muestraId));
         fd.append('especimen_id', String(espId));
         fd.append('plan_edad_id', String(planEdadId));
@@ -1892,3 +2029,12 @@ function abrirPreviewSeleccionInforme() {
         </form>
     </div>
 </div>
+<?php if (!empty($abrirBatchAuto) && !empty($probetasPendientesLote)): ?>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (typeof abrirModalRoturaLoteBatch === 'function') {
+        abrirModalRoturaLoteBatch();
+    }
+});
+</script>
+<?php endif; ?>

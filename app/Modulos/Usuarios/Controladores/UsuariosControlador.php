@@ -106,6 +106,9 @@ class UsuariosControlador extends ControladorBase {
             if ($modelo->guardarUsuario($nombre, $email, $password, $id_rol, $permisosJson)) {
                 $db = \Cycsa\Nucleo\Conexion::obtenerInstancia();
                 $lastId = $db->lastInsertId();
+                if (class_exists(\Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::class)) {
+                    \Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::sincronizarTecnicosRealesDesdeUsuarios($db);
+                }
                 registrarBitacora('usuarios', 'crear', 'Creado usuario: ' . $nombre . ' (correo: ' . $email . ')', $lastId);
                 $_SESSION['exito'] = "Usuario '$nombre' ($email) registrado exitosamente en el sistema.";
             } else {
@@ -195,6 +198,9 @@ class UsuariosControlador extends ControladorBase {
         }
 
         $modelo->actualizar((int)$id, $datosActualizados);
+        if (class_exists(\Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::class)) {
+            \Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::sincronizarTecnicosRealesDesdeUsuarios(\Cycsa\Nucleo\Conexion::obtenerInstancia());
+        }
         registrarBitacora('usuarios', 'editar', 'Actualizado usuario: ' . $nombre . ' (correo: ' . $email . ')', (int)$id);
         $respuesta->redirigir('/Cycsa/publico/usuarios');
         return;

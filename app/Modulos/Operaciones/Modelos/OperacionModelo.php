@@ -53,7 +53,7 @@ class OperacionModelo extends ModeloBase {
         $consecutivo = (int)$stmt->fetchColumn() + 1;
         $codigoOS = sprintf("OS-%d-%04d", $anio, $consecutivo);
 
-        $stmtCot = $this->db->prepare("SELECT atencion_a, nombre_proyecto, condicion_pago, id_cliente, id_cliente_factura, id_cliente_informe, condicion_comercial FROM cotizaciones WHERE id = :id_cot");
+        $stmtCot = $this->db->prepare("SELECT atencion_a, nombre_proyecto, condicion_pago, id_cliente, id_cliente_factura, id_cliente_informe, condicion_comercial, es_mensual, incluir_anexo_tecnico, anexo_tecnico FROM cotizaciones WHERE id = :id_cot");
         $stmtCot->execute(['id_cot' => $idCotizacion]);
         $cotData = $stmtCot->fetch(PDO::FETCH_ASSOC) ?: [];
 
@@ -61,9 +61,10 @@ class OperacionModelo extends ModeloBase {
         $idClienteInforme = $cotData['id_cliente_informe'] ?? $cotData['id_cliente'] ?? null;
         $condComercial = !empty($cotData['condicion_comercial']) ? $cotData['condicion_comercial'] : (str_contains(strtolower($cotData['condicion_pago'] ?? ''), 'credito') ? 'credito' : 'contado');
 
-        $sql = "INSERT INTO ordenes_servicio (codigo_os, id_cotizacion, id_cliente, id_cliente_factura, id_cliente_informe, condicion_comercial, atencion_a, nombre_proyecto, forma_pago, tipo_contrato, fecha_emision, estado, fecha_muestreo, hora_muestreo, tecnico_muestreo, vehiculo_muestreo) 
-                VALUES (:codigo_os, :id_cotizacion, :id_cliente, :id_cliente_factura, :id_cliente_informe, :condicion_comercial, :atencion_a, :nombre_proyecto, :forma_pago, :tipo_contrato, CURRENT_DATE, 'Estado 1: Recepcion', :fecha_m, :hora_m, :tecnico_m, :vehiculo_m)";
+        $sql = "INSERT INTO ordenes_servicio (codigo_os, id_cotizacion, id_cliente, id_cliente_factura, id_cliente_informe, condicion_comercial, atencion_a, nombre_proyecto, forma_pago, tipo_contrato, es_multimes, fecha_emision, estado, fecha_muestreo, hora_muestreo, tecnico_muestreo, vehiculo_muestreo) 
+                VALUES (:codigo_os, :id_cotizacion, :id_cliente, :id_cliente_factura, :id_cliente_informe, :condicion_comercial, :atencion_a, :nombre_proyecto, :forma_pago, :tipo_contrato, :es_multimes, CURRENT_DATE, 'Estado 1: Recepcion', :fecha_m, :hora_m, :tecnico_m, :vehiculo_m)";
         $stmtInsert = $this->db->prepare($sql);
+        $esMensCotOp = !empty($cotData['es_mensual']) ? 1 : 0;
         $stmtInsert->execute([
             'codigo_os' => $codigoOS,
             'id_cotizacion' => $idCotizacion,
@@ -75,11 +76,24 @@ class OperacionModelo extends ModeloBase {
             'nombre_proyecto' => $cotData['nombre_proyecto'] ?? '',
             'forma_pago' => $cotData['condicion_pago'] ?? 'Pago contra entrega',
             'tipo_contrato' => $tipoContrato,
+            'es_multimes' => $esMensCotOp,
             'fecha_m' => !empty($fechaMuestreo) ? $fechaMuestreo : null,
             'hora_m' => !empty($horaMuestreo) ? $horaMuestreo : null,
             'tecnico_m' => !empty($tecnicoMuestreo) ? $tecnicoMuestreo : null,
             'vehiculo_m' => !empty($vehiculoMuestreo) ? $vehiculoMuestreo : null
         ]);
+        $idOsCreadaOp = (int)$this->db->lastInsertId();
+        if (class_exists(\Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::class)) {
+            $tieneAnxOp = !empty($cotData['incluir_anexo_tecnico'])
+                && \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::esAnexoMensualJson($cotData['anexo_tecnico'] ?? null);
+            if ($esMensCotOp === 1 || $tieneAnxOp) {
+                \Cycsa\Modulos\Cotizaciones\Servicios\AnexoServicioMensualServicio::sincronizarEnsayosOperativosEnCotizacion(
+                    $this->db,
+                    $idCotizacion,
+                    $idOsCreadaOp > 0 ? $idOsCreadaOp : null
+                );
+            }
+        }
 
         return $codigoOS;
     }
@@ -1942,7 +1956,10 @@ class OperacionModelo extends ModeloBase {
     }
 
     public function obtenerTecnicosActivos(): array {
-        return $this->db->query("SELECT * FROM tecnicos WHERE activo = 1 ORDER BY nombre ASC")->fetchAll(PDO::FETCH_ASSOC);
+        if (class_exists(\Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::class)) {
+            return \Cycsa\Modulos\HojasCampo\Modelos\HojasCampoModelo::sincronizarTecnicosRealesDesdeUsuarios($this->db);
+        }
+        return $this->db->query("SELECT * FROM tecnicos WHERE activo = 1 AND nombre NOT LIKE '%(Demo)%' ORDER BY nombre ASC")->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function obtenerVehiculosActivos(): array {

@@ -72,18 +72,24 @@ foreach (($os['ensayos'] ?? []) as $ensCond) {
 }
 $condicionesList = array_values(array_unique($condicionesList));
 
-// Resolver logo oficial en base64 para garantizar fidelidad 100% en Dompdf y pantalla
-$logoSrcRgFm39 = '/Cycsa/publico/img/logo.png';
+// Resolver logo oficial completo (con CYCSA) en base64 para garantizar fidelidad 100% en Dompdf y pantalla
+$logoSrcRgFm39 = is_file(dirname(__DIR__, 4) . '/publico/img/logo_cycsa_completo.png')
+    ? '/Cycsa/publico/img/logo_cycsa_completo.png'
+    : '/Cycsa/publico/img/logo.png';
 if ($esModoPdfRgFm39) {
     $candidatosLogo = [
-        dirname(__DIR__, 4) . '/publico/img/logo.png',
-        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_rt_fm_13.png',
+        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_completo.png',
         dirname(__DIR__, 4) . '/publico/img/logo_cycsa.jpg',
+        dirname(__DIR__, 4) . '/publico/img/logo_cycsa_rt_fm_13.png',
+        dirname(__DIR__, 4) . '/publico/img/logo.png',
     ];
     foreach ($candidatosLogo as $rutaLogo) {
         if (is_file($rutaLogo) && is_readable($rutaLogo)) {
+            $infoLogo = @getimagesize($rutaLogo);
             $extLogo = strtolower(pathinfo($rutaLogo, PATHINFO_EXTENSION));
-            $mimeLogo = ($extLogo === 'jpg' || $extLogo === 'jpeg') ? 'image/jpeg' : 'image/png';
+            $mimeLogo = (is_array($infoLogo) && !empty($infoLogo['mime']))
+                ? (string)$infoLogo['mime']
+                : (($extLogo === 'jpg' || $extLogo === 'jpeg') ? 'image/jpeg' : 'image/png');
             $bytesLogo = @file_get_contents($rutaLogo);
             if ($bytesLogo !== false && $bytesLogo !== '') {
                 $logoSrcRgFm39 = 'data:' . $mimeLogo . ';base64,' . base64_encode($bytesLogo);
@@ -681,9 +687,13 @@ $hojasServicioOs = $os['hojas_servicio'] ?? [];
                             $metodoEns = 'Pendiente de verificar';
                         }
                         $unidadEns = trim((string)($ensayo['unidad_medida'] ?? '')) ?: 'Unidad';
-                        $esMensualCantOs = !empty($os['es_multimes'])
-                            || !empty($os['cotizacion_es_mensual'])
-                            || (!empty($ensayo['es_incluido_anexo_mensual']) && (int)$ensayo['es_incluido_anexo_mensual'] === 1);
+                        $esMensualOsDoc = !empty($os['es_multimes']) || !empty($os['cotizacion_es_mensual']);
+                        $esMensualCantOs = function_exists('esDetalleCantidadIlimitada')
+                            ? esDetalleCantidadIlimitada($ensayo, $esMensualOsDoc)
+                            : ($esMensualOsDoc || (!empty($ensayo['es_incluido_anexo_mensual']) && (int)$ensayo['es_incluido_anexo_mensual'] === 1));
+                        $cantFmtOs = function_exists('formatearCantidadDetalleLimpia')
+                            ? formatearCantidadDetalleLimpia($ensayo['cantidad'] ?? 1)
+                            : number_format((float)($ensayo['cantidad'] ?? 1), 1);
                         ?>
                         <tr>
                             <td style="text-align: center; font-weight: 700;"><?= $lineaNum ?></td>
@@ -701,7 +711,7 @@ $hojasServicioOs = $os['hojas_servicio'] ?? [];
                                 <?php if ($esMensualCantOs): ?>
                                     <span title="Cantidad ilimitada (Servicio Mensual)" style="font-size: 16px; font-weight: 700; color: #1F3864;">&infin;</span>
                                 <?php else: ?>
-                                    <?= number_format((float)($ensayo['cantidad'] ?? 1), 1) ?>
+                                    <?= htmlspecialchars($cantFmtOs, ENT_QUOTES, 'UTF-8') ?>
                                 <?php endif; ?>
                             </td>
                             <td style="text-align: center; font-family: monospace; font-weight: 600;">

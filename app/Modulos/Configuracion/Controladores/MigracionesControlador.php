@@ -11,12 +11,17 @@ use Cycsa\Modulos\Configuracion\Servicios\MigradorServicio;
 class MigracionesControlador extends ControladorBase {
 
     public function ejecutar(Peticion $peticion, Respuesta $respuesta): void {
-        $token = $peticion->obtenerParametro('token');
         $rolId = (int)($_SESSION['usuario_rol'] ?? ($_SESSION['usuario_rol_id'] ?? ($_SESSION['rol_id'] ?? 0)));
-        $esAdmin = ($rolId === 1 || $token === 'cycsa_deploy_2026');
+        $esAdmin = (isset($_SESSION['usuario_id']) && $rolId === 1);
 
-        if (!$esAdmin && !isset($_SESSION['usuario_id'])) {
-            $respuesta->redirigir('/Cycsa/publico/login');
+        if (!$esAdmin) {
+            if (!isset($_SESSION['usuario_id'])) {
+                $respuesta->redirigir('/Cycsa/publico/login');
+                return;
+            }
+            $respuesta->establecerCodigoEstado(403);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'Acceso denegado: se requiere rol Administrador para ejecutar migraciones.';
             return;
         }
 

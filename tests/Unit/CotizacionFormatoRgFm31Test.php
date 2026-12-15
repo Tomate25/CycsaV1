@@ -71,7 +71,7 @@ class CotizacionFormatoRgFm31Test extends TestCase
                 'cantidad' => 15,
                 'precio_unitario' => 300.00,
                 'subtotal' => 4500.00,
-                'codigo_servicio' => 'CYCSA-PE-07',
+                'codigo_servicio' => 'CYCSA-RT-FM-22 G',
             ],
         ];
     }
@@ -85,8 +85,11 @@ class CotizacionFormatoRgFm31Test extends TestCase
         $htmlPdf = DocumentoCotizacionRgFm31Servicio::renderCuerpo($cot, $dets, true);
 
         foreach (['pantalla' => $htmlPantalla, 'pdf' => $htmlPdf] as $modo => $html) {
-            $this->assertStringContainsString('CYCSA-RG-FM-31 V2R1', $html, "Falta código en {$modo}");
-            $this->assertStringContainsString('CONSULTORÍA Y CONSTRUCCIÓN S.A', $html, "Falta razón social en {$modo}");
+            $this->assertStringContainsString('CYCSA-RG-FM-31 V2R2', $html, "Falta código V2R2 en {$modo}");
+            $this->assertStringNotContainsString('CYCSA-RG-FM-31 V2R1', $html, "No debe mostrar V2R1 en {$modo}");
+            $this->assertStringContainsString('CONSULTORÍA Y CONSTRUCCIÓN S.A. (CYCSA)', $html, "Falta razón social con CYCSA en {$modo}");
+            $this->assertStringNotContainsString('CYCSA-RT-FM-22 G', $html, "No debe imprimir codigo_servicio debajo del producto en {$modo}");
+            $this->assertStringNotContainsString('rgfm31-item-code', $html, "No debe renderizar badge de código interno bajo producto en {$modo}");
             $this->assertStringContainsString('COTIZACIÓN DE SERVICIOS', $html, "Falta título en {$modo}");
             $this->assertStringContainsString('DATOS DEL CLIENTE', $html, "Falta sección cliente en {$modo}");
             $this->assertStringContainsString('Km 6.5 Carretera a Masaya, Managua', $html, "Falta dirección del cliente en {$modo}");
@@ -112,7 +115,7 @@ class CotizacionFormatoRgFm31Test extends TestCase
         }
 
         // En modo pantalla usa URL pública del logo; en modo PDF incrusta base64
-        $this->assertStringContainsString('/Cycsa/publico/img/logo.png', $htmlPantalla);
+        $this->assertMatchesRegularExpression('#/Cycsa/publico/img/(logo_cycsa_completo|logo_cycsa_rt_fm_13|logo)\.png#', $htmlPantalla);
         $this->assertStringContainsString('data:image/png;base64,', $htmlPdf);
 
         // Verificar alias renderHtmlCuerpo y estilos
@@ -206,5 +209,74 @@ class CotizacionFormatoRgFm31Test extends TestCase
 
         $this->assertStringContainsString('DocumentoCotizacionRgFm31Servicio::renderEstilos', $detalle);
         $this->assertStringContainsString('DocumentoCotizacionRgFm31Servicio::renderCuerpo', $detalle);
+        $this->assertStringNotContainsString('value="<?= $det[\'cantidad\'] ?>"', $editar, 'editar.php no debe imprimir cantidad DECIMAL cruda como 1.00');
+        $this->assertStringContainsString('formatearCantidadDetalleLimpia($det[\'cantidad\'] ?? 1)', $editar);
+        $this->assertStringNotContainsString('number_format($det[\'cantidad\'], 2)', $detalle);
+
+        require_once $root . '/app/Helpers/funciones.php';
+        $this->assertSame('1', formatearCantidadDetalleLimpia('1.00'));
+        $this->assertSame('15', formatearCantidadDetalleLimpia('15.00'));
+        $this->assertSame('2.5', formatearCantidadDetalleLimpia('2.50'));
+    }
+
+    public function testSeccionEditableCondicionesTrabajoEquipoEnCotizacionWebYPdf(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $crear = (string)file_get_contents($root . '/app/Modulos/Cotizaciones/Vistas/crear.php');
+        $editar = (string)file_get_contents($root . '/app/Modulos/Cotizaciones/Vistas/editar.php');
+        $partial = (string)file_get_contents($root . '/app/Modulos/Cotizaciones/Vistas/partials/condiciones_operacion_equipo_form.php');
+
+        $this->assertStringContainsString('condiciones_operacion_equipo_form.php', $crear);
+        $this->assertStringContainsString('condiciones_operacion_equipo_form.php', $editar);
+        $this->assertStringContainsString('name="notas[condiciones_equipo_titulo]"', $partial);
+        $this->assertStringContainsString('name="notas[condiciones_equipo_texto]"', $partial);
+
+        // Inactiva o vacía -> no se imprime
+        $cotSin = [
+            'codigo' => 'COT-2026-EQ0',
+            'version' => 1,
+            'fecha_creacion' => '2026-12-14 10:00:00',
+            'configuracion_notas' => json_encode([
+                'digital_pdf' => '1',
+                'condiciones_equipo_activa' => '0',
+                'condiciones_equipo_texto' => 'No debe salir',
+            ], JSON_UNESCAPED_UNICODE),
+        ];
+        $this->assertNull(DocumentoCotizacionRgFm31Servicio::resolverCondicionesEquipo($cotSin));
+        $htmlSin = DocumentoCotizacionRgFm31Servicio::renderCuerpo($cotSin, [], false);
+        $this->assertStringNotContainsString('No debe salir', $htmlSin);
+
+        // Activa con título personalizado y múltiples líneas -> sale en web y PDF
+        $cotCon = [
+            'codigo' => 'COT-2026-EQ1',
+            'version' => 1,
+            'fecha_creacion' => '2026-12-14 10:00:00',
+            'cliente_nombre' => 'Constructora Prueba S.A.',
+            'nombre_proyecto' => 'Proyecto Equipo',
+            'subtotal' => 1000,
+            'descuento' => 0,
+            'impuesto' => 150,
+            'total' => 1150,
+            'configuracion_notas' => json_encode([
+                'digital_pdf' => '1',
+                'condiciones_equipo_activa' => '1',
+                'condiciones_equipo_titulo' => 'CONDICIONES DE OPERACIÓN DEL EQUIPO EN OBRA',
+                'condiciones_equipo_texto' => "- Jornada de 8 horas diurnas.\n• El cliente garantiza energía y resguardo 24/7.",
+            ], JSON_UNESCAPED_UNICODE),
+        ];
+        $res = DocumentoCotizacionRgFm31Servicio::resolverCondicionesEquipo($cotCon);
+        $this->assertIsArray($res);
+        $this->assertSame('CONDICIONES DE OPERACIÓN DEL EQUIPO EN OBRA', $res['titulo']);
+        $this->assertCount(2, $res['lineas']);
+        $this->assertSame('Jornada de 8 horas diurnas.', $res['lineas'][0]);
+
+        $htmlCon = DocumentoCotizacionRgFm31Servicio::renderCuerpo($cotCon, [], false);
+        $this->assertStringContainsString('CONDICIONES DE OPERACIÓN DEL EQUIPO EN OBRA', $htmlCon);
+        $this->assertStringContainsString('Jornada de 8 horas diurnas.', $htmlCon);
+        $this->assertStringContainsString('El cliente garantiza energía y resguardo 24/7.', $htmlCon);
+
+        require_once $root . '/app/Helpers/funciones.php';
+        $pdf = generarCotizacionPDF($cotCon, []);
+        $this->assertStringStartsWith('%PDF-', $pdf);
     }
 }

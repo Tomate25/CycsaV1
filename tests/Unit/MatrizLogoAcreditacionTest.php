@@ -141,6 +141,45 @@ class MatrizLogoAcreditacionTest extends TestCase {
 
         $this->assertNotEmpty($salida);
         $this->assertStringContainsString('MC-0001-26', $salida);
-        $this->assertStringContainsString('<td style="font-weight: bold;">1</td>', $salida);
+        $this->assertStringContainsString('Viga 1', $salida);
+        $this->assertStringContainsString('linea-azul-superior', $salida);
+        $this->assertStringContainsString('class="td-code"', $salida);
+    }
+
+    public function testFormatoOficialUnificadoConLineaAzulEnAcreditadosYNoAcreditados(): void {
+        // Producto NO acreditado (ej. Bloques): mismo formato oficial + barra azul superior, SIN sello PJLA
+        $detalleNoAcred = [
+            'id' => 201,
+            'codigo_os' => 'OS-2026-0201',
+            'descripcion_ensayo' => 'Resistencia de Bloques',
+            'archivo_markdown' => 'formato_de_resistencia_de_bloques.md',
+            'resultados_json' => json_encode(['filas' => [['Descripción' => 'Carga', 'Unidad' => 'lb', 'Resultado' => '45000']]])
+        ];
+        $detalle = $detalleNoAcred;
+        $muestrasSeteadas = [];
+        $columnas = [];
+        $metadatos = null;
+        ob_start();
+        require dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php';
+        $htmlNoAcred = (string)ob_get_clean();
+
+        $this->assertStringContainsString('class="linea-azul-superior"', $htmlNoAcred);
+        $this->assertStringContainsString('class="codigo-formato-sub"', $htmlNoAcred);
+        $this->assertStringNotContainsString('class="badge-doc-oficial"', $htmlNoAcred);
+        $this->assertStringNotContainsString('class="logo-acreditacion-print"', $htmlNoAcred);
+
+        // Mismo producto marcado explícitamente como Acreditado en RT-FM-13: agrega sello PJLA manteniendo el mismo formato oficial
+        $detalleAcred = $detalleNoAcred;
+        $detalleAcred['hoja_es_acreditado'] = 1;
+        $detalle = $detalleAcred;
+        $metadatos = null;
+        ob_start();
+        require dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php';
+        $htmlAcred = (string)ob_get_clean();
+
+        $this->assertStringContainsString('class="linea-azul-superior"', $htmlAcred);
+        $this->assertStringContainsString('class="logo-acreditacion-print"', $htmlAcred);
+        $this->assertStringContainsString('sello_acreditacion_pjla_134013.png', $htmlAcred);
+        $this->assertStringNotContainsString('class="badge-doc-oficial"', $htmlAcred);
     }
 }

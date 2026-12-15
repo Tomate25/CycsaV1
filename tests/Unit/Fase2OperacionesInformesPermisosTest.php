@@ -357,26 +357,26 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $this->assertStringContainsString('/Cycsa/publico/operaciones/descargar-matriz-pdf?id_detalle=', $htmlOS);
         $this->assertStringContainsString('abrirModalEnviarInformeOS(', $htmlOS);
 
-        // 5. Nuevo módulo independiente Captura Técnica (/captura-tecnica) y Operaciones Documento Terminado (/operaciones/documento)
+        // 5. Captura Técnica deshabilitada y consolidada en Laboratorio (/laboratorio); rutas /captura-tecnica conservadas para redirección
         $rutasWeb = (string)file_get_contents(dirname(__DIR__, 2) . '/rutas/web.php');
         $this->assertStringContainsString("'/captura-tecnica'", $rutasWeb);
         $this->assertStringContainsString("'/captura-tecnica/llenar'", $rutasWeb);
         $this->assertStringContainsString("'/operaciones/documento'", $rutasWeb);
 
         $panelCtrlSrc = (string)file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Usuarios/Controladores/PanelControlador.php');
-        $this->assertStringContainsString("'/Cycsa/publico/captura-tecnica'", $panelCtrlSrc);
-        $this->assertStringContainsString("'nombre' => 'Captura Técnica'", $panelCtrlSrc);
+        $this->assertStringContainsString("'/Cycsa/publico/laboratorio'", $panelCtrlSrc);
+        $this->assertStringNotContainsString("'key' => 'captura_tecnica'", $panelCtrlSrc);
 
-        // Si un técnico (rol 6) intenta entrar a /operaciones o /operaciones/documento, es redirigido a /captura-tecnica
+        // Si un técnico (rol 6) intenta entrar a /operaciones o /operaciones/documento, es redirigido a /laboratorio
         $_SESSION['usuario_rol'] = 6;
         $_SESSION['usuario_permisos'] = ['operaciones' => ['ver' => true, 'crear_editar' => true]];
         $respOpIdx = new TestRespuestaFase2Operaciones();
         $ctrl->index(new Peticion(), $respOpIdx);
-        $this->assertSame('/Cycsa/publico/captura-tecnica', $respOpIdx->urlRedirigida);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respOpIdx->urlRedirigida);
 
         $respDoc = new TestRespuestaFase2Operaciones();
         $ctrl->verDocumentoTerminado(new Peticion(), $respDoc);
-        $this->assertSame('/Cycsa/publico/captura-tecnica', $respDoc->urlRedirigida);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respDoc->urlRedirigida);
 
         // Renderizar la vista del nuevo módulo Captura Técnica (100% ciega: identificada por RT-FM-60, sin OS-2026-...)
         $ordenes = [[
@@ -473,9 +473,9 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         $this->assertStringContainsString('Descargar PDF', $htmlDoc);
         $this->assertStringContainsString('Enviar al cliente', $htmlDoc);
 
-        // 6. Compactación queda excluida de Captura Técnica (solo se llena en Órdenes de Servicio)
+        // 6. Captura Técnica redirige limpiamente a Laboratorio
         $ctCtrlSrc = (string)file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Controladores/CapturaTecnicaControlador.php');
-        $this->assertStringContainsString('esItemCompactacion', $ctCtrlSrc);
+        $this->assertStringContainsString('/Cycsa/publico/laboratorio', $ctCtrlSrc);
         $printSrc = (string)file_get_contents(dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php');
         $this->assertStringNotContainsString('Observaciones y Condiciones del Ensayo', $printSrc);
         $this->assertStringNotContainsString('Declaración de Conformidad e Imparcialidad', $printSrc);
@@ -675,7 +675,7 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         ];
         $respTec = new TestRespuestaFase2Operaciones();
         $ctrl->guardarNotasDocumentoPOST(new Peticion(), $respTec);
-        $this->assertSame('/Cycsa/publico/captura-tecnica', $respTec->urlRedirigida);
+        $this->assertSame('/Cycsa/publico/laboratorio', $respTec->urlRedirigida);
 
         // 2. Supervisor / Admin (Rol 1) guarda notas y cláusula sin alterar las filas existentes
         $_SESSION['usuario_rol'] = 1;
@@ -787,5 +787,101 @@ class Fase2OperacionesInformesPermisosTest extends TestCase {
         );
         $this->assertSame('2.04', $resFino['filas_matriz'][0]['Absorción de agregados Fino ((%) (P/P))'] ?? '');
         $this->assertSame('2.579', $resFino['filas_matriz'][0]['Gravedad Específica.'] ?? '');
+    }
+
+    public function testAsteriscosPorColumnaUnoYDosEnDocumentoImpresionYPdf(): void {
+        $detalle = [
+            'id' => 9910,
+            'codigo_os' => 'OS-2026-AST',
+            'descripcion_ensayo' => 'Compactación de Suelo',
+            'archivo_markdown' => 'compactacion_densimetro_nuclear.md',
+            'codigo_documento' => 'CYCSA-RT-FM-22 B V1-R2',
+            'cliente_nombre' => 'CONSTRUCTORA ASTERISCO',
+            'nombre_proyecto' => 'Muelle Norte',
+            'resultados_json' => json_encode([
+                'version_actual' => 1,
+                'filas' => [
+                    [
+                        'Código laboratorio' => 'MS-5255-25',
+                        'Nombre muestra' => 'Base explanada',
+                        'P.V.S Max (kg/m³)' => '2056',
+                        'Humedad Óptima ((% )(P/P))' => '6',
+                        'P.V.S.Sitio (kg/m³)' => '2056',
+                    ],
+                    [
+                        'Código laboratorio' => 'MS-5256-25',
+                        'Nombre muestra' => 'Base explanada',
+                        'P.V.S Max (kg/m³)' => '2056',
+                        'Humedad Óptima ((% )(P/P))' => '6',
+                        'P.V.S.Sitio (kg/m³)' => '2056',
+                    ],
+                ],
+                'metadatos' => [
+                    'columnas_asteriscos_mapa' => [
+                        'P.V.S Max (kg/m³)' => '**',
+                        'Humedad Óptima ((% )(P/P))' => '*',
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ];
+
+        $columnas = ['Código laboratorio', 'Nombre muestra', 'P.V.S Max (kg/m³)', 'Humedad Óptima ((% )(P/P))', 'P.V.S.Sitio (kg/m³)'];
+        $schemaInfo = obtenerEsquemaPlantillaEnsayo('compactacion_densimetro_nuclear.md');
+        $metadatos = resolverMetadatosEnsayo($detalle, $schemaInfo, [
+            'columnas_asteriscos_mapa' => [
+                'P.V.S Max (kg/m³)' => '**',
+                'Humedad Óptima ((% )(P/P))' => '*',
+            ],
+        ]);
+        $this->assertSame('**', $metadatos['columnas_asteriscos_mapa']['P.V.S Max (kg/m³)'] ?? '');
+        $this->assertSame('*', $metadatos['columnas_asteriscos_mapa']['Humedad Óptima ((% )(P/P))'] ?? '');
+
+        // 1. Vista Documento en Operaciones: barra interactiva + prefijos en encabezado y en todas las celdas de la columna
+        $idDetalle = 9910;
+        $idHoja = 0;
+        $filasDocumento = json_decode($detalle['resultados_json'], true)['filas'];
+        $columnasDocumento = $columnas;
+        $versionActual = 1;
+        $codigoInformeConsecutivo = 'CYCSA-INF-MS-5255-5256-26';
+        $pagoAutorizadoEnvio = true;
+        $estadoRecepcionDoc = 'aprobada';
+        $motivoDevRecepcionDoc = '';
+        $esCompactacionDoc = true;
+        $ensayosHojaDoc = [];
+        $_SESSION['usuario_rol'] = 1;
+        $_SESSION['csrf_token'] = 'csrf_ast_test';
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/documento_terminado.php';
+        $htmlDoc = ob_get_clean();
+
+        $this->assertStringContainsString('id="barra-asteriscos-columnas"', $htmlDoc);
+        $this->assertStringContainsString('** P.V.S Max (kg/m³)', $htmlDoc);
+        $this->assertStringContainsString('* Humedad Óptima ((% )(P/P))', $htmlDoc);
+        $this->assertStringContainsString('** 2056', $htmlDoc);
+        $this->assertStringContainsString('* 6', $htmlDoc);
+
+        // 2. Vista Impresión (matriz_print.php): mismos prefijos * y ** en encabezado y cada fila de la columna
+        $sinLogo = true;
+        $sinLogoAcreditacion = true;
+        $muestrasSeteadas = [];
+        ob_start();
+        include dirname(__DIR__, 2) . '/app/Modulos/Operaciones/Vistas/matriz_print.php';
+        $htmlPrint = ob_get_clean();
+
+        $this->assertStringContainsString('** P.V.S Max (kg/m³)', $htmlPrint);
+        $this->assertStringContainsString('* Humedad Óptima ((% )(P/P))', $htmlPrint);
+        $this->assertSame(2, substr_count($htmlPrint, '** 2056'), 'Todas las filas de la columna marcada con ** deben mostrar el prefijo **.');
+        $this->assertSame(2, substr_count($htmlPrint, '* 6'), 'Todas las filas de la columna marcada con * deben mostrar el prefijo *.');
+        $this->assertStringContainsString('fuera del alcance de acreditación', $htmlPrint);
+
+        // 3. Helpers de asteriscos y generador PDF oficial (generarMatrizTecnicaPDF)
+        $mapaPdfCheck = resolverMapaAsteriscosColumnas($metadatos);
+        $this->assertSame('** P.V.S Max (kg/m³)', formatearEncabezadoConAsterisco('P.V.S Max (kg/m³)', $mapaPdfCheck));
+        $this->assertSame('* Humedad Óptima ((% )(P/P))', formatearEncabezadoConAsterisco('Humedad Óptima ((% )(P/P))', $mapaPdfCheck));
+        $this->assertSame('** 2056', formatearValorCeldaConAsterisco('2056', 'P.V.S Max (kg/m³)', $mapaPdfCheck));
+        $this->assertSame('* 6', formatearValorCeldaConAsterisco('6', 'Humedad Óptima ((% )(P/P))', $mapaPdfCheck));
+        $this->assertSame('2056', formatearValorCeldaConAsterisco('2056', 'P.V.S.Sitio (kg/m³)', $mapaPdfCheck));
+        $pdfBytes = generarMatrizTecnicaPDF($detalle, [], $columnas, '', ['sin_logo' => true, 'sin_logo_acreditacion' => true]);
+        $this->assertStringStartsWith('%PDF-', $pdfBytes);
     }
 }

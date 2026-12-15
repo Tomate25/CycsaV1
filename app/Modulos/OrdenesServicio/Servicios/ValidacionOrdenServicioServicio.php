@@ -203,6 +203,74 @@ class ValidacionOrdenServicioServicio
     }
 
     /**
+     * Registra automáticamente la firma digital de autorización (Casilla 1: Autorizado por Administración)
+     * capturando el usuario autenticado que aprueba la Orden de Servicio (desde "Aprobar O/S" o
+     * "Guardar y Aprobar O/S"). Es idempotente e inmutable: si ya existe firma previa, la conserva.
+     *
+     * @return array{ok: bool, mensaje: string, ya_registrada?: bool, usuario_nombre?: string}
+     */
+    public static function registrarAutorizacionAlAprobarOS(
+        PDO $db,
+        int $idOs,
+        int $usuarioId,
+        int $rolId = 0,
+        string $nombreFallback = ''
+    ): array {
+        if (!self::esquemaDisponible($db)) {
+            return ['ok' => false, 'mensaje' => 'Esquema de validaciones RG-FM-39 V1R1 no instalado.'];
+        }
+
+        $os = self::obtenerFilaOs($db, $idOs);
+        if (!$os) {
+            return ['ok' => false, 'mensaje' => 'Orden de Servicio no encontrada.'];
+        }
+        if (!empty($os['autorizado_admin_fecha'])) {
+            return [
+                'ok' => true,
+                'ya_registrada' => true,
+                'usuario_nombre' => (string)($os['autorizado_admin_nombre'] ?? ''),
+                'mensaje' => 'Firma de autorización ya registrada previamente.',
+            ];
+        }
+
+        $u = self::resolverUsuarioRegistrado($db, $usuarioId, $rolId, $nombreFallback);
+        $ahora = date('Y-m-d H:i:s');
+
+        $db->prepare("
+            UPDATE ordenes_servicio
+            SET autorizado_admin_usuario_id = :uid,
+                autorizado_admin_nombre = :unom,
+                autorizado_admin_fecha = :fec
+            WHERE id = :id_os AND autorizado_admin_fecha IS NULL
+        ")->execute([
+            'uid' => $u['id'] > 0 ? $u['id'] : null,
+            'unom' => $u['nombre'],
+            'fec' => $ahora,
+            'id_os' => $idOs,
+        ]);
+
+        self::registrarHistorial($db, [
+            'id_os' => $idOs,
+            'campo_validacion' => 'autorizado_admin',
+            'accion' => 'validar',
+            'usuario_id' => $u['id'] > 0 ? $u['id'] : null,
+            'usuario_nombre' => $u['nombre'],
+            'cargo_rol' => $u['rol_nombre'] ?: 'Aprobación de Orden de Servicio',
+            'estado_anterior' => (string)($os['estado'] ?? ''),
+            'estado_nuevo' => 'Aprobada',
+            'valor_nuevo' => $u['nombre'] . ' | ' . $ahora,
+            'motivo' => 'Firma digital de autorización registrada automáticamente al aprobar la Orden de Servicio (CYCSA-RG-FM-39 V1R1).',
+        ]);
+
+        return [
+            'ok' => true,
+            'ya_registrada' => false,
+            'usuario_nombre' => $u['nombre'],
+            'mensaje' => 'Firma de autorización registrada automáticamente (' . $u['nombre'] . ').',
+        ];
+    }
+
+    /**
      * Casilla 2: Recibido por Coordinación de Laboratorio y/o Recepción de Muestras y Atención al Cliente.
      *
      * @return array{ok: bool, mensaje: string}

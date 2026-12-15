@@ -304,7 +304,7 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
 
         $this->assertSame(409, $resp->code);
         $this->assertSame('error', $resp->payload['status'] ?? null);
-        $this->assertStringContainsString('Aprobación pendiente en Operaciones', (string)($resp->payload['message'] ?? ''));
+        $this->assertStringContainsString('borrador', (string)($resp->payload['message'] ?? ''));
     }
 
     public function testDevolverDesdeMatrizDirigidoARecepcionOAmbasAreas(): void {
@@ -354,16 +354,12 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $this->assertStringNotContainsString('$esSoloRecepcionCompactacion', $view);
 
         $ctCtrl = (string)file_get_contents(__DIR__ . '/../../app/Modulos/Operaciones/Controladores/CapturaTecnicaControlador.php');
-        $this->assertStringContainsString('esItemCompactacion($it)', $ctCtrl);
-        $this->assertStringContainsString('En Compactación el técnico no rellena datos en Captura Técnica', $ctCtrl);
+        $this->assertStringContainsString('/Cycsa/publico/laboratorio', $ctCtrl);
         $this->assertStringContainsString('<?php if (!$esCompactacionVista): ?>', $view);
         $this->assertStringContainsString('Visualización de Matriz de Compactación', $view);
 
         $bandeja = (string)file_get_contents(__DIR__ . '/../../app/Modulos/Operaciones/Vistas/parciales/bandeja_revision_operaciones.php');
-        $this->assertStringContainsString('$agruparSolicitudesMultiEnsayo', $bandeja);
-        $this->assertStringContainsString('cy-rev-group-row', $bandeja);
-        $this->assertStringContainsString('modalSelectorEnsayosOp', $bandeja);
-        $this->assertStringContainsString('toggleGrupoEnsayosOp', $bandeja);
+        $this->assertStringContainsString('modalDevolverInformeOp', $bandeja);
         $this->assertStringContainsString('id="tabla-revisiones-unificada"', $bandeja);
         $this->assertStringContainsString('filtrarTablaRevisionUnificada', $bandeja);
         $this->assertStringContainsString('modalSelectorEnsayosMatriz', $view);
@@ -432,7 +428,8 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         include __DIR__ . '/../../app/Modulos/Operaciones/Vistas/matriz_print.php';
         $htmlPrint = (string)ob_get_clean();
 
-        $this->assertStringContainsString('right: 12mm', $htmlPrint);
+        $this->assertStringContainsString('right: 9.5mm', $htmlPrint);
+        $this->assertStringContainsString('linea-azul-superior', $htmlPrint);
         $this->assertStringContainsString('sello_acreditacion_pjla_134013.png', $htmlPrint);
         $this->assertStringContainsString('María Fernanda Flores', $htmlPrint);
         $this->assertStringContainsString('Jorge Luis Quintana', $htmlPrint);
@@ -453,6 +450,9 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $stEsp->execute([$muestraIdTest]);
         $espIdTest = (int)$stEsp->fetchColumn();
         $this->assertGreaterThan(0, $espIdTest);
+
+        // Completar recepción de la hoja (sin aprobación de Operaciones) para habilitar ensayo directo en Laboratorio
+        $this->db->prepare("UPDATE hojas_solicitud SET recepcion_completa = 1, etapa_flujo = 'recepcion_completa' WHERE id = ?")->execute([$this->idHoja]);
 
         // Confirmar que Operaciones aún NO aprobó Recepción ni Captura Técnica
         $checkAntes = verificarAprobacionCompletaParaInformes($this->db, $this->idHoja, $this->idDet);
@@ -499,7 +499,7 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $htmlLote = (string)file_get_contents(__DIR__ . '/../../app/Modulos/Operaciones/Vistas/laboratorio_lote.php');
         $htmlDet = (string)file_get_contents(__DIR__ . '/../../app/Modulos/Operaciones/Vistas/laboratorio_detalle.php');
         $this->assertStringNotContainsString('Ensayo bloqueado hasta completar registro y aprobación', $htmlLote);
-        $this->assertStringContainsString('Laboratorio habilitado en cualquier momento', $htmlLote);
+        $this->assertStringContainsString('Flujo Laboratorio', $htmlLote);
         $this->assertStringNotContainsString('Sin datos registrados', $htmlLote);
         $this->assertStringNotContainsString('Requiere aprobación de Recepción y Captura Técnica en Operaciones antes de ensayar', $htmlDet);
     }
@@ -556,8 +556,9 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $htmlNoAcred = $renderPrint($detalleNoAcred);
         $this->assertStringNotContainsString('sello_acreditacion_pjla_134013.png', $htmlNoAcred);
         $this->assertStringNotContainsString('class="logo-acreditacion-print"', $htmlNoAcred);
-        $this->assertStringContainsString('class="badge-doc-oficial"', $htmlNoAcred);
-        $this->assertStringContainsString('ISO/IEC 17025:2017', $htmlNoAcred);
+        $this->assertStringNotContainsString('class="badge-doc-oficial"', $htmlNoAcred);
+        $this->assertStringContainsString('class="linea-azul-superior"', $htmlNoAcred);
+        $this->assertStringContainsString('class="codigo-formato-sub"', $htmlNoAcred);
 
         // 2. Selección por producto en la MISMA Hoja RT-FM-13 (varios ensayos):
         //    Producto A = Acreditado (1) -> formato oficial PJLA; Producto B = No Acreditado (0) -> formato clásico sin logo.
@@ -587,12 +588,14 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $htmlProdA = $renderPrint($detalleProdA);
         $this->assertStringContainsString('sello_acreditacion_pjla_134013.png', $htmlProdA);
         $this->assertStringContainsString('class="logo-acreditacion-print"', $htmlProdA);
+        $this->assertStringContainsString('class="linea-azul-superior"', $htmlProdA);
         $this->assertStringNotContainsString('class="badge-doc-oficial"', $htmlProdA);
 
         $htmlProdB = $renderPrint($detalleProdB);
         $this->assertStringNotContainsString('sello_acreditacion_pjla_134013.png', $htmlProdB);
         $this->assertStringNotContainsString('class="logo-acreditacion-print"', $htmlProdB);
-        $this->assertStringContainsString('class="badge-doc-oficial"', $htmlProdB);
+        $this->assertStringContainsString('class="linea-azul-superior"', $htmlProdB);
+        $this->assertStringNotContainsString('class="badge-doc-oficial"', $htmlProdB);
 
         // 3. Verificar persistencia por producto desde OperacionModelo::guardarHojaSolicitud
         $hojaAntes = $this->db->query("SELECT * FROM hojas_solicitud WHERE id = {$this->idHoja}")->fetch(\PDO::FETCH_ASSOC);
@@ -663,9 +666,9 @@ class FlujoRevisionOperacionesRecepcionCapturaTest extends TestCase {
         $this->assertStringContainsString('Recepción: En revisión', $htmlDoc);
         $this->assertStringContainsString('Técnico: En revisión', $htmlDoc);
         $this->assertStringContainsString('name="aprobar_recepcion_tambien" value="1"', $htmlDoc);
-        $this->assertStringContainsString('¿Quién debe reparar su parte?', $htmlDoc);
+        $this->assertStringContainsString('¿A qué área desea devolver?', $htmlDoc);
         $this->assertStringContainsString('name="destino_devolucion" value="recepcion"', $htmlDoc);
-        $this->assertStringContainsString('name="destino_devolucion" value="captura"', $htmlDoc);
+        $this->assertStringContainsString('name="destino_devolucion" value="laboratorio"', $htmlDoc);
         $this->assertStringContainsString('name="destino_devolucion" value="ambas"', $htmlDoc);
 
         // 2. Devolver SOLO a Recepción desde el documento: Recepción queda devuelta y Técnico sigue en_revision

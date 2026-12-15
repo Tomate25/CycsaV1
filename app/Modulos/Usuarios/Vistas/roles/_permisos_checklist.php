@@ -62,7 +62,8 @@ $gruposModulos = [
                 'desc' => 'Facturación comercial, cobros y saldos por cobrar.',
                 'acciones' => [
                     'ver' => ['Ver Facturas y Cobros', 'Consultar facturación y cuentas por cobrar asociadas a órdenes.'],
-                    'crear_editar' => ['Emitir Facturas y Cobros', 'Registrar pagos, notas de crédito y abonos de clientes.']
+                    'crear_editar' => ['Emitir Facturas y Cobros', 'Registrar pagos, notas de cobro y abonos de clientes.'],
+                    'exceder_credito' => ['Autorizar Exceso de Límite de Crédito', 'Permitir facturar a crédito por encima del límite asignado al cliente (registrado en bitácora).']
                 ]
             ]
         ]
@@ -79,6 +80,15 @@ $gruposModulos = [
                     'ver' => ['Ver Bandeja de Recepción', 'Consultar hojas RT-FM-13 y estado de recepción de muestras.'],
                     'crear_editar' => ['Capturar Datos y Completar Recepción', 'Registrar datos de recepción en RT-FM-13 y marcar recepción completa para ingreso a laboratorio.'],
                     'aprobar' => ['Reabrir Recepción / Autorizar Urgencia', 'Reabrir hojas con recepción completa o autorizar ingreso urgente con nota obligatoria.']
+                ]
+            ],
+            'hojas_campo' => [
+                'nombre' => 'Hojas de Campo (Inventario & Trazabilidad)',
+                'icono' => 'fa-clipboard-list',
+                'desc' => 'Control de talonarios, asignación a técnicos, devoluciones a bodega central y alertas de consecutivos.',
+                'acciones' => [
+                    'ver' => ['Ver Inventario y Alertas', 'Consultar disponibilidad, trazabilidad y alertas de hojas de campo.'],
+                    'crear_editar' => ['Ingresar, Asignar y Devolver Hojas', 'Gestionar talonarios, rangos por técnico, devoluciones y anulaciones.']
                 ]
             ],
             'operaciones' => [

@@ -615,6 +615,8 @@
         </div>
     </div>
 
+    <?php include __DIR__ . '/partials/condiciones_operacion_equipo_form.php'; ?>
+
     <!-- SECCIÓN DOCUMENTOS ADJUNTOS / ARCHIVO COMPLEMENTARIO -->
     <div class="seccion-form">
         <h3 class="seccion-titulo"><i class="fa-solid fa-paperclip"></i> Documentos Adjuntos / Archivo Complementario</h3>
@@ -622,9 +624,9 @@
             Permite asociar y archivar un documento complementario (especificaciones, términos o anexos del cliente) a la cotización.
         </p>
         <div>
-            <label class="form-label"><i class="fa-solid fa-file-arrow-up"></i> Adjuntar Archivo Digital (Opcional - PDF, DOCX, XLSX, Imágenes)</label>
-            <input type="file" name="archivo_adjunto" id="archivo_adjunto" class="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg">
-            <span class="cy-meta mt-1 d-block">Formatos aceptados: PDF, DOCX, XLSX, PNG, JPG (Máx. 10MB).</span>
+            <label class="form-label"><i class="fa-solid fa-file-arrow-up"></i> Adjuntar Archivo Digital (Opcional - Cualquier documento)</label>
+            <input type="file" name="archivo_adjunto" id="archivo_adjunto" class="form-control">
+            <span class="cy-meta mt-1 d-block">Formatos aceptados: PDF, Word, Excel, PowerPoint, CSV, TXT, Imágenes, ZIP, CAD y otros documentos (Máx. 25MB).</span>
         </div>
     </div>
 

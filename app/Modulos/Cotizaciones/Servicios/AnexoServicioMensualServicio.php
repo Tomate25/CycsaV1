@@ -75,27 +75,39 @@ class AnexoServicioMensualServicio
             return 0;
         }
 
-        // Verificar si existe columna es_incluido_anexo_mensual
+        // Verificar si existen columnas es_incluido_anexo_mensual y cantidad_ilimitada
         $tieneColFlag = false;
+        $tieneColIlimitada = false;
         try {
             $chk = $db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'es_incluido_anexo_mensual'");
             $tieneColFlag = (bool)($chk && $chk->fetch(\PDO::FETCH_ASSOC));
+            $chkIlim = $db->query("SHOW COLUMNS FROM cotizacion_detalles LIKE 'cantidad_ilimitada'");
+            $tieneColIlimitada = (bool)($chkIlim && $chkIlim->fetch(\PDO::FETCH_ASSOC));
         } catch (\Throwable $e) {
             $tieneColFlag = false;
+            $tieneColIlimitada = false;
         }
 
-        // Productos ya presentes en cotizacion_detalles (para idempotencia)
-        $stmtExist = $db->prepare("SELECT id_producto, descripcion_ensayo FROM cotizacion_detalles WHERE id_cotizacion = :id_cot");
+        // Productos ya presentes en cotizacion_detalles (para idempotencia y sync de cantidad)
+        $selColsEx = $tieneColFlag
+            ? "SELECT id, id_producto, descripcion_ensayo, es_incluido_anexo_mensual, cantidad, unidad_medida, precio_unitario" . ($tieneColIlimitada ? ", cantidad_ilimitada" : "") . " FROM cotizacion_detalles WHERE id_cotizacion = :id_cot"
+            : "SELECT id, id_producto, descripcion_ensayo, cantidad, unidad_medida, precio_unitario" . ($tieneColIlimitada ? ", cantidad_ilimitada" : "") . " FROM cotizacion_detalles WHERE id_cotizacion = :id_cot";
+        $stmtExist = $db->prepare($selColsEx);
         $stmtExist->execute(['id_cot' => $idCotizacion]);
         $existProdIds = [];
         $existDescNorm = [];
+        $existByProdId = [];
+        $existByDescNorm = [];
         foreach ($stmtExist->fetchAll(\PDO::FETCH_ASSOC) as $exRow) {
             if (!empty($exRow['id_producto'])) {
-                $existProdIds[(int)$exRow['id_producto']] = true;
+                $pidEx = (int)$exRow['id_producto'];
+                $existProdIds[$pidEx] = true;
+                $existByProdId[$pidEx] = $exRow;
             }
             $dn = self::normalizarClaveBusqueda((string)($exRow['descripcion_ensayo'] ?? ''));
             if ($dn !== '') {
                 $existDescNorm[$dn] = true;
+                $existByDescNorm[$dn] = $exRow;
             }
         }
 
@@ -129,12 +141,70 @@ class AnexoServicioMensualServicio
             ];
         }
 
-        $sqlIns = $tieneColFlag
-            ? "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad, precio_unitario, subtotal)
-               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, 1, 1, 0.00, 0.00)"
-            : "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal)
-               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, 1, 0.00, 0.00)";
+        if ($tieneColFlag && $tieneColIlimitada) {
+            $sqlIns = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad_ilimitada, cantidad, precio_unitario, subtotal)
+               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, 1, :cant_ilim, :cant, 0.00, 0.00)";
+        } elseif ($tieneColFlag) {
+            $sqlIns = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, es_incluido_anexo_mensual, cantidad, precio_unitario, subtotal)
+               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, 1, :cant, 0.00, 0.00)";
+        } elseif ($tieneColIlimitada) {
+            $sqlIns = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad_ilimitada, cantidad, precio_unitario, subtotal)
+               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant_ilim, :cant, 0.00, 0.00)";
+        } else {
+            $sqlIns = "INSERT INTO cotizacion_detalles (id_cotizacion, id_producto, descripcion_ensayo, condiciones_muestra, procedimiento, unidad_medida, codigo_servicio, norma_astm, observaciones, cantidad, precio_unitario, subtotal)
+               VALUES (:id_cot, :id_prod, :desc, :cond, :proc, :um, :cod, :norma, :obs, :cant, 0.00, 0.00)";
+        }
         $stmtIns = $db->prepare($sqlIns);
+        $stmtUpdCantAnx = $tieneColIlimitada
+            ? $db->prepare("UPDATE cotizacion_detalles SET cantidad = :cant, cantidad_ilimitada = :cant_ilim, unidad_medida = COALESCE(NULLIF(:um, ''), unidad_medida), subtotal = :sub WHERE id = :id")
+            : $db->prepare("UPDATE cotizacion_detalles SET cantidad = :cant, unidad_medida = COALESCE(NULLIF(:um, ''), unidad_medida), subtotal = :sub WHERE id = :id");
+
+        $sincronizarFilaExistente = static function (array $exRowMatch, bool $tieneCantFija, float $cantEnsVal, int $cantIlimVal, string $umEns) use ($stmtUpdCantAnx, $tieneColIlimitada): void {
+            $esAnxRow = !empty($exRowMatch['es_incluido_anexo_mensual']) && (int)$exRowMatch['es_incluido_anexo_mensual'] === 1;
+            $precioUnit = (float)($exRowMatch['precio_unitario'] ?? 0);
+            $cantActual = (float)($exRowMatch['cantidad'] ?? 1);
+            $ilimActual = array_key_exists('cantidad_ilimitada', $exRowMatch) && $exRowMatch['cantidad_ilimitada'] !== null
+                ? (int)$exRowMatch['cantidad_ilimitada']
+                : null;
+
+            if ($esAnxRow) {
+                $paramsU = [
+                    'cant' => $cantEnsVal,
+                    'um' => $umEns,
+                    'sub' => round($cantEnsVal * $precioUnit, 2),
+                    'id' => (int)$exRowMatch['id'],
+                ];
+                if ($tieneColIlimitada) {
+                    $paramsU['cant_ilim'] = $cantIlimVal;
+                }
+                $stmtUpdCantAnx->execute($paramsU);
+                return;
+            }
+
+            // Fila proveniente de la tabla comercial de la cotización (es_incluido_anexo_mensual = 0):
+            // - Si el anexo define cantidad fija explícita, sincronizarla (y marcar cantidad_ilimitada = 0).
+            // - Si el anexo viene vacío (∞) pero la fila ya tiene cantidad numérica > 0 sin bandera, marcar cantidad_ilimitada = 0 para no perder el dígito de cotización.
+            if ($tieneCantFija) {
+                $paramsU = [
+                    'cant' => $cantEnsVal,
+                    'um' => $umEns,
+                    'sub' => round($cantEnsVal * $precioUnit, 2),
+                    'id' => (int)$exRowMatch['id'],
+                ];
+                if ($tieneColIlimitada) {
+                    $paramsU['cant_ilim'] = 0;
+                }
+                $stmtUpdCantAnx->execute($paramsU);
+            } elseif ($tieneColIlimitada && $ilimActual === null && $cantActual > 0) {
+                $stmtUpdCantAnx->execute([
+                    'cant' => $cantActual,
+                    'cant_ilim' => 0,
+                    'um' => '',
+                    'sub' => round($cantActual * $precioUnit, 2),
+                    'id' => (int)$exRowMatch['id'],
+                ]);
+            }
+        };
 
         // Si existe whitelist fija activa en la O/S (tabla singular orden_servicio_ensayos_permitidos), también registrar los detalles incluidos
         $tieneWhitelistActiva = false;
@@ -157,11 +227,23 @@ class AnexoServicioMensualServicio
             $ensNombre = trim((string)($ens['ensayo'] ?? ''));
             $ensNorm = self::normalizarClaveBusqueda($ensNombre);
             $idProdDirecto = !empty($ens['id_producto']) ? (int)$ens['id_producto'] : 0;
+            $tieneCantFija = isset($ens['cantidad']) && $ens['cantidad'] !== '' && $ens['cantidad'] !== null && is_numeric($ens['cantidad']) && (float)$ens['cantidad'] > 0;
+            $cantEnsVal = $tieneCantFija ? (float)$ens['cantidad'] : 1.0;
+            $cantIlimVal = $tieneCantFija ? 0 : 1;
+            $umEnsSync = !empty($ens['unidad_medida']) ? trim((string)$ens['unidad_medida']) : '';
 
             if ($idProdDirecto > 0 && isset($existProdIds[$idProdDirecto])) {
+                $exRowMatch = $existByProdId[$idProdDirecto] ?? null;
+                if ($exRowMatch) {
+                    $sincronizarFilaExistente($exRowMatch, $tieneCantFija, $cantEnsVal, $cantIlimVal, $umEnsSync);
+                }
                 continue;
             }
             if ($idProdDirecto <= 0 && ($ensNorm === '' || isset($existDescNorm[$ensNorm]))) {
+                $exRowMatch = $existByDescNorm[$ensNorm] ?? null;
+                if ($exRowMatch) {
+                    $sincronizarFilaExistente($exRowMatch, $tieneCantFija, $cantEnsVal, $cantIlimVal, $umEnsSync);
+                }
                 continue;
             }
 
@@ -212,6 +294,10 @@ class AnexoServicioMensualServicio
 
             $idProdMatch = $prodMatch ? (int)$prodMatch['id'] : null;
             if ($idProdMatch !== null && isset($existProdIds[$idProdMatch])) {
+                $exRowMatch = $existByProdId[$idProdMatch] ?? null;
+                if ($exRowMatch) {
+                    $sincronizarFilaExistente($exRowMatch, $tieneCantFija, $cantEnsVal, $cantIlimVal, $umEnsSync);
+                }
                 continue;
             }
 
@@ -228,11 +314,12 @@ class AnexoServicioMensualServicio
                 'desc' => $descFinal,
                 'cond' => $prodMatch['condiciones_muestra'] ?? null,
                 'proc' => $prodMatch['procedimiento_muestreo'] ?? $normaFinal,
-                'um' => !empty($prodMatch['unidad_medida']) ? $prodMatch['unidad_medida'] : 'Unidad',
+                'um' => !empty($ens['unidad_medida']) ? trim((string)$ens['unidad_medida']) : (!empty($prodMatch['unidad_medida']) ? $prodMatch['unidad_medida'] : 'Unidad'),
                 'cod' => $prodMatch['codigo_servicio'] ?? null,
                 'norma' => $normaFinal,
                 'obs' => self::MARCADOR_OBSERVACION_INCLUIDO,
-            ]);
+                'cant' => $cantEnsVal,
+            ] + ($tieneColIlimitada ? ['cant_ilim' => $cantIlimVal] : []));
             $nuevoDetId = (int)$db->lastInsertId();
             if ($idProdMatch !== null) {
                 $existProdIds[$idProdMatch] = true;
@@ -453,6 +540,9 @@ class AnexoServicioMensualServicio
                 if (empty($ens['categoria']) && !empty($prodMatch['matriz_tipo'])) {
                     $ens['categoria'] = trim((string)$prodMatch['matriz_tipo']);
                 }
+                if (empty($ens['unidad_medida']) && !empty($prodMatch['unidad_medida'])) {
+                    $ens['unidad_medida'] = trim((string)$prodMatch['unidad_medida']);
+                }
             }
         }
         unset($ens);
@@ -567,6 +657,8 @@ class AnexoServicioMensualServicio
         $ensProdIds = is_array($am['ensayo_id_producto'] ?? null) ? $am['ensayo_id_producto'] : [];
         $ensCodigos = is_array($am['ensayo_codigo'] ?? null) ? $am['ensayo_codigo'] : [];
         $ensNormas = is_array($am['ensayo_norma'] ?? null) ? $am['ensayo_norma'] : [];
+        $ensCants = is_array($am['ensayo_cantidad'] ?? null) ? $am['ensayo_cantidad'] : [];
+        $ensUnidades = is_array($am['ensayo_unidad'] ?? null) ? $am['ensayo_unidad'] : [];
         $keysE = array_values(array_unique(array_merge(
             array_keys($ensCats),
             array_keys($ensNoms),
@@ -584,11 +676,20 @@ class AnexoServicioMensualServicio
             $prodId = !empty($ensProdIds[$ke]) ? (int)$ensProdIds[$ke] : 0;
             $cod = trim((string)($ensCodigos[$ke] ?? ''));
             $nor = trim((string)($ensNormas[$ke] ?? ''));
+            $uni = trim((string)($ensUnidades[$ke] ?? ''));
+            $rawCant = trim((string)($ensCants[$ke] ?? ''));
+            $cantVal = ($rawCant !== '' && is_numeric($rawCant) && (float)$rawCant > 0)
+                ? (float)$rawCant
+                : null;
             $item = [
                 'categoria' => $cat !== '' ? $cat : 'General',
                 'ensayo' => $nom,
                 'incluido' => $activo,
+                'cantidad' => $cantVal,
             ];
+            if ($uni !== '') {
+                $item['unidad_medida'] = $uni;
+            }
             if ($prodId > 0) {
                 $item['id_producto'] = $prodId;
             }
@@ -795,23 +896,36 @@ class AnexoServicioMensualServicio
             $html .= '<div class="anx-mensual-body"><p>' . nl2br($esc($ensIntro)) . '</p></div>';
         }
         $html .= '<table class="anx-mensual-table">';
-        $html .= '<thead><tr><th class="anx-mensual-num">N.º</th><th class="anx-mensual-cat">Categoría</th><th>Producto / Ensayo incluido.</th></tr></thead>';
+        $html .= '<thead><tr><th class="anx-mensual-num">N.º</th><th class="anx-mensual-cat">Categoría</th><th>Producto / Ensayo incluido.</th><th style="width: 18%; text-align: center;">Cantidad</th></tr></thead>';
         $html .= '<tbody>';
         $n = 1;
+        $fontInfin = $esPdf ? '11.5px' : '15px';
         foreach ($ensayosIncluidos as $ens) {
             $cat = trim((string)($ens['categoria'] ?? ''));
             $nom = trim((string)($ens['ensayo'] ?? ''));
             if ($cat === '' && $nom === '') {
                 continue;
             }
+            $tieneCant = isset($ens['cantidad']) && $ens['cantidad'] !== '' && $ens['cantidad'] !== null && is_numeric($ens['cantidad']) && (float)$ens['cantidad'] > 0;
+            if ($tieneCant) {
+                $valC = (float)$ens['cantidad'];
+                $cantDisplay = (abs($valC - round($valC)) < 0.0001)
+                    ? number_format(round($valC), 0, '.', '')
+                    : rtrim(rtrim(number_format($valC, 2, '.', ''), '0'), '.');
+                $uniDisplay = trim((string)($ens['unidad_medida'] ?? '')) ?: 'Unidad';
+                $cantHtml = '<strong>' . $esc($cantDisplay) . '</strong> <span style="font-weight:600; color:#334155;">' . $esc($uniDisplay) . '</span>';
+            } else {
+                $cantHtml = '<span title="Cantidad ilimitada" style="font-size:' . $fontInfin . '; font-weight:700; color:#1F3864;">&infin;</span>';
+            }
             $html .= '<tr>';
             $html .= '<td class="anx-mensual-num">' . $n++ . '</td>';
             $html .= '<td class="anx-mensual-cat">' . $esc($cat) . '</td>';
             $html .= '<td>' . $esc($nom) . '</td>';
+            $html .= '<td style="text-align:center; font-weight:700;">' . $cantHtml . '</td>';
             $html .= '</tr>';
         }
         if ($n === 1) {
-            $html .= '<tr><td colspan="3" style="text-align:center; color:#64748b;">Según detalle de productos y servicios de la oferta económica.</td></tr>';
+            $html .= '<tr><td colspan="4" style="text-align:center; color:#64748b;">Según detalle de productos y servicios de la oferta económica.</td></tr>';
         }
         $html .= '</tbody></table>';
 

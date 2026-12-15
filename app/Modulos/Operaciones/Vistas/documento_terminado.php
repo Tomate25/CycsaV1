@@ -44,7 +44,17 @@ $etiquetaTecDoc = $esCompactacionDoc
 $filas = $filasDocumento ?? [];
 $columnas = $columnasDocumento ?? [];
 $columnMethods = (isset($schemaInfo['column_methods']) && is_array($schemaInfo['column_methods'])) ? $schemaInfo['column_methods'] : [];
-$tieneMetodos = !empty(array_filter($columnMethods, static fn($m) => trim((string)$m) !== ''));
+$tieneColumnaMetodoIntegradaDoc = false;
+foreach ($columnas as $colChkDoc) {
+    if (function_exists('normalizarTextoClavePHP') && stripos(normalizarTextoClavePHP((string)$colChkDoc), 'metododeensayo') !== false) {
+        $tieneColumnaMetodoIntegradaDoc = true;
+        break;
+    }
+}
+$tieneMetodos = !$tieneColumnaMetodoIntegradaDoc && !empty(array_filter($columnMethods, static fn($m) => trim((string)$m) !== ''));
+$hasSampleColsDoc = count($columnas) >= 2 && (stripos((string)$columnas[0], 'código') !== false || stripos((string)$columnas[0], 'codigo') !== false || stripos((string)$columnas[0], 'lab') !== false);
+$spanMetodoDoc = $hasSampleColsDoc ? 2 : 1;
+$startColIdxDoc = $hasSampleColsDoc ? 2 : 1;
 $aliases = (isset($schemaInfo['column_aliases']) && is_array($schemaInfo['column_aliases'])) ? $schemaInfo['column_aliases'] : [];
 
 $cliInfNom = (string)($metadatos['cliente_nombre'] ?? ($detalle['cliente_nombre'] ?? ''));
@@ -69,6 +79,21 @@ $paginasDocOficial = function_exists('paginarFilasInformeOficial')
     ? paginarFilasInformeOficial($filas, $esVerticalDoc, count($notasOficiales))
     : [['pagina' => 1, 'total_paginas' => 1, 'offset_inicio' => 0, 'filas' => $filas, 'es_primera' => true, 'es_ultima' => true]];
 $totalPaginasDoc = count($paginasDocOficial);
+$mapaAsteriscosDoc = function_exists('resolverMapaAsteriscosColumnas')
+    ? resolverMapaAsteriscosColumnas($metadatos)
+    : ['mapa' => [], 'mapa_raw' => [], 'legacy' => []];
+$mapaAsteriscosInicialDoc = [];
+foreach ($columnas as $colAstInit) {
+    $colAstBase = (stripos((string)$colAstInit, 'P.V.S') !== false || stripos((string)$colAstInit, 'volum') !== false)
+        ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$colAstInit)
+        : (string)$colAstInit;
+    $mAstInit = function_exists('obtenerMarcaAsteriscoColumna')
+        ? obtenerMarcaAsteriscoColumna($colAstBase, $mapaAsteriscosDoc)
+        : ['marca' => '', 'estilo' => 'none'];
+    if ($mAstInit['marca'] === '*' || $mAstInit['marca'] === '**') {
+        $mapaAsteriscosInicialDoc[$colAstBase] = $mAstInit['marca'];
+    }
+}
 ?>
 <link rel="stylesheet" href="/Cycsa/publico/css/cycsa-sobrio.css">
 <style>
@@ -81,37 +106,64 @@ $totalPaginasDoc = count($paginasDocOficial);
     }
     .doc-sheet {
         background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px;
-        padding: 26px 28px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+        padding: 26px 30px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        font-family: Arial, Helvetica, sans-serif;
     }
     .doc-header {
         display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
-        border-bottom: 2px solid #1F3864; padding-bottom: 16px; margin-bottom: 20px;
+        border-bottom: 5px solid #263f81; padding-bottom: 14px; margin-bottom: 18px;
     }
-    .doc-meta-grid {
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-        gap: 10px 28px; margin-bottom: 22px; padding: 16px 18px;
-        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;
+    .doc-meta-table {
+        width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 13px; color: #000000;
     }
-    .doc-meta-item { display: flex; gap: 8px; font-size: 13.5px; line-height: 1.45; }
-    .doc-meta-label { font-weight: 700; color: #334155; min-width: 190px; flex-shrink: 0; }
-    .doc-meta-val { color: #0f172a; word-break: break-word; }
-    .doc-table-wrap { width: 100%; overflow-x: auto; border: 1px solid #cbd5e1; border-radius: 8px; }
-    .doc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    .doc-meta-table td { padding: 3px 6px; vertical-align: top; line-height: 1.38; }
+    .doc-meta-lbl { font-weight: 700; color: #000000; white-space: nowrap; width: 19%; }
+    .doc-meta-v { color: #000000; width: 31%; word-break: break-word; }
+    .doc-table-wrap { width: 100%; overflow-x: auto; border: 1px solid #000000; }
+    .doc-table { width: 100%; border-collapse: collapse; font-size: 13px; color: #000000; }
     .doc-table thead th {
-        background: #f1f5f9; color: #0f172a; font-weight: 700; padding: 10px 8px;
-        border-bottom: 1px solid #cbd5e1; border-right: 1px solid #e2e8f0; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
+        background: #ffffff; color: #000000; font-weight: 700; padding: 8px 6px;
+        border: 1px solid #000000; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
     }
-    .doc-table thead tr.row-origen th { font-size: 11px; padding: 5px 8px; text-transform: uppercase; letter-spacing: 0.03em; }
-    .doc-table thead tr.row-metodos th { font-size: 11.5px; background: #f8fafc; color: #1F3864; font-weight: 600; padding: 6px 8px; }
+    .doc-table thead tr.row-origen th { font-size: 10.5px; padding: 4px 6px; text-transform: uppercase; letter-spacing: 0.03em; border-color: #cbd5e1; }
+    .doc-table thead tr.row-metodos th { font-size: 11px; background: #ffffff; color: #000000; font-weight: 400; padding: 5px 6px; }
+    .doc-table thead tr.row-metodos th.th-metodo-lbl { font-weight: 700; }
     .doc-table tbody td {
-        padding: 9px 8px; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #f1f5f9;
-        color: #111827; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
+        padding: 7px 6px; border: 1px solid #000000;
+        color: #000000; text-align: center; vertical-align: middle; white-space: normal; word-wrap: break-word;
     }
-    .doc-table tbody tr:nth-child(even) { background: #fafafa; }
     .doc-col-rec-badge { background: #fff7ed !important; color: #9a3412 !important; }
     .doc-col-tec-badge { background: #eff6ff !important; color: #1e40af !important; }
     .doc-col-id-badge { background: #f1f5f9 !important; color: #334155 !important; }
-    .doc-footer-notes { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 12.5px; color: #475569; line-height: 1.55; }
+    .doc-col-ast-bar {
+        display: flex; flex-direction: column; gap: 8px;
+        margin-bottom: 10px; padding: 10px 14px;
+        background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;
+    }
+    .doc-col-ast-top {
+        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    }
+    .doc-col-ast-chip {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+        background: #eff6ff; color: #1e3a8a; border: 1px solid #bfdbfe;
+    }
+    .doc-col-ast-chip button {
+        border: 0; background: transparent; color: #1e3a8a; font-weight: 700;
+        cursor: pointer; padding: 0 2px; line-height: 1;
+    }
+    .doc-col-ast-chip button:hover { color: #b91c1c; }
+    .doc-col-selectable { cursor: pointer; user-select: none; transition: background-color 0.12s ease; }
+    .doc-table thead th.doc-col-selectable:hover { background-color: #f1f5f9 !important; }
+    .doc-table thead th.doc-col-selected {
+        background-color: #dbeafe !important;
+        box-shadow: inset 0 2px 0 #1d4ed8, inset 0 -2px 0 #1d4ed8;
+    }
+    .doc-table tbody td.doc-col-selected {
+        background-color: #eff6ff !important;
+    }
+    .doc-footer-notes { margin-top: 16px; font-size: 12px; color: #000000; line-height: 1.45; }
+    .doc-barra-azul-pie { height: 5px; background: #263f81; margin-top: 18px; }
     .modal-premium { display: none; position: fixed; z-index: 1060; inset: 0; overflow: auto; background: rgba(17, 24, 39, 0.35); }
     .modal-premium-content { background: #ffffff; margin: 5% auto; padding: 24px 28px; border: 1px solid #e2e8f0; border-radius: 10px; width: min(560px, 94vw); }
     .btn-cerrar { background: none; border: 0; color: #64748b; font-size: 20px; line-height: 1; cursor: pointer; padding: 4px 8px; }
@@ -247,51 +299,77 @@ $totalPaginasDoc = count($paginasDocOficial);
     </div>
     <?php endif; ?>
 
-    <!-- Hoja Oficial Completa RT-FM-22 (Visualización con TODOS los datos: Recepción + Técnico) -->
+    <!-- Hoja Oficial Completa RT-FM-22 (Visualización fiel al Formato Oficial Unificado CYCSA) -->
     <div class="doc-sheet" id="documento-oficial-terminado">
         <div class="doc-header">
-            <div class="d-flex align-items-center gap-3">
-                <img src="/Cycsa/publico/img/logo.png" alt="CYCSA" style="height: 52px; max-width: 190px; object-fit: contain;">
+            <div class="d-flex align-items-center gap-3" style="min-width: 165px;">
+                <img src="/Cycsa/publico/img/logo.png" alt="CYCSA" style="height: 60px; max-width: 195px; object-fit: contain;">
             </div>
             <div style="text-align: center; flex: 1; min-width: 240px;">
-                <h1 style="margin: 0; font-size: 20px; font-weight: 800; color: #1F3864;">
+                <h1 style="margin: 0; font-size: 19px; font-weight: 700; color: #000000; text-transform: uppercase; letter-spacing: 0.4px;">
                     <?= htmlspecialchars((string)($schemaInfo['titulo_informe'] ?? 'INFORME DE ENSAYO'), ENT_QUOTES, 'UTF-8') ?>
                 </h1>
-                <div style="font-size: 14px; font-weight: 700; color: #103487; margin-top: 2px;">
+                <div style="font-size: 14.5px; font-weight: 600; color: #000000; margin-top: 3px;">
                     <?= htmlspecialchars((string)($codigoInformeConsecutivo ?? ''), ENT_QUOTES, 'UTF-8') ?>
                 </div>
-                <div style="font-size: 12px; font-weight: 700; color: #334155; margin-top: 2px;">
-                    <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?> · O/S: <strong><?= htmlspecialchars($codOS, ENT_QUOTES, 'UTF-8') ?></strong>
+                <div style="font-size: 11.5px; font-weight: 400; color: #000000; margin-top: 2px;">
+                    <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?>
                 </div>
             </div>
-            <div style="text-align: right; min-width: 120px;">
+            <div style="text-align: right; min-width: 165px;">
                 <?php if (!empty($metadatos['logo_acreditacion'])): ?>
-                    <img src="<?= htmlspecialchars((string)$metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') ?>" alt="PJLA Testing Accreditation # 134013" style="height: 62px; max-width: 140px; object-fit: contain;">
-                <?php else: ?>
-                    <div style="display: inline-block; background: #1F3864; color: #ffffff; padding: 5px 12px; border-radius: 6px; font-weight: 700; font-size: 12px;">
-                        <?= htmlspecialchars((string)($metadatos['codigo_formato'] ?? 'CYCSA-RT-FM-22'), ENT_QUOTES, 'UTF-8') ?>
-                    </div>
+                    <img src="<?= htmlspecialchars((string)$metadatos['logo_acreditacion'], ENT_QUOTES, 'UTF-8') ?>" alt="PJLA Testing Accreditation # 134013" style="height: 68px; max-width: 155px; object-fit: contain;">
                 <?php endif; ?>
             </div>
         </div>
 
-        <!-- Metadatos completos del informe -->
-        <div class="doc-meta-grid">
-            <div class="doc-meta-item"><span class="doc-meta-label">Nombre del cliente:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['cliente_nombre'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Proyecto:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['proyecto'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Dirección:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['cliente_direccion'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Ubicación:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['ubicacion'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Fecha recepción ítems:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['fecha_ingreso'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Fecha muestreo:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['fecha_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Tipo de muestra:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['tipo_muestra'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Fecha de ejecución:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['fecha_ejecucion'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Procedimiento de muestreo:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['procedimiento_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Fecha emisión informe:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['fecha_emision'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Ensayo realizado:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['ensayo_realizado'] ?: $descEns), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Muestra tomada por:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['muestra_tomada_por'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Método de muestreo:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['metodo_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></span></div>
-            <div class="doc-meta-item"><span class="doc-meta-label">Ensayado por:</span><span class="doc-meta-val"><?= htmlspecialchars((string)($metadatos['ensayado_por'] ?? 'Personal Técnico de Laboratorio'), ENT_QUOTES, 'UTF-8') ?></span></div>
-        </div>
+        <!-- Metadatos oficiales 2 columnas en el orden exacto de los formatos CYCSA -->
+        <table class="doc-meta-table">
+            <tr>
+                <td class="doc-meta-lbl">** Nombre del cliente:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['cliente_nombre'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="doc-meta-lbl">** Proyecto:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['proyecto'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">** Dirección:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['cliente_direccion'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="doc-meta-lbl">** Fecha muestreo:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['fecha_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">Fecha recepción ítems de ensayo:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['fecha_ingreso'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="doc-meta-lbl">Fecha de ejecución:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['fecha_ejecucion'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">Tipo de muestra:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['tipo_muestra'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="doc-meta-lbl">Fecha de emisión del informe:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['fecha_emision'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">** Procedimiento de muestreo:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['procedimiento_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="doc-meta-lbl">Muestra tomada por:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['muestra_tomada_por'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl" rowspan="3">Ensayo realizado:</td>
+                <td class="doc-meta-v" rowspan="3"><?= nl2br(htmlspecialchars((string)($metadatos['ensayo_realizado'] ?: $descEns), ENT_QUOTES, 'UTF-8')) ?></td>
+                <td class="doc-meta-lbl">Ensayado por:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['ensayado_por'] ?? 'Personal Técnico de Laboratorio'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">** Ubicación:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['ubicacion'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <td class="doc-meta-lbl">Método de muestreo:</td>
+                <td class="doc-meta-v"><?= htmlspecialchars((string)($metadatos['metodo_muestreo'] ?: '—'), ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+        </table>
 
         <!-- Apartado Editable de Cláusula y Notas del Informe (Arriba de la Tabla) -->
         <div id="panel-notas-documento-arriba" style="margin-bottom: 18px; padding: 14px 18px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px;">
@@ -362,38 +440,94 @@ $totalPaginasDoc = count($paginasDocOficial);
         </div>
         <?php endif; ?>
 
+        <!-- Selector interactivo de asteriscos por columna (* o **) -->
+        <div class="doc-col-ast-bar" id="barra-asteriscos-columnas">
+            <div class="doc-col-ast-top">
+                <div class="d-flex align-items-center gap-2 flex-wrap" style="font-size: 12.5px; color: #1e293b;">
+                    <span style="font-weight: 700; color: #1F3864;">
+                        <i class="fa-solid fa-asterisk me-1"></i> Asteriscos por columna:
+                    </span>
+                    <span id="doc-ast-sel-info" style="color: #475569;">
+                        Haz clic en cualquier columna de la tabla para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.
+                    </span>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Asignar asteriscos a columnas seleccionadas">
+                        <button type="button" class="btn btn-outline-secondary" id="btnDocAstNinguno" disabled onclick="aplicarAsteriscoColumnasDoc('')" title="Quitar asteriscos de las columnas seleccionadas">
+                            Sin *
+                        </button>
+                        <button type="button" class="btn btn-outline-primary fw-semibold" id="btnDocAstUno" disabled onclick="aplicarAsteriscoColumnasDoc('*')" title="1 asterisco (*): Fuera del alcance de acreditación">
+                            * (1 asterisco)
+                        </button>
+                        <button type="button" class="btn btn-primary fw-semibold" id="btnDocAstDos" disabled onclick="aplicarAsteriscoColumnasDoc('**')" title="2 asteriscos (**): Información proporcionada por el cliente">
+                            ** (2 asteriscos)
+                        </button>
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="btnDocAstLimpiarSel" onclick="limpiarSeleccionColumnasDoc()">
+                        Deseleccionar
+                    </button>
+                    <span id="doc-ast-status" style="font-size: 12px; font-weight: 600; color: #047857;"></span>
+                </div>
+            </div>
+            <div id="doc-ast-activas-wrap" class="d-flex align-items-center gap-2 flex-wrap <?= empty($mapaAsteriscosInicialDoc) ? 'd-none' : '' ?>" style="font-size: 12px;">
+                <span style="color: #64748b; font-weight: 600;">Columnas marcadas:</span>
+                <div id="doc-ast-activas-chips" class="d-flex align-items-center gap-1 flex-wrap"></div>
+            </div>
+        </div>
+
         <div class="doc-table-wrap">
             <table class="doc-table" id="tabla-documento-terminado">
                 <thead>
                     <tr class="row-origen">
-                        <th class="doc-col-id-badge">N°</th>
-                        <?php foreach ($columnas as $col):
+                        <?php foreach ($columnas as $colIdx => $col):
+                            $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
+                                ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
+                                : (string)$col;
                             $rolCol = clasificarColumnaRecepcionOTecnico((string)$col, $archivoMd);
                             $clsBadge = $rolCol === 'recepcion' ? 'doc-col-rec-badge' : ($rolCol === 'identidad' ? 'doc-col-id-badge' : 'doc-col-tec-badge');
                             $lblRol = $rolCol === 'recepcion' ? 'Recepción (O/S)' : ($rolCol === 'identidad' ? 'Muestra' : 'Técnico (Lab)');
                         ?>
-                            <th class="<?= $clsBadge ?>"><?= $lblRol ?></th>
+                            <th class="<?= $clsBadge ?> doc-col-selectable"
+                                data-col-idx="<?= (int)$colIdx ?>"
+                                data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
+                                title="Clic para seleccionar toda esta columna"
+                                onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"><?= $lblRol ?></th>
                         <?php endforeach; ?>
                     </tr>
                     <?php if ($tieneMetodos): ?>
                     <tr class="row-metodos">
-                        <th colspan="3" style="text-align: left;">Método de ensayo</th>
-                        <?php foreach (array_slice($columnas, 2) as $colM): ?>
-                            <th><?= htmlspecialchars((string)($columnMethods[$colM] ?? '—'), ENT_QUOTES, 'UTF-8') ?></th>
+                        <th colspan="<?= $spanMetodoDoc ?>" class="th-metodo-lbl">Método de ensayo</th>
+                        <?php foreach (array_slice($columnas, $startColIdxDoc) as $offsetM => $colM):
+                            $idxM = $startColIdxDoc + $offsetM;
+                        ?>
+                            <th class="doc-col-selectable"
+                                data-col-idx="<?= (int)$idxM ?>"
+                                onclick="toggleSeleccionColumnaDoc(<?= (int)$idxM ?>)"><?= htmlspecialchars((string)($columnMethods[$colM] ?? ''), ENT_QUOTES, 'UTF-8') ?></th>
                         <?php endforeach; ?>
                     </tr>
                     <?php endif; ?>
-                    <tr>
-                        <th style="width: 44px;">N°</th>
-                        <?php foreach ($columnas as $col): ?>
-                            <th><?= htmlspecialchars((string)$col, ENT_QUOTES, 'UTF-8') ?></th>
+                    <tr class="row-col-nombres">
+                        <?php foreach ($columnas as $colIdx => $col):
+                            $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
+                                ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
+                                : (string)$col;
+                            $colMostrar = function_exists('formatearEncabezadoConAsterisco')
+                                ? formatearEncabezadoConAsterisco($colBase, $mapaAsteriscosDoc)
+                                : $colBase;
+                        ?>
+                            <th class="doc-col-selectable doc-col-header-name"
+                                data-col-idx="<?= (int)$colIdx ?>"
+                                data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
+                                data-raw-label="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
+                                title="Clic para seleccionar toda esta columna y asignar * o **"
+                                onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"><?= htmlspecialchars($colMostrar, ENT_QUOTES, 'UTF-8') ?></th>
                         <?php endforeach; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($filas)): ?>
                     <tr>
-                        <td colspan="<?= count($columnas) + 1 ?>" style="padding: 28px; color: #64748b;">
+                        <td colspan="<?= count($columnas) ?>" style="padding: 28px; color: #64748b;">
                             Aún no se registran filas de resultados para este ensayo.
                         </td>
                     </tr>
@@ -407,25 +541,33 @@ $totalPaginasDoc = count($paginasDocOficial);
                         ?>
                             <?php if ($totalPaginasDoc > 1): ?>
                             <tr class="doc-page-divider-row" data-doc-page="<?= $numPgDoc ?>" style="background: #eef2f9 !important;">
-                                <td colspan="<?= count($columnas) + 1 ?>" style="text-align: left; font-size: 12px; font-weight: 700; color: #1F3864; padding: 6px 12px; border-top: 1.5px solid #94a3b8; border-bottom: 1px solid #cbd5e1;">
+                                <td colspan="<?= count($columnas) ?>" style="text-align: left; font-size: 12px; font-weight: 700; color: #1F3864; padding: 6px 12px; border-top: 1.5px solid #94a3b8; border-bottom: 1px solid #cbd5e1;">
                                     Hoja <?= $numPgDoc ?> de <?= $totalPaginasDoc ?> &middot; Muestras #<?= $rIniPgDoc ?> a #<?= $rFinPgDoc ?>
                                 </td>
                             </tr>
                             <?php endif; ?>
-                            <?php foreach ($filasPgDoc as $idxInPg => $fila):
-                                $numGlobalFila = $offPgDoc + $idxInPg + 1;
-                            ?>
+                            <?php foreach ($filasPgDoc as $fila): ?>
                             <tr class="doc-sample-row" data-doc-page="<?= $numPgDoc ?>">
-                                <td style="font-weight: 700; color: #64748b;"><?= $numGlobalFila ?></td>
-                                <?php foreach ($columnas as $col):
+                                <?php foreach ($columnas as $colIdx => $col):
+                                    $colBase = (stripos((string)$col, 'P.V.S') !== false || stripos((string)$col, 'volum') !== false)
+                                        ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$col)
+                                        : (string)$col;
                                     $calcCol = $aliases[$col] ?? $col;
-                                    $val = buscarValorEnFilaPHP($fila, (string)$col);
-                                    if ($val === '' && $calcCol !== $col) {
-                                        $val = buscarValorEnFilaPHP($fila, (string)$calcCol);
+                                    $valRaw = buscarValorEnFilaPHP($fila, (string)$col);
+                                    if ($valRaw === '' && $calcCol !== $col) {
+                                        $valRaw = buscarValorEnFilaPHP($fila, (string)$calcCol);
                                     }
+                                    $valMostrar = ($valRaw !== '' && function_exists('formatearValorCeldaConAsterisco'))
+                                        ? formatearValorCeldaConAsterisco((string)$valRaw, $colBase, $mapaAsteriscosDoc)
+                                        : (string)$valRaw;
                                 ?>
-                                    <td style="<?= $col === 'Código laboratorio' ? 'font-weight: 700; color: #1F3864;' : '' ?>">
-                                        <?= htmlspecialchars($val !== '' ? $val : '—', ENT_QUOTES, 'UTF-8') ?>
+                                    <td class="doc-col-selectable"
+                                        data-col-idx="<?= (int)$colIdx ?>"
+                                        data-col-name="<?= htmlspecialchars($colBase, ENT_QUOTES, 'UTF-8') ?>"
+                                        data-raw-val="<?= htmlspecialchars((string)$valRaw, ENT_QUOTES, 'UTF-8') ?>"
+                                        onclick="toggleSeleccionColumnaDoc(<?= (int)$colIdx ?>)"
+                                        style="<?= $col === 'Código laboratorio' ? 'font-weight: 700;' : '' ?>">
+                                        <?= htmlspecialchars($valMostrar !== '' ? $valMostrar : '—', ENT_QUOTES, 'UTF-8') ?>
                                     </td>
                                 <?php endforeach; ?>
                             </tr>
@@ -435,6 +577,176 @@ $totalPaginasDoc = count($paginasDocOficial);
                 </tbody>
             </table>
         </div>
+        <script>
+        (function() {
+            const columnasDocLista = <?= json_encode(array_values(array_map(static fn($c) => (stripos((string)$c, 'P.V.S') !== false || stripos((string)$c, 'volum') !== false) ? str_replace(['kg/cm²', 'kg/cm2'], 'kg/m³', (string)$c) : (string)$c, $columnas)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+            const mapaAsteriscosDoc = <?= json_encode((object)$mapaAsteriscosInicialDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+            const columnasSeleccionadas = new Set();
+            const csrfTokenDoc = <?= json_encode($csrfToken, JSON_UNESCAPED_UNICODE) ?>;
+            const idDetalleDoc = <?= (int)$idDetalleActivo ?>;
+            const idHojaDoc = <?= (int)$idHojaActivo ?>;
+
+            function limpiarPrefijoAst(texto) {
+                return String(texto || '').replace(/^\*+\s*/, '').trim();
+            }
+
+            function renderizarColumnasAsteriscosDoc() {
+                const tabla = document.getElementById('tabla-documento-terminado');
+                if (!tabla) return;
+
+                tabla.querySelectorAll('[data-col-idx]').forEach(el => {
+                    const idx = Number(el.getAttribute('data-col-idx'));
+                    el.classList.toggle('doc-col-selected', columnasSeleccionadas.has(idx));
+                });
+
+                tabla.querySelectorAll('th.doc-col-header-name').forEach(th => {
+                    const colName = th.getAttribute('data-col-name') || '';
+                    const rawLabel = th.getAttribute('data-raw-label') || colName;
+                    const marca = mapaAsteriscosDoc[colName] || '';
+                    const baseLimpia = limpiarPrefijoAst(rawLabel);
+                    th.textContent = marca ? (marca + ' ' + baseLimpia) : baseLimpia;
+                });
+
+                tabla.querySelectorAll('tbody td[data-col-name]').forEach(td => {
+                    const colName = td.getAttribute('data-col-name') || '';
+                    const rawVal = td.getAttribute('data-raw-val') || '';
+                    const trimmed = rawVal.trim();
+                    const marca = mapaAsteriscosDoc[colName] || '';
+                    if (!trimmed || trimmed === '—' || trimmed === '-') {
+                        td.textContent = '—';
+                        return;
+                    }
+                    const valLimpio = limpiarPrefijoAst(trimmed);
+                    td.textContent = (marca && valLimpio) ? (marca + ' ' + valLimpio) : trimmed;
+                });
+
+                const infoEl = document.getElementById('doc-ast-sel-info');
+                const btnNing = document.getElementById('btnDocAstNinguno');
+                const btnUno = document.getElementById('btnDocAstUno');
+                const btnDos = document.getElementById('btnDocAstDos');
+                const btnLimpiar = document.getElementById('btnDocAstLimpiarSel');
+                const selNombres = Array.from(columnasSeleccionadas)
+                    .sort((a, b) => a - b)
+                    .map(i => columnasDocLista[i])
+                    .filter(Boolean);
+
+                const haySel = selNombres.length > 0;
+                if (btnNing) btnNing.disabled = !haySel;
+                if (btnUno) btnUno.disabled = !haySel;
+                if (btnDos) btnDos.disabled = !haySel;
+                if (btnLimpiar) btnLimpiar.classList.toggle('d-none', !haySel);
+
+                if (infoEl) {
+                    if (!haySel) {
+                        infoEl.innerHTML = 'Haz clic en cualquier columna de la tabla para seleccionarla completa y elegir <strong>*</strong> o <strong>**</strong>.';
+                    } else {
+                        const etiquetaCols = selNombres.map(n => '<strong>' + n.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</strong>').join(', ');
+                        infoEl.innerHTML = (selNombres.length === 1 ? 'Columna seleccionada: ' : ('Columnas seleccionadas (' + selNombres.length + '): ')) + etiquetaCols;
+                    }
+                }
+
+                const wrapChips = document.getElementById('doc-ast-activas-wrap');
+                const chipsEl = document.getElementById('doc-ast-activas-chips');
+                const entradas = Object.entries(mapaAsteriscosDoc).filter(([, m]) => m === '*' || m === '**');
+                if (wrapChips && chipsEl) {
+                    wrapChips.classList.toggle('d-none', entradas.length === 0);
+                    chipsEl.innerHTML = '';
+                    entradas.forEach(([colNombre, marca]) => {
+                        const chip = document.createElement('span');
+                        chip.className = 'doc-col-ast-chip';
+                        const txt = document.createElement('span');
+                        txt.textContent = marca + ' ' + colNombre;
+                        const btnX = document.createElement('button');
+                        btnX.type = 'button';
+                        btnX.title = 'Quitar asterisco de ' + colNombre;
+                        btnX.textContent = '×';
+                        btnX.addEventListener('click', function() {
+                            delete mapaAsteriscosDoc[colNombre];
+                            renderizarColumnasAsteriscosDoc();
+                            guardarAsteriscosColumnasDoc();
+                        });
+                        chip.appendChild(txt);
+                        chip.appendChild(btnX);
+                        chipsEl.appendChild(chip);
+                    });
+                }
+            }
+
+            async function guardarAsteriscosColumnasDoc() {
+                const statusEl = document.getElementById('doc-ast-status');
+                if (statusEl) {
+                    statusEl.style.color = '#475569';
+                    statusEl.textContent = 'Guardando...';
+                }
+                const formData = new FormData();
+                formData.append('csrf_token', csrfTokenDoc);
+                formData.append('id_detalle', String(idDetalleDoc));
+                formData.append('id_hoja', String(idHojaDoc));
+                formData.append('columnas_asteriscos_json', JSON.stringify(mapaAsteriscosDoc));
+
+                try {
+                    const resp = await fetch('/Cycsa/publico/operaciones/guardar-asteriscos-documento', {
+                        method: 'POST',
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        },
+                        body: formData
+                    });
+                    const data = await resp.json();
+                    if (resp.ok && data && data.ok) {
+                        if (statusEl) {
+                            statusEl.style.color = '#047857';
+                            statusEl.textContent = '✓ Guardado';
+                        }
+                    } else {
+                        if (statusEl) {
+                            statusEl.style.color = '#b91c1c';
+                            statusEl.textContent = (data && data.mensaje) ? data.mensaje : 'No se pudo guardar.';
+                        }
+                    }
+                } catch (err) {
+                    if (statusEl) {
+                        statusEl.style.color = '#b91c1c';
+                        statusEl.textContent = 'Error de conexión al guardar.';
+                    }
+                }
+            }
+
+            window.toggleSeleccionColumnaDoc = function(colIdx) {
+                const idx = Number(colIdx);
+                if (Number.isNaN(idx)) return;
+                if (columnasSeleccionadas.has(idx)) {
+                    columnasSeleccionadas.delete(idx);
+                } else {
+                    columnasSeleccionadas.add(idx);
+                }
+                renderizarColumnasAsteriscosDoc();
+            };
+
+            window.limpiarSeleccionColumnasDoc = function() {
+                columnasSeleccionadas.clear();
+                renderizarColumnasAsteriscosDoc();
+            };
+
+            window.aplicarAsteriscoColumnasDoc = function(marca) {
+                if (columnasSeleccionadas.size === 0) return;
+                columnasSeleccionadas.forEach(idx => {
+                    const colName = columnasDocLista[idx];
+                    if (!colName) return;
+                    if (marca === '*' || marca === '**') {
+                        mapaAsteriscosDoc[colName] = marca;
+                    } else {
+                        delete mapaAsteriscosDoc[colName];
+                    }
+                });
+                renderizarColumnasAsteriscosDoc();
+                guardarAsteriscosColumnasDoc();
+            };
+
+            document.addEventListener('DOMContentLoaded', renderizarColumnasAsteriscosDoc);
+        })();
+        </script>
         <?php if ($totalPaginasDoc > 1): ?>
         <script>
         function filtrarHojaDocOficial(hojaSel, btnEl) {
@@ -452,13 +764,38 @@ $totalPaginasDoc = count($paginasDocOficial);
         </script>
         <?php endif; ?>
 
-        <!-- Firmas Dinámicas (Revisó y Aprobó capturados del usuario) -->
+        <!-- Cláusula, Notas, Última Línea y Firmas Dinámicas (formato oficial CYCSA) -->
         <?php $firmantesDoc = resolverFirmantesInforme($detalle); ?>
         <div class="doc-footer-notes">
-            <div class="d-flex justify-content-between flex-wrap gap-3">
-                <span><strong><?= htmlspecialchars($firmantesDoc['revisado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesDoc['revisado_nombre'], ENT_QUOTES, 'UTF-8') ?></span>
-                <span><strong><?= htmlspecialchars($firmantesDoc['aprobado_cargo'], ENT_QUOTES, 'UTF-8') ?>:</strong> <?= htmlspecialchars($firmantesDoc['aprobado_nombre'], ENT_QUOTES, 'UTF-8') ?><?= !empty($revisionInfo['fecha_revision']) ? ' (' . htmlspecialchars((string)$revisionInfo['fecha_revision'], ENT_QUOTES, 'UTF-8') . ')' : '' ?></span>
+            <div style="text-align: justify; margin-bottom: 6px;">
+                <?= htmlspecialchars($disclaimerOficial, ENT_QUOTES, 'UTF-8') ?>
             </div>
+            <?php foreach ($notasOficiales as $notaDocItem):
+                $notaDocStr = (string)$notaDocItem;
+                $esNotaAstDoc = (stripos($notaDocStr, 'fuera del alcance de acreditación') !== false && stripos($notaDocStr, 'marcados con *') !== false);
+            ?>
+                <div style="margin-bottom: 3px;">
+                    <?php if ($esNotaAstDoc): ?>
+                        Nota: <strong><?= htmlspecialchars((string)preg_replace('/^\s*(?:Nota\s*:\s*|\*\s*)/iu', '', $notaDocStr), ENT_QUOTES, 'UTF-8') ?></strong>
+                    <?php else: ?>
+                        <?= htmlspecialchars($notaDocStr, ENT_QUOTES, 'UTF-8') ?>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+            <div style="text-align: center; margin: 14px 0 18px 0; letter-spacing: 0.4px; color: #000000;">
+                -------------------------------- Última Línea ---------------------------------
+            </div>
+            <div class="d-flex justify-content-between flex-wrap gap-3" style="padding: 0 24px;">
+                <div style="text-align: center; min-width: 220px;">
+                    <div style="font-weight: 700; font-size: 13px; color: #000000;"><?= htmlspecialchars($firmantesDoc['revisado_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
+                    <div style="font-size: 12px; color: #000000;"><?= htmlspecialchars($firmantesDoc['revisado_cargo'], ENT_QUOTES, 'UTF-8') ?></div>
+                </div>
+                <div style="text-align: center; min-width: 220px;">
+                    <div style="font-weight: 700; font-size: 13px; color: #000000;"><?= htmlspecialchars($firmantesDoc['aprobado_nombre'], ENT_QUOTES, 'UTF-8') ?></div>
+                    <div style="font-size: 12px; color: #000000;"><?= htmlspecialchars($firmantesDoc['aprobado_cargo'], ENT_QUOTES, 'UTF-8') ?><?= !empty($revisionInfo['fecha_revision']) ? ' (' . htmlspecialchars((string)$revisionInfo['fecha_revision'], ENT_QUOTES, 'UTF-8') . ')' : '' ?></div>
+                </div>
+            </div>
+            <div class="doc-barra-azul-pie"></div>
         </div>
     </div>
 </div>
@@ -505,13 +842,16 @@ $totalPaginasDoc = count($paginasDocOficial);
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
             <input type="hidden" name="id_detalle" value="<?= $idDetalleActivo ?>">
             <input type="hidden" name="id_hoja" value="<?= $idHojaActivo ?>">
+            <?php if (!empty($informeIdDoc)): ?>
+                <input type="hidden" name="informe_id" value="<?= (int)$informeIdDoc ?>">
+            <?php endif; ?>
             <input type="hidden" name="redirect_to" value="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDetalleActivo ?><?= $qsHojaDoc ?>">
 
             <div class="mb-3">
-                <label class="form-label" style="font-size: 13px; font-weight: 700; color: #1F3864;">¿Quién debe reparar su parte?</label>
+                <label class="form-label" style="font-size: 13px; font-weight: 700; color: #1F3864;">¿A qué área desea devolver?</label>
 
                 <label class="doc-dev-option opt-rec">
-                    <input type="radio" name="destino_devolucion" value="recepcion" <?= ($esCompactacionDoc || empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
+                    <input type="radio" name="destino_devolucion" value="recepcion" onchange="toggleMuestrasDevolverDoc()" <?= ($esCompactacionDoc || empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
                     <div>
                         <div style="font-size: 13.5px; font-weight: 700; color: #9a3412;">Recepción (Datos de O/S · RT-FM-13)</div>
                         <div style="font-size: 12px; color: #64748b;">Columnas en naranja: Fecha de fabricación, edad, diseño f'c, ubicación, revenimiento, temperatura, nombre de muestra.</div>
@@ -520,32 +860,60 @@ $totalPaginasDoc = count($paginasDocOficial);
 
                 <?php if (!$esCompactacionDoc): ?>
                 <label class="doc-dev-option opt-tec">
-                    <input type="radio" name="destino_devolucion" value="captura" <?= (!empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
+                    <input type="radio" name="destino_devolucion" value="laboratorio" onchange="toggleMuestrasDevolverDoc()" <?= (!empty($revisionInfo['tiene_resultados'])) ? 'checked' : '' ?>>
                     <div>
-                        <div style="font-size: 13.5px; font-weight: 700; color: #1e40af;">Técnico (Captura Técnica / Laboratorio)</div>
-                        <div style="font-size: 12px; color: #64748b;">Columnas en azul: Diámetros, largos, masa, carga, tipo de falla, lecturas y resultados del ensayo.</div>
+                        <div style="font-size: 13.5px; font-weight: 700; color: #1e40af;">Laboratorio (Re-ensayo obligatorio de muestra)</div>
+                        <div style="font-size: 12px; color: #64748b;">Devuelve la(s) muestra(s) seleccionada(s) a Laboratorio para volver a ensayar (diámetros, largos, masa, carga, falla) y emitir un nuevo informe.</div>
                     </div>
                 </label>
 
                 <label class="doc-dev-option opt-amb">
-                    <input type="radio" name="destino_devolucion" value="ambas">
+                    <input type="radio" name="destino_devolucion" value="ambas" onchange="toggleMuestrasDevolverDoc()">
                     <div>
-                        <div style="font-size: 13.5px; font-weight: 700; color: #b91c1c;">Ambas áreas (Recepción y Técnico)</div>
-                        <div style="font-size: 12px; color: #64748b;">Devuelve tanto los datos de Recepción como la Captura Técnica para que cada área corrija su parte.</div>
+                        <div style="font-size: 13.5px; font-weight: 700; color: #b91c1c;">Ambas áreas (Recepción y Laboratorio)</div>
+                        <div style="font-size: 12px; color: #64748b;">Devuelve los datos de Recepción y reabre las muestra(s) en Laboratorio para re-ensayo obligatorio.</div>
                     </div>
                 </label>
                 <?php endif; ?>
             </div>
 
+            <?php if (!$esCompactacionDoc && !empty($muestrasRecepcionDoc)): ?>
+            <div class="mb-3" id="doc_dev_muestras_wrap" style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:8px; padding:10px 12px;">
+                <div style="font-size:12px; font-weight:700; color:#1F3864; margin-bottom:6px;">
+                    <i class="fa-solid fa-vials me-1"></i> Seleccione la(s) muestra(s) que deben volver a ensayarse en Laboratorio:
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; max-height:140px; overflow-y:auto;">
+                    <?php foreach ($muestrasRecepcionDoc as $mDoc): ?>
+                        <label style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; font-size:12px; font-family:monospace; font-weight:700; cursor:pointer; color:#0F172A;">
+                            <input type="checkbox" name="muestra_ids[]" value="<?= (int)$mDoc['id'] ?>" checked style="accent-color:#1F3864;">
+                            <span><?= htmlspecialchars((string)$mDoc['codigo_muestra'], ENT_QUOTES, 'UTF-8') ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+                <div style="font-size:11px; color:#64748B; margin-top:5px;">
+                    Las muestras marcadas volverán a estado <strong>Programado (Re-ensayo)</strong> en Laboratorio.
+                </div>
+            </div>
+            <?php endif; ?>
+
             <div class="mb-3">
-                <label class="form-label" style="font-size: 13px; font-weight: 600;">Observaciones de corrección (qué debe reparar) *</label>
-                <textarea name="motivo_devolucion" rows="4" required minlength="5" class="form-control" placeholder="Indique exactamente qué muestra(s) y dato(s) deben corregirse..."></textarea>
+                <label class="form-label" style="font-size: 13px; font-weight: 600;">Observaciones de corrección (qué debe reparar / re-ensayar) *</label>
+                <textarea name="motivo_devolucion" rows="4" required minlength="5" class="form-control" placeholder="Indique exactamente qué muestra(s) y dato(s) deben corregirse o volverse a ensayar..."></textarea>
             </div>
             <div class="d-flex justify-content-end gap-2 pt-2 border-top">
                 <button type="button" onclick="document.getElementById('modalDocDevolver').style.display='none'" class="btn btn-outline-secondary btn-sm">Cancelar</button>
                 <button type="submit" class="btn btn-primary btn-sm">Devolver para corrección</button>
             </div>
         </form>
+        <script>
+        function toggleMuestrasDevolverDoc() {
+            const sel = document.querySelector('#formDocDevolverResponsable input[name="destino_devolucion"]:checked');
+            const wrap = document.getElementById('doc_dev_muestras_wrap');
+            if (!wrap || !sel) return;
+            wrap.style.display = (sel.value === 'laboratorio' || sel.value === 'ambas') ? 'block' : 'none';
+        }
+        document.addEventListener('DOMContentLoaded', toggleMuestrasDevolverDoc);
+        </script>
     </div>
 </div>
 <?php endif; ?>

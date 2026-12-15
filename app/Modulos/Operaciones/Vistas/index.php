@@ -850,7 +850,7 @@ if (!function_exists('cycsaResolverPillEnsayo')) {
                                                 <span class="cy-meta"><?= $avanceX ?>/<?= $avanceY ?></span>
 
                                                 <?php if ($esTecnicoCiego): ?>
-                                                    <a href="/Cycsa/publico/captura-tecnica/llenar?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm"><?= $estadoRevIt === 'aprobada' ? 'Ver captura' : 'Llenar datos' ?></a>
+                                                    <a href="<?= $idHojaLinksIt > 0 ? ('/Cycsa/publico/laboratorio/detalle-lote?id_hoja=' . (int)$idHojaLinksIt . '&id_detalle=' . $idDet) : '/Cycsa/publico/laboratorio' ?>" class="btn btn-outline-secondary btn-sm">Ir a Laboratorio</a>
                                                 <?php elseif ($estadoRevIt === 'aprobada'): ?>
                                                     <a href="/Cycsa/publico/operaciones/documento?id_detalle=<?= $idDet ?><?= $qsHojaIt ?>" class="btn btn-outline-secondary btn-sm">Ver documento</a>
                                                 <?php elseif (!$tieneHojaServicio && !$tieneResIt && !$esSoloCompactacion): ?>
